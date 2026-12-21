@@ -14,7 +14,9 @@ import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.companion.AssociationInfo
 import android.companion.AssociationRequest
+import android.companion.ObservingDevicePresenceRequest
 import android.companion.BluetoothLeDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.content.BroadcastReceiver
@@ -50,6 +52,9 @@ val BLE_SERVICE: UUID = UUID.fromString("f377e501-0000-1000-8000-00805f9b34fb")
 val BLE_PSM_CHAR: UUID = UUID.fromString("ABDD3056-28FA-441D-A470-55A75A52553A")
 /** Scan-filter mask: only the fixed first 4 bytes of the Mac's rotating presence UUID must match. */
 val BLE_MASK: UUID = UUID(0xffffffffL shl 32, 0)
+
+/** The fixed first 4 bytes of every Ferry presence UUID (the core's blePrefix(); pinned by VectorsTest), so the scan can be armed with no node running (after a reboot). */
+const val BLE_PREFIX_HEX = "f377e501"
 
 /** `f377e501` (the core's blePrefix()) → f377e501-0000-0000-0000-000000000000. */
 fun blePrefixUuid(hex: String): UUID {
@@ -124,10 +129,19 @@ object Ble {
     /** Scan while allowed and a Mac is paired. Idempotent; call on any change. */
     @Synchronized
     fun sync(ctx: Context) {
-        val node = Ferry.node.value ?: return
-        val want = allowed(ctx) && Ferry.peers.value.isNotEmpty()
+        Ferry.node.value ?: return
+        val paired = Ferry.peers.value.isNotEmpty()
+        Paired.note(ctx, paired) // read after a reboot, before any node runs
+        val want = allowed(ctx) && paired
+        if (want) Cdm.observeAll(ctx)
         if (want == scanning) return
-        if (want) startScan(ctx, node) else stopScan(ctx)
+        if (want) startScan(ctx) else stopScan(ctx)
+    }
+
+    /** After a reboot or update, with no node yet: re-arm the presence scan if a Mac was paired. */
+    @Synchronized
+    fun armFromBackground(ctx: Context) {
+        if (allowed(ctx) && Paired.any(ctx)) startScan(ctx)
     }
 
     /** Bluetooth turned off drops all scans; the next [sync] re-registers. */
@@ -136,14 +150,14 @@ object Ble {
     }
 
     @RequiresApi(31)
-    private fun startScan(ctx: Context, node: FerryNode) {
+    private fun startScan(ctx: Context) {
         val scanner = scanner(ctx)
         if (scanner == null) {
             Log.w(BLE_TAG, "no scanner (Bluetooth off?)")
             return
         }
         val filter = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(blePrefixUuid(node.blePrefix())), ParcelUuid(BLE_MASK))
+            .setServiceUuid(ParcelUuid(blePrefixUuid(BLE_PREFIX_HEX)), ParcelUuid(BLE_MASK))
             .build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
         try {
@@ -439,6 +453,8 @@ object Cdm {
         val cb = object : CompanionDeviceManager.Callback() {
             override fun onAssociationPending(sender: IntentSender) = launch(sender) // 33+
 
+            override fun onAssociationCreated(info: AssociationInfo) = observe(ctx, info.id) // 33+
+
             @Deprecated("API 33: onAssociationPending")
             override fun onDeviceFound(sender: IntentSender) = launch(sender) // 31–32
 
@@ -453,5 +469,33 @@ object Cdm {
             Log.w(BLE_TAG, "CDM associate threw: ${e.text()}")
             Ferry.toast(ctx, "Couldn't set up background start. ${e.friendly()}")
         }
+    }
+
+    /** Android 16+: have the system tell [FerryCompanion] when each associated Mac appears (P4.2). Idempotent. */
+    fun observeAll(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 36 || !available(ctx)) return
+        val cdm = ctx.getSystemService(CompanionDeviceManager::class.java) ?: return
+        cdm.myAssociations.forEach { observe(ctx, it.id) }
+    }
+
+    private fun observe(ctx: Context, id: Int) {
+        if (Build.VERSION.SDK_INT < 36) return
+        val cdm = ctx.getSystemService(CompanionDeviceManager::class.java) ?: return
+        try {
+            cdm.startObservingDevicePresence(ObservingDevicePresenceRequest.Builder().setAssociationId(id).build())
+        } catch (e: Exception) { // already observing, or not allowed on this phone
+            Log.w(BLE_TAG, "observe presence of association $id: ${e.text()}")
+        }
+    }
+}
+
+/** Whether a Mac is paired, kept where a boot receiver can read it without starting the node. */
+object Paired {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("paired", Context.MODE_PRIVATE)
+
+    fun any(ctx: Context) = prefs(ctx).getBoolean("any", false)
+
+    fun note(ctx: Context, any: Boolean) {
+        if (any(ctx) != any) prefs(ctx).edit().putBoolean("any", any).apply()
     }
 }

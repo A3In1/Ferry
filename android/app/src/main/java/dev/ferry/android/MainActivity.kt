@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var dndAccess by mutableStateOf(false)
     private var notifsOn by mutableStateOf(true)
     private var btAllowed by mutableStateOf(false)
+    private var lanAllowed by mutableStateOf(true)
     private var associated by mutableStateOf(false)
     private var explain by mutableStateOf<Explain?>(null)
     /** Sent to Settings for this grant's access: switched on in onResume if it was given. */
@@ -109,7 +110,21 @@ class MainActivity : ComponentActivity() {
     }
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         btAllowed = Ble.allowed(this)
-        if (btAllowed) Ble.sync(this) else Ferry.toast(this, "Bluetooth stays off. Ferry still reaches your Mac over Wi-Fi or USB.")
+        val lanBefore = lanAllowed
+        lanAllowed = Lan.allowed(this)
+        if (lanAllowed && !lanBefore) FerryService.instance?.readvertise() // start looking on the Wi-Fi now
+        when {
+            !lanAllowed -> Ferry.toast(this, "Nearby devices stays off. Ferry still reaches your Mac over USB, and you can pick your Mac from Android's list.")
+            btAllowed -> Ble.sync(this)
+            Ble.supported -> Ferry.toast(this, "Bluetooth stays off. Ferry still reaches your Mac over Wi-Fi or USB.")
+        }
+    }
+
+    /** Bluetooth and, on Android 17, local network: one Nearby devices question. */
+    private fun askNearby() {
+        val perms = Lan.nearbyPermissions()
+        if (perms.isEmpty()) return
+        request(perms.toList(), "Nearby devices") { askBluetooth.launch(perms) }
     }
     private val associate = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         associated = Cdm.associated(this)
@@ -141,6 +156,10 @@ class MainActivity : ComponentActivity() {
                 request(listOf(Manifest.permission.POST_NOTIFICATIONS), "Notifications", quiet = true) {
                     askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
+            } else if (!Lan.allowed(this)) {
+                // Android 17: without it Ferry can't even see the Mac on the Wi-Fi; ask once, up front
+                val perms = Lan.nearbyPermissions()
+                request(perms.toList(), "Nearby devices", quiet = true) { askBluetooth.launch(perms) }
             }
         }
         setContent {
@@ -158,12 +177,11 @@ class MainActivity : ComponentActivity() {
                                 allowed = btAllowed,
                                 canAssociate = Cdm.available(this),
                                 associated = associated,
-                                onAllow = { request(Ble.PERMISSIONS.toList(), "Nearby devices") { askBluetooth.launch(Ble.PERMISSIONS) } },
-                                onAssociate = {
-                                    Ferry.node.value?.let { node ->
-                                        Cdm.associate(this, node.blePrefix()) { associate.launch(IntentSenderRequest.Builder(it).build()) }
-                                    }
-                                },
+                                // Bluetooth and local network are one Nearby devices question (P4.1)
+                                onAllow = ::askNearby,
+                                onAssociate = { Cdm.associate(this, BLE_PREFIX_HEX) { associate.launch(IntentSenderRequest.Builder(it).build()) } },
+                                lanAllowed = if (Lan.needed) lanAllowed else null,
+                                onFindMac = { Ferry.findMac(this) },
                             ),
                             onScan = {
                                 if (granted(Manifest.permission.CAMERA)) scanning = true
@@ -224,6 +242,7 @@ class MainActivity : ComponentActivity() {
         dndAccess = getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
         notifsOn = notificationsOn()
         btAllowed = Ble.allowed(this)
+        lanAllowed = Lan.allowed(this)
         associated = Cdm.associated(this)
         // Permissions / All files access revoked in Settings: show the switch off rather than on-but-silent.
         Grants.on.value.filter { !Grants.allowed(this, it) }.forEach { Grants.set(this, it, false) }
@@ -401,6 +420,9 @@ fun FerryTheme(content: @Composable () -> Unit) {
 class BluetoothUi(
     val allowed: Boolean, val canAssociate: Boolean, val associated: Boolean,
     val onAllow: () -> Unit, val onAssociate: () -> Unit,
+    /** Android 17: the local network permission (null below 17, where it isn't needed). */
+    val lanAllowed: Boolean? = null,
+    val onFindMac: () -> Unit = {},
 )
 
 class HomeUi(
@@ -638,6 +660,18 @@ private fun ScreenSection(onControl: (Boolean) -> Unit) {
 @Composable
 private fun ConnectionSection(ui: BluetoothUi, usb: Boolean, running: Boolean) {
     Section("Connection", "Ferry finds your Mac on the same Wi-Fi, over a USB cable, or over Bluetooth when neither is around.") {
+        ui.lanAllowed?.let { lan ->
+            Item(
+                "Wi-Fi",
+                if (lan) "On. Ferry finds your Mac on the same Wi-Fi."
+                else "Nearby devices is off, so Ferry can't look for your Mac on the Wi-Fi. Allow it, or pick your Mac from Android's list each time.",
+            ) {
+                if (!lan) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = ui.onFindMac, enabled = running) { Text("Find Mac") }
+                    OutlinedButton(onClick = ui.onAllow) { Text("Allow") }
+                }
+            }
+        }
         Item("USB cable", if (usb) "Ready. Plug into your Mac to connect (needs USB debugging)." else "Not available right now")
         if (Ble.supported) {
             Item(

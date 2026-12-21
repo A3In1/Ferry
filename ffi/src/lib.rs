@@ -945,6 +945,7 @@ impl From<TrustedPeer> for FfiPeer {
 }
 
 const STREAM_BUF: usize = 256 * 1024;
+const SLOW_STREAM_BUF: usize = 16 * 1024;
 /// Largest write handed to the app's [`ByteSink`].
 const SINK_CHUNK: usize = 16 * 1024;
 
@@ -1266,7 +1267,14 @@ impl FerryNode {
         label: String,
         sink: Arc<dyn ByteSink>,
     ) -> Arc<StreamBridge> {
-        let (core_end, app_end) = tokio::io::duplex(STREAM_BUF);
+        // Bluetooth (P4.3): a small pipe, so the core's capped queue (not this buffer) decides
+        // what waits for the radio and events aren't stuck behind file data
+        let buf = if label.starts_with("ble:") {
+            SLOW_STREAM_BUF
+        } else {
+            STREAM_BUF
+        };
+        let (core_end, app_end) = tokio::io::duplex(buf);
         let (mut from_core, to_core) = tokio::io::split(app_end);
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let node = self.node.clone();

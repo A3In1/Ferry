@@ -2,6 +2,7 @@ package dev.ferry.android
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.text.format.Formatter
@@ -101,6 +102,42 @@ object Ferry {
     suspend fun awaitNode() = withTimeoutOrNull(30_000) { node.filterNotNull().first() }
 
     fun pair(ctx: Context, ticket: String) {
+        // Android 17 without local network access: the ticket's addresses can't be dialed, so
+        // let the person pick the Mac from Android's list, then pair at the addresses it gives.
+        if (!Lan.allowed(ctx) && Build.VERSION.SDK_INT >= 37) {
+            val id = Tickets.id(ticket) ?: return pairNow(ctx, ticket)
+            toast(ctx, "Pick your Mac in the list Android shows")
+            var stop: (() -> Unit)? = null
+            stop = Lan.pick(ctx) { txt, addrs ->
+                val dev = node.value?.parsePairingTxt(txt) ?: return@pick
+                if (dev.id != id) return@pick toast(ctx, "That's not the Mac showing this code. Pick ${Tickets.target(ticket) ?: "it"}.")
+                stop?.invoke()
+                pairNow(ctx, Tickets.withAddrs(ticket, addrs))
+            }
+            return
+        }
+        pairNow(ctx, ticket)
+    }
+
+    /** Android 17 without local network access: find a paired Mac through Android's device list. */
+    fun findMac(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 37) return
+        var stop: (() -> Unit)? = null
+        stop = Lan.pick(ctx) { txt, addrs ->
+            val n = node.value ?: return@pick
+            val peer = n.matchPresence(txt)
+            if (peer == null) return@pick toast(ctx, "That isn't one of your paired Macs.")
+            stop?.invoke()
+            catching { n.addPeerAddrs(peer, addrs) }
+            scope.launch {
+                catching { n.checkIn(peer) }
+                    .onSuccess { nearby.update { it + peer }; toast(ctx, "Connected to ${peerName(peer)}") }
+                    .onFailure { toast(ctx, "Couldn't reach ${peerName(peer)}. ${it.friendly()}") }
+            }
+        }
+    }
+
+    private fun pairNow(ctx: Context, ticket: String) {
         val app = ctx.applicationContext
         if (!pairing.compareAndSet(false, true)) return toast(app, "Already pairing. Finish that one first.")
         toast(app, "Pairing with your Mac…")

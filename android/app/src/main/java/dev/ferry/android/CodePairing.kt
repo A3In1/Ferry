@@ -97,13 +97,17 @@ fun TypeCodeDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val node by Ferry.node.collectAsStateWithLifecycle()
     val n = node
-    val browse = remember(n) { n?.let { PairingBrowse(ctx, it) } }
+    // Android 17 without local network access: no browsing; the person picks from Android's list.
+    val lan = Lan.allowed(ctx)
+    val browse = remember(n) { n?.takeIf { lan }?.let { PairingBrowse(ctx, it) } }
+    var pickedDev by remember { mutableStateOf<FfiPairingDevice?>(null) }
     DisposableEffect(browse) {
         browse?.start()
         onDispose { browse?.stop() }
     }
     val none = remember { MutableStateFlow<List<FfiPairingDevice>>(emptyList()) }
-    val devices by (browse?.found ?: none).collectAsStateWithLifecycle()
+    val browsed by (browse?.found ?: none).collectAsStateWithLifecycle()
+    val devices = pickedDev?.let { listOf(it) } ?: browsed
     var picked by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -119,6 +123,14 @@ fun TypeCodeDialog(onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("On the other device, choose Show a Code. It shows 8 digits.")
                 when {
+                    devices.isEmpty() && !lan && Build.VERSION.SDK_INT >= 37 -> TextButton(onClick = {
+                        var stop: (() -> Unit)? = null
+                        stop = Lan.pick(ctx) { txt, addrs ->
+                            val d = n?.parsePairingTxt(txt) ?: return@pick
+                            stop?.invoke()
+                            pickedDev = d.copy(addrs = addrs)
+                        }
+                    }) { Text("Pick the device from Android's list") }
                     devices.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         Text("Looking for devices showing a code on this Wi-Fi…")

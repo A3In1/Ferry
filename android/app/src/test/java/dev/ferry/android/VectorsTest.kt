@@ -41,6 +41,7 @@ class VectorsTest {
     @Test
     fun presenceUuidsPassTheScanFilter() {
         val v = vectors("presence.json")
+        assertEquals(BLE_PREFIX_HEX, v.getString("ble_prefix")) // the scan armed at boot uses the constant
         val prefix = blePrefixUuid(v.getString("ble_prefix"))
         val cases = v.getJSONArray("cases")
         assertTrue(cases.length() > 0)

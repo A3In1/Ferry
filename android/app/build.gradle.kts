@@ -14,8 +14,8 @@ android {
         // Same id in both flavors and no debug suffix: the Mac opens deep links on this id.
         applicationId = "dev.ferry.android"
         minSdk = 29
-        // shortcut: targetSdk 37 needs ACCESS_LOCAL_NETWORK onboarding for LAN traffic; do it in a later phase.
-        targetSdk = 36
+        // 37: LAN traffic needs ACCESS_LOCAL_NETWORK (asked with Bluetooth, see Lan.kt), P4.1.
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
         // Only ABIs we built libferry_ffi.so for (JNA ships more); x86_64 = `build-android.sh --x86_64`.
