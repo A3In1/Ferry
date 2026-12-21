@@ -434,11 +434,11 @@ pub struct FfiMigrateSent {
     pub bytes: u64,
 }
 
-/// P12, new phone: imports a placed file (MediaStore, ContactsContract, CalendarContract;
+/// P12, new phone: imports a placed file (not named `import`: the C header can't take it) (MediaStore, ContactsContract, CalendarContract;
 /// PhotoKit, Contacts, EventKit) with its category and date (ms since 1970). False = failed.
 #[uniffi::export(foreign)]
 pub trait FfiMigrateImporter: Send + Sync {
-    fn import(&self, path: String, category: String, modified_ms: i64) -> bool;
+    fn import_file(&self, path: String, category: String, modified_ms: i64) -> bool;
 }
 
 /// P12: a label and a value (a phone number or email address); label: mobile, home, work, other.
@@ -2361,7 +2361,7 @@ impl FerryNode {
     ) -> Result<()> {
         let import: ferry_core::migrate::ImportFn = match importer {
             Some(i) => Arc::new(move |p: &std::path::Path, c, ms| {
-                i.import(p.to_string_lossy().into_owned(), c.name().to_string(), ms)
+                i.import_file(p.to_string_lossy().into_owned(), c.name().to_string(), ms)
             }),
             None => Arc::new(|_: &std::path::Path, _, _| false),
         };

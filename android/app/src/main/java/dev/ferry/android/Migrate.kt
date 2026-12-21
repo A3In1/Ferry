@@ -237,7 +237,7 @@ object Migrate {
 
     /** Imports what arrives from the old phone. */
     class Importer(private val ctx: Context, private val fromName: String) : FfiMigrateImporter {
-        override fun import(path: String, category: String, modifiedMs: Long): Boolean = runCatching {
+        override fun importFile(path: String, category: String, modifiedMs: Long): Boolean = runCatching {
             val f = File(path)
             when (category) {
                 "photos", "videos" -> media(f, category == "videos", modifiedMs)

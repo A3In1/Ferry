@@ -207,7 +207,7 @@ enum Migrate {
         let from: String
         init(from: String) { self.from = from }
 
-        func `import`(path: String, category: String, modifiedMs: Int64) -> Bool {
+        func importFile(path: String, category: String, modifiedMs: Int64) -> Bool {
             let url = URL(fileURLWithPath: path)
             let date = Date(timeIntervalSince1970: Double(modifiedMs) / 1000)
             let ok: Bool
