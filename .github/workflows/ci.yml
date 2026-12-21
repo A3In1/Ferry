@@ -199,7 +199,7 @@ jobs:
       - working-directory: ios
         run: |
           xcodegen
-          if ! xcodebuild -project Ferry.xcodeproj -scheme Ferry -sdk iphonesimulator \
+          if ! xcodebuild -project Ferry.xcodeproj -scheme FerryiOS -sdk iphonesimulator \
                -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
             grep -E "error:" build.log | sort -u | head -60
             tail -40 build.log

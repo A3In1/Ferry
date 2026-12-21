@@ -16,10 +16,17 @@ settings:
     DEVELOPMENT_TEAM: ""
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
-  Ferry:
+  # Not "Ferry": that is also the Mac app's target in ../mac, and xcodebuild picked that scheme.
+  FerryiOS:
     type: application
     platform: iOS
     sources: [Ferry]
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_NAME: Ferry
+        PRODUCT_MODULE_NAME: FerryiOS
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ferry.ios
     dependencies:
       - package: FerryMac
         product: FerryCore
@@ -50,6 +57,9 @@ targets:
     type: app-extension
     platform: iOS
     sources: [ShareExtension]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ferry.ios.share
     dependencies:
       - package: FerryMac
         product: FerryLogic
