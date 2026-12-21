@@ -75,8 +75,8 @@ extension AppModel {
             }
             onChange()
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
-             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState:
-            break // computer → phone only
+             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport:
+            break // computer → phone, or phone → phone
         }
     }
 
