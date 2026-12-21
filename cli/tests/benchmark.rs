@@ -27,7 +27,7 @@ impl CameraSource for Clock {
             loop {
                 let mut data = vec![0u8; 60_000];
                 data[..8].copy_from_slice(&(t0.elapsed().as_micros() as u64).to_be_bytes());
-                let flags = if n % 60 == 0 { 1 } else { 0 };
+                let flags = if n.is_multiple_of(60) { 1 } else { 0 };
                 if !feed.frame(Frame {
                     pts_us: n,
                     flags,
