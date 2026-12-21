@@ -198,6 +198,21 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | Measured here (emulated 200 KiB/s radio, a datagram sent right after a flood): uncapped median 0.74 s, worst 1.02 s; capped median 0.47 s, worst 0.78 s | ✅ `cargo test --release -p ferry-core -- --ignored slow_link_numbers --nocapture`; the kernel buffer on this machine is small, phones buffer more |
 | Bluetooth throughput, idle battery and event delay behind a file on the vivo | ⏳ device test |
 
+## P5 status (nearby direct link, `link.upgrade/1`)
+
+| Item | Result |
+|---|---|
+| Host election for every pair of platforms (Android hosts for anyone; Windows and Linux for Apple; two Apple devices never; ties go to the larger device id), retry with the other host after a failure | ✅ `core/src/upgrade.rs` (`elect`, table test) |
+| Network name `DIRECT-Fy-<6 hex of BLAKE3(pairing)>` fixed per pairing; 32-character passphrase fresh each time, sent only inside the session | ✅ |
+| Trigger: a send over 5 MB (or screen control or camera) while only Bluetooth links the two, or both are on different Wi-Fi; never with the same Wi-Fi or a USB cable | ✅ automatic in `send_files`; apps call `request_direct_link` |
+| Exchange: UpgradeRequest, UpgradeOffer (now also carrying the size and purpose for the joiner's question), UpgradeResult, UpgradeClose; the joiner waits for a path to the host before answering; the host closes after 60 s without stream traffic; both clean up when the session ends | ✅ `cli/tests/direct_link.rs` with fake radios over loopback |
+| Backoff 10 s, 30 s, 120 s per peer | ✅ |
+| Android host: local-only hotspot with Ferry's name on Android 16+ for a computer, Wi-Fi Direct group on 10 to 15 and always for another phone (which joins as a Wi-Fi Direct client and keeps its Wi-Fi) | ✅ app (`Direct.kt`); ⏳ [D6] on three phone makers, [D10] |
+| Mac join through CoreWLAN: asks first (Allow Once, Always for This Device, Decline), writes a marker with the previous Wi-Fi, goes back to it on close and at the next launch after a crash | ✅ app (`DirectLink.swift`); ⏳ 20 runs including Ferry killed mid-transfer |
+| Share-sheet fallback: a big send over Bluetooth with no direct link offers Send over Bluetooth, Share another way (system share sheet) or Cancel | ✅ Android |
+| 1 GB Mac with Android and no shared Wi-Fi, measured speed | ⏳ device test |
+| Not yet: Android with Android over Wi-Fi Aware (Wi-Fi Direct is used, the spec's fallback); the Mac can't drop the joined network's default route without admin rights, so it has no internet while joined (the phone's network has none) | |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

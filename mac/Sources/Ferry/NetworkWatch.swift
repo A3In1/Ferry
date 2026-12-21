@@ -44,7 +44,9 @@ final class NetworkWatch: @unchecked Sendable {
     static func link() -> FfiLinkInfo {
         var radios: [String] = []
         var bssid: String?
+        var canJoin = false
         if let wifi = CWWiFiClient.shared().interface(), wifi.powerOn() {
+            canJoin = true // P5: joins a phone's network; a Mac never hosts
             switch wifi.wlanChannel()?.channelBand {
             case .band2GHz: radios.append("wifi_2g")
             case .band5GHz: radios.append("wifi_5g")
@@ -53,6 +55,6 @@ final class NetworkWatch: @unchecked Sendable {
             }
             bssid = wifi.bssid()
         }
-        return FfiLinkInfo(radios: radios, bssid: bssid, channelsMhz: [], canHost: false, canJoin: false)
+        return FfiLinkInfo(radios: radios, bssid: bssid, channelsMhz: [], canHost: false, canJoin: canJoin)
     }
 }

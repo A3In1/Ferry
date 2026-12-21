@@ -15,6 +15,7 @@ pub mod pairing;
 pub mod sanitize;
 pub mod services;
 pub mod trust;
+pub mod upgrade;
 pub mod usb;
 #[cfg(test)]
 mod vectors;

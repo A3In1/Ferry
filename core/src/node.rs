@@ -207,23 +207,23 @@ struct Session {
 }
 
 /// Per-session state beyond the connection.
-struct Shared {
+pub(crate) struct Shared {
     /// Who this session is with (authenticated by TLS).
-    id: EndpointId,
+    pub(crate) id: EndpointId,
     /// What the peer said in Hello, plus Control updates.
-    peer: Mutex<PeerSession>,
+    pub(crate) peer: Mutex<PeerSession>,
     /// Our side of the control stream when both speak control.v2/1.
-    control: Option<tokio::sync::Mutex<SendStream>>,
+    pub(crate) control: Option<tokio::sync::Mutex<SendStream>>,
     /// The ordered events stream (events.ordered/1), opened on first use.
     events: tokio::sync::Mutex<Option<SendStream>>,
     /// Without control.v2/1: the control stream, held open for the session's life.
     _hold: Mutex<Option<(SendStream, RecvStream)>>,
     /// Key for network tags on this session (TLS exporter "ferry net").
-    net_key: [u8; 32],
+    pub(crate) net_key: [u8; 32],
 }
 
 impl Shared {
-    fn has(&self, feature: &str) -> bool {
+    pub(crate) fn has(&self, feature: &str) -> bool {
         self.peer
             .lock()
             .unwrap()
@@ -288,8 +288,8 @@ pub struct Node {
     services: Services,
     device: DeviceInfo,
     /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
-    os: Mutex<(String, String)>,
-    link: Mutex<LocalLink>,
+    pub(crate) os: Mutex<(String, String)>,
+    pub(crate) link: Mutex<LocalLink>,
     settings: Mutex<PeerSettings>,
     /// When the network last changed, and when each peer was last seen by any discovery.
     net_changed: Mutex<Instant>,
@@ -298,6 +298,8 @@ pub struct Node {
     pauses: Mutex<HashMap<[u8; 16], tokio::sync::watch::Sender<bool>>>,
     #[cfg(feature = "mdns")]
     mdns: Mutex<Option<discovery::Mdns>>,
+    /// Direct Wi-Fi upgrades (P5).
+    pub(crate) up: crate::upgrade::State,
 }
 
 impl Node {
@@ -414,6 +416,7 @@ impl Node {
             pauses: Mutex::default(),
             #[cfg(feature = "mdns")]
             mdns: Mutex::new(None),
+            up: Default::default(),
         });
 
         if saved != Some(node.port())
@@ -688,6 +691,11 @@ impl Node {
     }
 
     /// Addresses found by native discovery (Bonjour / NsdManager) for a paired peer.
+    /// Our current direct addresses (diagnostics, tests).
+    pub fn local_addrs(&self) -> Vec<SocketAddr> {
+        self.endpoint.addr().ip_addrs().copied().collect()
+    }
+
     pub fn add_peer_addrs(&self, peer_id: &str, addrs: Vec<SocketAddr>) -> Result<()> {
         let id = self.trusted(peer_id)?;
         self.saw(id);
@@ -814,6 +822,7 @@ impl Node {
         let id = self.trusted(peer_id)?;
         let tid = transfer_id.unwrap_or_else(rand::random);
         let conn = self.session(id).await?;
+        self.maybe_upgrade(id, &conn, files);
         match self.send_on(id, &conn, files, tid).await {
             // the cached session died under us (peer restarted): one retry on a fresh one
             Err(e)
@@ -917,7 +926,7 @@ impl Node {
     }
 
     /// The per-session state of `conn`, if it is still `id`'s session.
-    fn shared(&self, id: EndpointId, conn: &Connection) -> Option<Arc<Shared>> {
+    pub(crate) fn shared(&self, id: EndpointId, conn: &Connection) -> Option<Arc<Shared>> {
         let sessions = self.sessions.lock().unwrap();
         sessions
             .get(&id)
@@ -970,13 +979,18 @@ impl Node {
 
     /// Features we offer in Hello.
     pub fn features(&self) -> Vec<String> {
-        match &self.device.features {
+        let mut f: Vec<String> = match &self.device.features {
             Some(f) => f.clone(),
             None => capabilities::SUPPORTED
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+        };
+        // only a device whose app gave us its radios can host or join (P5)
+        if !self.has_direct_link() {
+            f.retain(|x| x != capabilities::LINK_UPGRADE);
         }
+        f
     }
 
     /// What this device lets its peers do; sent to every live session and each new one.
@@ -986,6 +1000,12 @@ impl Node {
             kind: Some(control::Kind::Settings(settings)),
         };
         self.broadcast_control(&msg).await;
+    }
+
+    /// Sets this device's links without telling anyone (at start, before any session; later
+    /// changes go through [`Node::network_changed`]).
+    pub fn set_link(&self, link: LocalLink) {
+        *self.link.lock().unwrap() = link;
     }
 
     /// Call on every OS network-change signal (T6), with the current links if known.
@@ -1087,7 +1107,7 @@ impl Node {
     }
 
     /// Our LinkInfo for a session keyed by `net_key`.
-    fn link_info(&self, net_key: &[u8; 32]) -> LinkInfo {
+    pub(crate) fn link_info(&self, net_key: &[u8; 32]) -> LinkInfo {
         let l = self.link.lock().unwrap().clone();
         LinkInfo {
             radios: l.radios.iter().map(|r| *r as i32).collect(),
@@ -1233,7 +1253,7 @@ impl Node {
         }
     }
 
-    fn live_session(&self, id: EndpointId) -> Option<Connection> {
+    pub(crate) fn live_session(&self, id: EndpointId) -> Option<Connection> {
         let sessions = self.sessions.lock().unwrap();
         (sessions.get(&id))
             .filter(|s| s.conn.close_reason().is_none())
@@ -1351,7 +1371,16 @@ impl Node {
     }
 
     /// Parses `peer_id` and checks it is paired.
-    fn trusted(&self, peer_id: &str) -> Result<EndpointId> {
+    /// A paired peer's name ("" if not paired).
+    pub(crate) fn peer_name(&self, id: EndpointId) -> String {
+        let trust = self.trust.lock().unwrap();
+        trust
+            .get(&id.to_z32())
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn trusted(&self, peer_id: &str) -> Result<EndpointId> {
         let id = identity::parse_device_id(peer_id)?;
         ensure!(
             self.trust.lock().unwrap().get(&id.to_z32()).is_some(),
@@ -1808,7 +1837,7 @@ async fn send_event_ordered(conn: &Connection, sh: &Shared, ev: &Event) -> Resul
     Ok(())
 }
 
-async fn send_control(sh: &Shared, msg: &Control) -> Result<()> {
+pub(crate) async fn send_control(sh: &Shared, msg: &Control) -> Result<()> {
     let ctl = sh
         .control
         .as_ref()
@@ -1842,8 +1871,16 @@ async fn read_control(
                     n.learn_presence(sh.id, &k);
                 }
             }
-            // Direct-link upgrades are P5 (link.upgrade/1); a peer only sends them once both list it.
-            Some(other) => debug!("control message not handled yet: {other:?}"),
+            Some(
+                k @ (control::Kind::UpgradeRequest(_)
+                | control::Kind::UpgradeOffer(_)
+                | control::Kind::UpgradeResult(_)
+                | control::Kind::UpgradeClose(_)),
+            ) => {
+                if let Some(n) = node.upgrade() {
+                    n.on_upgrade(&sh, k);
+                }
+            }
             None => {} // a kind this version doesn't know
         }
     }

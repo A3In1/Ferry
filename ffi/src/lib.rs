@@ -147,6 +147,173 @@ impl ferry_core::keystore::KeyStore for AppKeys {
     }
 }
 
+/// What a direct Wi-Fi link is for (P5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPurpose {
+    Files,
+    Screen,
+    Camera,
+}
+
+impl From<FfiPurpose> for ferry_core::upgrade::Purpose {
+    fn from(p: FfiPurpose) -> Self {
+        match p {
+            FfiPurpose::Files => Self::Files,
+            FfiPurpose::Screen => Self::Screen,
+            FfiPurpose::Camera => Self::Camera,
+        }
+    }
+}
+
+impl From<ferry_core::upgrade::Purpose> for FfiPurpose {
+    fn from(p: ferry_core::upgrade::Purpose) -> Self {
+        use ferry_core::upgrade::Purpose as P;
+        match p {
+            P::Files => Self::Files,
+            P::Screen => Self::Screen,
+            P::Camera => Self::Camera,
+        }
+    }
+}
+
+/// How a direct-link request ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiUpgradeOutcome {
+    /// The direct network is up (or already was).
+    Up,
+    /// Both devices are on the same Wi-Fi already.
+    SameNetwork,
+    UserDeclined,
+    /// Not for this pair, this size or these paths (or an app without radios).
+    NotSupported,
+    /// A permission is missing (location or nearby devices).
+    Permission,
+    HostFailed,
+    JoinFailed,
+    /// One is running, or the last failed moments ago.
+    Busy,
+}
+
+impl From<ferry_core::upgrade::Reason> for FfiUpgradeOutcome {
+    fn from(r: ferry_core::upgrade::Reason) -> Self {
+        use ferry_core::upgrade::Reason as R;
+        match r {
+            R::Ok => Self::Up,
+            R::SameNetwork => Self::SameNetwork,
+            R::UserDeclined => Self::UserDeclined,
+            R::NotSupported => Self::NotSupported,
+            R::Permission => Self::Permission,
+            R::HostFailed => Self::HostFailed,
+            R::JoinFailed => Self::JoinFailed,
+            R::Busy => Self::Busy,
+        }
+    }
+}
+
+/// The direct link with one peer, as the app can show it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDirectStatus {
+    /// This device hosts the network (else it joined it).
+    pub hosting: bool,
+    /// Up and part of the session (else still starting).
+    pub up: bool,
+}
+
+/// A network this device is hosting.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiHosted {
+    pub channel_mhz: u32,
+    /// This device's IP addresses on the hosted network.
+    pub ips: Vec<String>,
+}
+
+/// The app's radios for the direct Wi-Fi link (P5, see `ferry_core::upgrade::DirectLink`).
+/// Android: LocalOnlyHotspot (Android 16+) or Wi-Fi Direct (10 to 15) to host, a network
+/// request without internet to join. Mac: CoreWLAN to join (never hosts). Called from Rust
+/// worker threads; every method may take seconds.
+#[uniffi::export(foreign)]
+#[async_trait::async_trait]
+pub trait FfiDirectLink: Send + Sync {
+    /// Start a network named `ssid` with `passphrase` for a peer on `peer_platform`
+    /// (`android`: a Wi-Fi Direct group it joins without leaving its Wi-Fi; else a hotspot).
+    async fn host(
+        &self,
+        ssid: String,
+        passphrase: String,
+        peer_platform: String,
+    ) -> Result<FfiHosted>;
+    /// Stop the hosted network (idempotent).
+    fn stop_host(&self);
+    /// Ask the user (Allow once, Always for this device, Decline) whether to leave the
+    /// current Wi-Fi for `peer_name`'s network; true without asking if they chose Always.
+    async fn allow_join(
+        &self,
+        peer_id: String,
+        peer_name: String,
+        bytes: u64,
+        purpose: FfiPurpose,
+    ) -> bool;
+    /// Join with no default route and no DNS; remember the previous Wi-Fi, also across a
+    /// crash, to restore it in `leave` or on the next start.
+    async fn join(&self, ssid: String, passphrase: String, channel_mhz: u32) -> Result<()>;
+    /// Leave and restore the previous Wi-Fi (idempotent).
+    fn leave(&self);
+}
+
+struct AppDirect(Arc<dyn FfiDirectLink>);
+
+impl ferry_core::upgrade::DirectLink for AppDirect {
+    fn host<'a>(
+        &'a self,
+        ssid: &'a str,
+        passphrase: &'a str,
+        peer_platform: &'a str,
+    ) -> ferry_core::upgrade::BoxFuture<'a, anyhow::Result<ferry_core::upgrade::Hosted>> {
+        Box::pin(async move {
+            let h = self
+                .0
+                .host(ssid.into(), passphrase.into(), peer_platform.into())
+                .await
+                .map_err(|e| anyhow::anyhow!("host: {e}"))?;
+            Ok(ferry_core::upgrade::Hosted {
+                channel_mhz: h.channel_mhz,
+                ips: h.ips.iter().filter_map(|i| i.parse().ok()).collect(),
+            })
+        })
+    }
+    fn stop_host(&self) {
+        self.0.stop_host();
+    }
+    fn allow_join<'a>(
+        &'a self,
+        peer_id: &'a str,
+        peer_name: &'a str,
+        bytes: u64,
+        purpose: ferry_core::upgrade::Purpose,
+    ) -> ferry_core::upgrade::BoxFuture<'a, bool> {
+        Box::pin(
+            self.0
+                .allow_join(peer_id.into(), peer_name.into(), bytes, purpose.into()),
+        )
+    }
+    fn join<'a>(
+        &'a self,
+        ssid: &'a str,
+        passphrase: &'a str,
+        channel_mhz: u32,
+    ) -> ferry_core::upgrade::BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.0
+                .join(ssid.into(), passphrase.into(), channel_mhz)
+                .await
+                .map_err(|e| anyhow::anyhow!("join: {e}"))
+        })
+    }
+    fn leave(&self) {
+        self.0.leave();
+    }
+}
+
 /// A device showing a typed pairing code nearby.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiPairingDevice {
@@ -1315,6 +1482,52 @@ impl FerryNode {
     /// nothing has seen.
     pub async fn network_changed(&self, link: Option<FfiLinkInfo>) {
         self.node.network_changed(link.map(Into::into)).await;
+    }
+
+    /// This device's links at start, before any session (later: `network_changed`).
+    pub fn set_link(&self, link: FfiLinkInfo) {
+        self.node.set_link(link.into());
+    }
+
+    /// Give the core this device's radios for the direct Wi-Fi link (P5). Call right after
+    /// `start`: only sessions that begin afterwards offer the link to peers.
+    pub fn set_direct_link(&self, link: Option<Arc<dyn FfiDirectLink>>) {
+        self.node.set_direct_link(
+            link.map(|l| Arc::new(AppDirect(l)) as Arc<dyn ferry_core::upgrade::DirectLink>),
+        );
+    }
+
+    /// Ask for a direct Wi-Fi link with `peer_id` and wait until it is up or has failed.
+    /// Big transfers ask on their own; call this before screen control or the camera.
+    pub async fn request_direct_link(
+        &self,
+        peer_id: String,
+        purpose: FfiPurpose,
+        bytes: u64,
+    ) -> FfiUpgradeOutcome {
+        match self
+            .node
+            .request_direct_link(&peer_id, purpose.into(), bytes)
+            .await
+        {
+            Ok(()) => FfiUpgradeOutcome::Up,
+            Err(r) => r.into(),
+        }
+    }
+
+    /// The direct link with `peer_id`, if one is starting or up.
+    pub fn direct_link_status(&self, peer_id: String) -> Option<FfiDirectStatus> {
+        use ferry_core::upgrade::{Role, Status};
+        self.node.direct_link_status(&peer_id).map(|s| match s {
+            Status::Starting(r) => FfiDirectStatus {
+                hosting: r == Role::Host,
+                up: false,
+            },
+            Status::Up(r) => FfiDirectStatus {
+                hosting: r == Role::Host,
+                up: true,
+            },
+        })
     }
 
     /// `ios` or `ipados` on Apple mobile; the OS version is shown to peers. From the next session on.

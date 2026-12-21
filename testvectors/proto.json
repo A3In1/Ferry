@@ -120,7 +120,7 @@
     },
     {
       "case": "upgrade_offer",
-      "hex": "1a3a0a0773736964c2b731120d70617373706872617365c2b7321867220d686f73745f6164647273c2b734220d686f73745f6164647273c2b7342869",
+      "hex": "1a430a0773736964c2b731120d70617373706872617365c2b7321867220d686f73745f6164647273c2b734220d686f73745f6164647273c2b73428693086a094a58d1d3802",
       "json": {
         "upgradeOffer": {
           "channelMhz": 103,
@@ -130,6 +130,8 @@
           ],
           "idleCloseS": 105,
           "passphrase": "passphrase·2",
+          "pendingBytes": "1000000000006",
+          "purpose": "CAMERA",
           "ssid": "ssid·1"
         }
       },
@@ -1079,7 +1081,7 @@
       "message": "UpgradeClose"
     },
     {
-      "hex": "0a0773736964c2b731120d70617373706872617365c2b7321867220d686f73745f6164647273c2b734220d686f73745f6164647273c2b7342869",
+      "hex": "0a0773736964c2b731120d70617373706872617365c2b7321867220d686f73745f6164647273c2b734220d686f73745f6164647273c2b73428693086a094a58d1d3802",
       "json": {
         "channelMhz": 103,
         "hostAddrs": [
@@ -1088,6 +1090,8 @@
         ],
         "idleCloseS": 105,
         "passphrase": "passphrase·2",
+        "pendingBytes": "1000000000006",
+        "purpose": "CAMERA",
         "ssid": "ssid·1"
       },
       "message": "UpgradeOffer"

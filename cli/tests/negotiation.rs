@@ -164,7 +164,12 @@ async fn control_settings_and_link_updates() {
     phone.check_in(&mac.device_id()).await.unwrap();
     until("session", || mac.peer_session(&phone.device_id()).is_some()).await;
     let shared = mac.peer_session(&phone.device_id()).unwrap().features;
-    let all: Vec<String> = SUPPORTED.iter().map(|s| s.to_string()).collect();
+    // without the app's radios a node doesn't offer the direct link (P5)
+    let all: Vec<String> = SUPPORTED
+        .iter()
+        .filter(|s| **s != ferry_core::capabilities::LINK_UPGRADE)
+        .map(|s| s.to_string())
+        .collect();
     assert_eq!(shared, all);
 
     let s = PeerSettings {
