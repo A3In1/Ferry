@@ -21,6 +21,9 @@ use ferry_core::node::Node;
 pub const SERVICE: bluer::Uuid = bluer::Uuid::from_u128(0xf377e501_0000_1000_8000_00805f9b34fb);
 /// Apple's CBUUIDL2CAPPSMCharacteristicString, which the Android app reads.
 pub const PSM_CHAR: bluer::Uuid = bluer::Uuid::from_u128(0xabdd3056_28fa_441d_a470_55a75a52553a);
+/// P7: nonce || tag, read by a backgrounded iPhone that found the fixed service.
+pub const PRESENCE_CHAR: bluer::Uuid =
+    bluer::Uuid::from_u128(0xf377e502_0000_1000_8000_00805f9b34fb);
 /// A fixed PSM in the LE dynamic range (0x80 to 0xff); the phone reads it, so any free one works.
 pub const PSM: u16 = 0x00f7;
 
@@ -64,15 +67,32 @@ async fn serve(node: &Arc<Node>) -> Result<()> {
         services: vec![Service {
             uuid: SERVICE,
             primary: true,
-            characteristics: vec![Characteristic {
-                uuid: PSM_CHAR,
-                read: Some(CharacteristicRead {
-                    read: true,
-                    fun: Box::new(move |_req| Box::pin(async move { Ok(psm_value(psm)) })),
+            characteristics: vec![
+                Characteristic {
+                    uuid: PSM_CHAR,
+                    read: Some(CharacteristicRead {
+                        read: true,
+                        fun: Box::new(move |_req| Box::pin(async move { Ok(psm_value(psm)) })),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            }],
+                },
+                Characteristic {
+                    uuid: PRESENCE_CHAR,
+                    read: Some(CharacteristicRead {
+                        read: true,
+                        fun: {
+                            let node = node.clone();
+                            Box::new(move |_req| {
+                                let v = node.presence_char_value();
+                                Box::pin(async move { Ok(v) })
+                            })
+                        },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         }],
         ..Default::default()
@@ -90,19 +110,26 @@ async fn serve(node: &Arc<Node>) -> Result<()> {
             _ = tick.tick() => {
                 // the presence UUID rotates; advertise the current one
                 let uuid = node.presence_ble_uuid();
-                if advertised.as_ref().is_some_and(|(u, _)| *u == uuid) {
+                // P7: with an iPhone or iPad paired, the fixed Ferry service goes in too
+                let iphone = node.apple_phone_paired();
+                let key = if iphone { format!("{uuid}+fixed") } else { uuid.clone() };
+                if advertised.as_ref().is_some_and(|(u, _)| *u == key) {
                     continue;
                 }
                 let parsed: bluer::Uuid = uuid.parse().context("presence UUID")?;
                 drop(advertised.take()); // the old advertisement goes first
+                let mut uuids = BTreeSet::from([parsed]);
+                if iphone {
+                    uuids.insert(SERVICE);
+                }
                 let adv = bluer::adv::Advertisement {
                     advertisement_type: bluer::adv::Type::Peripheral,
-                    service_uuids: BTreeSet::from([parsed]),
+                    service_uuids: uuids,
                     discoverable: Some(true),
                     ..Default::default()
                 };
                 let h = adapter.advertise(adv).await.context("advertise")?;
-                advertised = Some((uuid, h));
+                advertised = Some((key, h));
             }
             accepted = listener.accept() => {
                 let (stream, from) = accepted.context("L2CAP accept")?;
@@ -128,6 +155,12 @@ mod tests {
         // the Android app's BLE_SERVICE and BLE_PSM_CHAR
         assert_eq!(SERVICE.to_string(), "f377e501-0000-1000-8000-00805f9b34fb");
         assert_eq!(PSM_CHAR.to_string(), "abdd3056-28fa-441d-a470-55a75a52553a");
+        // and the core's P7 constants
+        assert_eq!(SERVICE.to_string(), ferry_core::discovery::FERRY_SERVICE);
+        assert_eq!(
+            PRESENCE_CHAR.to_string(),
+            ferry_core::discovery::PRESENCE_CHAR
+        );
         // Android's parsePsm: two bytes, little endian, non-zero
         assert_eq!(psm_value(0x00f7), vec![0xf7, 0x00]);
         assert!((0x80..=0xff).contains(&PSM));

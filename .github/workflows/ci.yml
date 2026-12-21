@@ -119,6 +119,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # mac/Package.swift links the generated FerryCoreFFI.xcframework, so build it first.
       - run: scripts/build-apple.sh
+        env:
+          FERRY_MAC_ONLY: "1" # the iOS slices are built by the iPhone job
       - working-directory: mac
         run: swift test --filter FerryLogicTests
 
@@ -173,3 +175,33 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - working-directory: desktop
         run: cargo test --locked
+
+  ios:
+    name: iPhone and iPad app (simulator build)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      # iOS 26 APIs (continued-processing tasks) need Xcode 26: pick the newest installed
+      - name: Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
+          xcodebuild -version
+      - run: scripts/build-apple.sh
+      - run: brew install xcodegen
+      - working-directory: ios
+        run: |
+          xcodegen
+          if ! xcodebuild -project Ferry.xcodeproj -scheme Ferry -sdk iphonesimulator \
+               -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
+            grep -E "error:" build.log | sort -u | head -60
+            tail -40 build.log
+            exit 1
+          fi
+          grep -E "warning:.*/ios/" build.log | sort -u | head -40 || true
+          tail -3 build.log

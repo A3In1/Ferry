@@ -10,6 +10,8 @@ import os
 final class Bluetooth: NSObject, CBPeripheralManagerDelegate, @unchecked Sendable {
     private let serviceUUID = CBUUID(string: "F377E501-0000-1000-8000-00805F9B34FB")
     private let psmUUID = CBUUID(string: CBUUIDL2CAPPSMCharacteristicString)
+    /// P7: nonce || tag, read by a backgrounded iPhone that found the fixed service.
+    private let presenceUUID = CBUUID(string: "F377E502-0000-1000-8000-00805F9B34FB")
 
     private let node: FerryNode
     /// Short menu line ("Bluetooth off", …) or nil when there's nothing to say.
@@ -73,12 +75,18 @@ final class Bluetooth: NSObject, CBPeripheralManagerDelegate, @unchecked Sendabl
     /// (Re)starts advertising when the presence UUID changed (or after power-on).
     private func advertise() {
         guard let manager, manager.state == .poweredOn else { return }
+        // P7: with an iPhone or iPad paired, the fixed Ferry service goes in too (it lands in the
+        // overflow area, which iPhones read even in the background).
+        let iphone = node.applePhonePaired()
         let uuid = node.presenceBleUuid()
-        guard uuid != advertised else { return }
-        advertised = uuid
+        let key = iphone ? uuid + "+fixed" : uuid
+        guard key != advertised else { return }
+        advertised = key
         manager.stopAdvertising()
+        var uuids = [CBUUID(string: uuid)]
+        if iphone { uuids.append(serviceUUID) }
         // No local name: the 128-bit UUID fills the advert, and a name would identify the Mac.
-        manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [CBUUID(string: uuid)]])
+        manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: uuids])
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
@@ -94,8 +102,10 @@ final class Bluetooth: NSObject, CBPeripheralManagerDelegate, @unchecked Sendabl
             peripheral.removeAllServices()
             let service = CBMutableService(type: serviceUUID, primary: true)
             // value nil = dynamic: reads come to didReceiveRead (the PSM changes on every publish).
-            service.characteristics = [CBMutableCharacteristic(type: psmUUID, properties: .read,
-                                                                value: nil, permissions: .readable)]
+            service.characteristics = [
+                CBMutableCharacteristic(type: psmUUID, properties: .read, value: nil, permissions: .readable),
+                CBMutableCharacteristic(type: presenceUUID, properties: .read, value: nil, permissions: .readable),
+            ]
             peripheral.add(service)
             // Unencrypted: Android can't open a secure channel without bonding; QUIC/TLS secures it.
             peripheral.publishL2CAPChannel(withEncryption: false)
@@ -124,10 +134,14 @@ final class Bluetooth: NSObject, CBPeripheralManagerDelegate, @unchecked Sendabl
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
-        guard request.characteristic.uuid == psmUUID, let psm else {
+        let value: Data
+        if request.characteristic.uuid == presenceUUID {
+            value = node.presenceCharValue()
+        } else if request.characteristic.uuid == psmUUID, let psm {
+            value = withUnsafeBytes(of: psm.littleEndian) { Data($0) }
+        } else {
             return peripheral.respond(to: request, withResult: .unlikelyError)
         }
-        let value = withUnsafeBytes(of: psm.littleEndian) { Data($0) }
         guard request.offset <= value.count else { return peripheral.respond(to: request, withResult: .invalidOffset) }
         request.value = value.subdata(in: request.offset..<value.count)
         peripheral.respond(to: request, withResult: .success)

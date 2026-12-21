@@ -234,6 +234,22 @@ Ayatana AppIndicator (see the CI job for the package names); on Windows, WebView
 | P6.8 Texts from an Android phone in the window (conversations, a conversation, reply), new texts as notifications | ✅ |
 | Not yet: Windows Bluetooth (needs a GATT pipe on Windows and in the Android app; Windows has no public LE L2CAP), inverted-role advertising for iPhones (P7), the browser extension shared with the Mac, signed installers | |
 
+## P7 status (iPhone and iPad)
+
+`ios/` is the SwiftUI app for iOS and iPadOS 26 on the same core (FerryCore and FerryLogic come
+from `mac/`). `scripts/build-apple.sh` now builds the iOS slices too; then `cd ios && xcodegen`
+and open `Ferry.xcodeproj`. CI builds it for the simulator.
+
+| Item | Result |
+|---|---|
+| P7.1 Pairing by QR (camera) or typed code; keys in the Keychain (this device only) | ✅ builds in CI; ⏳ on an iPhone; AccessorySetupKit waits on [D9] |
+| P7.2 Share extension queues files (or a link) for a paired device; the app sends what waits whenever it's open and the device is reachable; failed sends wait too; long sends run in a continued-processing task with the system progress; senders say "Open Ferry on <iPhone>" when it doesn't answer (Android, Mac, desktop) | ✅ queue logic tested in FerryLogic; ⏳ background behaviour on an iPhone |
+| P7.3 Local Push Connectivity | ⏳ needs Apple's entitlement first |
+| P7.4 Inverted roles: computers and Android advertise the fixed Ferry service while an iPhone or iPad is paired (platform kept from each Hello in the trust store) and serve nonce‖tag; the iPhone scans for it (also in the background), checks it's a paired device, then opens the L2CAP channel | ✅ core and its test (`cli/tests/iphone.rs`); Mac and Linux serve it; ⏳ with an iPhone |
+| P7.5 Joining a computer's or Android phone's network (NEHotspotConfiguration, join once, asks first) | ✅ builds; ⏳ [D6]; AWDL with a Mac and Wi-Fi Aware between iPhones: not yet ([D7], [D11]) |
+| P7.6 Send Clipboard button; paste prompt when Ferry opens with something new copied; a link shared to Ferry opens on the other device | ✅ |
+| P7.7 Linux: iPhone notifications and texts over Bluetooth (ANCS, MAP) | not yet ([D3]) |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

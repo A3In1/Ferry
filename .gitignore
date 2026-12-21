@@ -15,3 +15,9 @@ android/.idea/
 mac/build/
 # Tauri (desktop/): generated at build time
 desktop/gen/
+# iPhone app (ios/): XcodeGen makes these from project.yml
+ios/Ferry.xcodeproj/
+ios/Ferry/Info.plist
+ios/Ferry/Ferry.entitlements
+ios/ShareExtension/Info.plist
+ios/ShareExtension/ShareExtension.entitlements

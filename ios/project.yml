@@ -1,0 +1,73 @@
+# XcodeGen spec for the iPhone and iPad app (P7). `brew install xcodegen && xcodegen` makes
+# Ferry.xcodeproj (not committed). The core comes from ../mac (FerryCore, FerryLogic), so run
+# scripts/build-apple.sh first: it builds the xcframework with the iOS slices.
+name: Ferry
+options:
+  bundleIdPrefix: dev.ferry
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  FerryMac:
+    path: ../mac
+settings:
+  base:
+    # Swift 5 mode like the generated FerryCore bindings (UniFFI 0.32 async callbacks)
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Ferry:
+    type: application
+    platform: iOS
+    sources: [Ferry]
+    dependencies:
+      - package: FerryMac
+        product: FerryCore
+      - package: FerryMac
+        product: FerryLogic
+      - target: ShareExtension
+    entitlements:
+      path: Ferry/Ferry.entitlements
+      properties:
+        com.apple.security.application-groups: [group.dev.ferry.ios]
+        com.apple.developer.networking.HotspotConfiguration: true
+    info:
+      path: Ferry/Info.plist
+      properties:
+        CFBundleDisplayName: Ferry
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: Ferry scans the pairing QR code shown on your other device.
+        NSBluetoothAlwaysUsageDescription: Ferry finds your paired devices nearby and carries files over Bluetooth when there's no Wi-Fi.
+        NSLocalNetworkUsageDescription: Ferry finds your paired devices on this Wi-Fi network.
+        NSBonjourServices: [_ferry._udp]
+        UIBackgroundModes: [bluetooth-central, processing]
+        BGTaskSchedulerPermittedIdentifiers: [dev.ferry.ios.send.*]
+        # received files show in the Files app under On My iPhone > Ferry
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources: [ShareExtension]
+    dependencies:
+      - package: FerryMac
+        product: FerryLogic
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups: [group.dev.ferry.ios]
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Ferry
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 50
+              NSExtensionActivationSupportsImageWithMaxCount: 50
+              NSExtensionActivationSupportsMovieWithMaxCount: 50
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true

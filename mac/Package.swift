@@ -3,10 +3,12 @@ import PackageDescription
 
 let package = Package(
     name: "Ferry",
-    platforms: [.macOS(.v15)],
+    // iOS: the iPhone and iPad app (ios/) uses FerryCore and FerryLogic from here (P7).
+    platforms: [.macOS(.v15), .iOS("26.0")],
     products: [
         .executable(name: "Ferry", targets: ["Ferry"]),
         .library(name: "FerryCore", targets: ["FerryCore"]),
+        .library(name: "FerryLogic", targets: ["FerryLogic"]),
     ],
     dependencies: [
         // Auto-update (MIT). Pinned exactly; bump deliberately, it ships inside the app.
