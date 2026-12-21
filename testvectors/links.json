@@ -1,0 +1,20 @@
+{
+  "about": "Links a device may open when a paired device sends a Link event or shares text: only absolute http or https URLs with a host, after trimming surrounding whitespace. open = the trimmed URL, or null when the text is not one. Hand-written; checked by the Android (Links.sharedUrl) and Mac (webURL) unit tests.",
+  "cases": [
+    { "text": "https://example.com/a?b=c#d", "open": "https://example.com/a?b=c#d" },
+    { "text": "http://example.com", "open": "http://example.com" },
+    { "text": "HTTP://example.com", "open": "HTTP://example.com" },
+    { "text": "  https://example.com/path \n", "open": "https://example.com/path" },
+    { "text": "https://192.168.1.20:8080/", "open": "https://192.168.1.20:8080/" },
+    { "text": "javascript:alert(1)", "open": null },
+    { "text": "file:///etc/passwd", "open": null },
+    { "text": "ftp://example.com", "open": null },
+    { "text": "ssh://host", "open": null },
+    { "text": "intent://x#Intent;scheme=http;end", "open": null },
+    { "text": "https://", "open": null },
+    { "text": "https:///path", "open": null },
+    { "text": "example.com", "open": null },
+    { "text": "https://a.com b", "open": null },
+    { "text": "", "open": null }
+  ]
+}

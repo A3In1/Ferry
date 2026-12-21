@@ -46,7 +46,7 @@ use crate::node::{Node, addr_of};
 pub const USB_PORT: u16 = 47100;
 
 const MAGIC: &[u8; 4] = b"FRY1";
-const HELLO_LEN: usize = 4 + 32;
+pub(crate) const HELLO_LEN: usize = 4 + 32;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Largest IPv4 UDP payload.
 const MAX_DATAGRAM: usize = 65_507;
@@ -294,9 +294,7 @@ async fn hello<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     ours: EndpointId,
 ) -> Result<EndpointId> {
-    let mut out = [0u8; HELLO_LEN];
-    out[..4].copy_from_slice(MAGIC);
-    out[4..].copy_from_slice(ours.as_bytes());
+    let out = hello_bytes(ours);
     let mut got = [0u8; HELLO_LEN];
     timeout(HELLO_TIMEOUT, async {
         s.write_all(&out).await?;
@@ -308,7 +306,15 @@ async fn hello<S: AsyncRead + AsyncWrite + Unpin>(
     parse_hello(&got, ours)
 }
 
-fn parse_hello(b: &[u8; HELLO_LEN], ours: EndpointId) -> Result<EndpointId> {
+/// Our bridge hello: `FRY1` + our 32-byte endpoint key.
+pub(crate) fn hello_bytes(ours: EndpointId) -> [u8; HELLO_LEN] {
+    let mut out = [0u8; HELLO_LEN];
+    out[..4].copy_from_slice(MAGIC);
+    out[4..].copy_from_slice(ours.as_bytes());
+    out
+}
+
+pub(crate) fn parse_hello(b: &[u8; HELLO_LEN], ours: EndpointId) -> Result<EndpointId> {
     ensure!(&b[..4] == MAGIC, "not a Ferry USB bridge");
     let id = EndpointId::from_bytes(b[4..].try_into().unwrap())
         .context("bad device id in USB bridge hello")?;

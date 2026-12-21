@@ -3,6 +3,7 @@ name = "ferry-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false # path dependencies; never published to crates.io
 
 [dependencies]
 ferry-proto.workspace = true

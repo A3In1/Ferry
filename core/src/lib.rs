@@ -11,6 +11,8 @@ pub mod pairing;
 pub mod sanitize;
 pub mod trust;
 pub mod usb;
+#[cfg(test)]
+mod vectors;
 
 pub use ferry_proto::v1 as proto;
 

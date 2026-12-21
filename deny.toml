@@ -1,0 +1,42 @@
+# cargo deny check (run in CI, see .github/workflows/ci.yml): S9 supply-chain gate.
+
+[graph]
+all-features = true
+
+[advisories]
+# Vulnerabilities always fail. Unmaintained crates fail only when we depend on them directly;
+# transitive ones (today paste via iroh's netlink stack) are reported by `cargo audit`.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+# Permissive licenses only, plus MPL-2.0 (file-level copyleft) for UniFFI.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions come from iroh and uniffi's own trees; worth seeing, not worth failing on.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
