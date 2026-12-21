@@ -104,6 +104,8 @@ pub enum FfiNotice {
     PresenceChanged,
     /// P10, phone: a computer is (or no longer is) using this phone remotely: the indicator.
     RemotePhone { peer_id: String, active: bool },
+    /// P11, phone: a computer is (or no longer is) using this phone's camera.
+    Camera { peer_id: String, active: bool },
 }
 
 impl From<ferry_core::node::Notice> for FfiNotice {
@@ -115,6 +117,10 @@ impl From<ferry_core::node::Notice> for FfiNotice {
             N::CodeBurnt => Self::CodeBurnt,
             N::PresenceChanged => Self::PresenceChanged,
             N::RemotePhone { peer, active } => Self::RemotePhone {
+                peer_id: peer,
+                active,
+            },
+            N::Camera { peer, active } => Self::Camera {
                 peer_id: peer,
                 active,
             },
@@ -388,6 +394,111 @@ impl ControlLink {
         if let Some(l) = self.link.lock().unwrap().take() {
             l.close();
         }
+    }
+}
+
+/// P11, phone: the app's camera (Camera2 + MediaCodec, AVCapture + VideoToolbox).
+#[uniffi::export(foreign)]
+pub trait FfiCameraSource: Send + Sync {
+    #[allow(clippy::too_many_arguments)]
+    /// Open the camera and encoder and push into `feed`. lens 0 back, 1 front, 2 external;
+    /// codec 1 H.264, 2 HEVC. Return "" when started, else the reason shown on the computer.
+    fn start(
+        &self,
+        peer_id: String,
+        lens: u8,
+        width: u16,
+        height: u16,
+        fps: u8,
+        codec: u8,
+        feed: Arc<CameraFeed>,
+    ) -> String;
+    fn stop(&self);
+    fn keyframe(&self);
+}
+
+struct CameraSourceAdapter(Arc<dyn FfiCameraSource>);
+
+impl ferry_core::camera::CameraSource for CameraSourceAdapter {
+    fn start(
+        &self,
+        peer: &str,
+        req: &ferry_core::camera::CameraStart,
+        feed: Arc<ferry_core::camera::CameraFeed>,
+    ) -> std::result::Result<(), String> {
+        let why = self.0.start(
+            peer.to_string(),
+            req.lens as u8,
+            req.width,
+            req.height,
+            req.fps,
+            req.codec as u8,
+            Arc::new(CameraFeed(feed)),
+        );
+        if why.is_empty() { Ok(()) } else { Err(why) }
+    }
+    fn stop(&self) {
+        self.0.stop()
+    }
+    fn keyframe(&self) {
+        self.0.keyframe()
+    }
+}
+
+/// P11, phone: where the encoder's output goes. Each call returns false once the session has
+/// ended: stop the camera.
+#[derive(uniffi::Object)]
+pub struct CameraFeed(Arc<ferry_core::camera::CameraFeed>);
+
+#[uniffi::export]
+impl CameraFeed {
+    /// codec 1 H.264, 2 HEVC; again whenever the size or rotation changes.
+    pub fn header(&self, codec: u8, width: u16, height: u16, fps: u8, rotation: u16) -> bool {
+        use ferry_core::media::Codec;
+        self.0.header(ferry_core::media::Header {
+            codec: if codec == 2 { Codec::Hevc } else { Codec::H264 },
+            width,
+            height,
+            fps,
+            rotation,
+        })
+    }
+
+    /// One Annex-B access unit. flags bit0 keyframe, bit1 codec config.
+    pub fn frame(&self, pts_us: u64, flags: u8, data: Vec<u8>) -> bool {
+        self.0.frame(ferry_core::media::Frame {
+            pts_us,
+            flags,
+            data,
+        })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+}
+
+/// P11, desktop: a phone camera's video, record by record, and why it ended.
+#[uniffi::export(foreign)]
+pub trait FfiCameraSink: Send + Sync {
+    fn on_header(&self, codec: u8, width: u16, height: u16, rotation: u16);
+    fn on_frame(&self, pts_us: u64, flags: u8, data: Vec<u8>);
+    /// The phone ended it (camera turned off, app closed); not called after `stop`.
+    fn on_end(&self, reason: String);
+}
+
+/// P11, desktop: a running phone-camera session.
+#[derive(uniffi::Object)]
+pub struct CameraSession(ferry_core::camera::CameraSession);
+
+#[uniffi::export(async_runtime = "tokio")]
+impl CameraSession {
+    pub async fn keyframe(&self) -> Result<()> {
+        Ok(self.0.keyframe().await?)
+    }
+
+    pub async fn stop(&self) {
+        self.0.stop().await
     }
 }
 
@@ -2003,6 +2114,59 @@ impl FerryNode {
     /// P10.1, phone: the computers with Remote phone turned on (off by default).
     pub fn set_remote_phone_peers(&self, peer_ids: Vec<String>) {
         self.node.set_remote_phone_peers(peer_ids);
+    }
+
+    /// P11, phone: the app's camera; `None` when the app can't capture (iPhone in the
+    /// background), which ends a running session.
+    pub fn set_camera_source(&self, source: Option<Arc<dyn FfiCameraSource>>) {
+        self.node.set_camera_source(source.map(|s| {
+            Arc::new(CameraSourceAdapter(s)) as Arc<dyn ferry_core::camera::CameraSource>
+        }));
+    }
+
+    /// P11, phone: the computers with Camera turned on (off by default).
+    pub fn set_camera_peers(&self, peer_ids: Vec<String>) {
+        self.node.set_camera_peers(peer_ids);
+    }
+
+    /// P11, desktop: start a paired phone's camera. lens 0 back, 1 front, 2 external; codec 1
+    /// H.264, 2 HEVC. The phone picks the nearest size it can do (the first header says which).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn open_camera(
+        &self,
+        peer_id: String,
+        lens: u8,
+        width: u16,
+        height: u16,
+        fps: u8,
+        codec: u8,
+        sink: Arc<dyn FfiCameraSink>,
+    ) -> Result<Arc<CameraSession>> {
+        use ferry_core::media::{Codec, Record};
+        let req = ferry_core::camera::CameraStart {
+            session: 0,
+            lens: ferry_core::camera::Lens::from_u8(lens),
+            width,
+            height,
+            fps,
+            codec: if codec == 2 { Codec::Hevc } else { Codec::H264 },
+        };
+        let frames = sink.clone();
+        let s = self
+            .node
+            .open_camera(
+                &peer_id,
+                req,
+                move |r| match r {
+                    Record::Header(h) => {
+                        frames.on_header(h.codec as u8, h.width, h.height, h.rotation)
+                    }
+                    Record::Frame(f) => frames.on_frame(f.pts_us, f.flags, f.data),
+                },
+                move |why| sink.on_end(why),
+            )
+            .await?;
+        Ok(Arc::new(CameraSession(s)))
     }
 
     /// P9: use this computer's mouse and keyboard on a paired computer (FSP2).

@@ -82,6 +82,8 @@ pub enum Notice {
     PresenceChanged,
     /// P10, phone: a computer is (or no longer is) using this phone remotely: show the indicator.
     RemotePhone { peer: String, active: bool },
+    /// P11, phone: a computer is (or no longer is) using this phone's camera.
+    Camera { peer: String, active: bool },
 }
 
 pub type NoticeFn = Arc<dyn Fn(Notice) + Send + Sync>;
@@ -298,6 +300,9 @@ pub struct Node {
     motion_sinks: MotionSinks,
     /// P10.1: the phone's adbd tunnel settings.
     tunnel: crate::tunnel::SharedTunnel,
+    /// P11: the phone's camera settings, and the desktop's open camera sessions.
+    camera: crate::camera::SharedCamera,
+    camera_sinks: crate::camera::Sinks,
     services: Services,
     device: DeviceInfo,
     /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
@@ -399,47 +404,61 @@ impl Node {
             notices: cfg.notices.clone(),
             open: Mutex::default(),
         }));
+        let camera = crate::camera::SharedCamera::default();
+        let camera_sinks = crate::camera::Sinks::default();
+        let camera_node = Arc::new(std::sync::OnceLock::new());
+        services.register(Arc::new(crate::camera::CameraService {
+            config: camera.clone(),
+            notices: cfg.notices.clone(),
+            node: camera_node.clone(),
+            sinks: camera_sinks.clone(),
+        }));
         let mut device = cfg.device;
         if device.platform.is_empty() {
             device.platform = capabilities::this_platform().into();
         }
-        let node = Arc::new_cyclic(|this| Node {
-            this: this.clone(),
-            endpoint,
-            keys,
-            notices: cfg.notices,
-            unauth: Mutex::default(),
-            #[cfg(feature = "mdns")]
-            pairing_mdns: Mutex::new(None),
-            pairing_seen: Mutex::default(),
-            lookup,
-            usb_lookup,
-            usb: Mutex::default(),
-            name: pairing::clean_name(&cfg.device_name),
-            presence_key: Mutex::new(ident.presence_key),
-            presence_nonce: Mutex::new((rand::random(), Instant::now())),
-            trust: Mutex::new(trust),
-            ticket: Mutex::new(None),
-            code: Mutex::new(None),
-            confirm: cfg.confirm_pairing,
-            receiver,
-            events: cfg.events,
-            sessions: Mutex::default(),
-            dials: Mutex::default(),
-            screens,
-            motion_sinks,
-            tunnel,
-            services,
-            os: Mutex::new((device.platform.clone(), device.os_version.clone())),
-            device,
-            link: Mutex::default(),
-            settings: Mutex::default(),
-            net_changed: Mutex::new(Instant::now()),
-            seen: Mutex::default(),
-            pauses: Mutex::default(),
-            #[cfg(feature = "mdns")]
-            mdns: Mutex::new(None),
-            up: Default::default(),
+        let node = Arc::new_cyclic(|this| {
+            let _ = camera_node.set(this.clone());
+            Node {
+                this: this.clone(),
+                endpoint,
+                keys,
+                notices: cfg.notices,
+                unauth: Mutex::default(),
+                #[cfg(feature = "mdns")]
+                pairing_mdns: Mutex::new(None),
+                pairing_seen: Mutex::default(),
+                lookup,
+                usb_lookup,
+                usb: Mutex::default(),
+                name: pairing::clean_name(&cfg.device_name),
+                presence_key: Mutex::new(ident.presence_key),
+                presence_nonce: Mutex::new((rand::random(), Instant::now())),
+                trust: Mutex::new(trust),
+                ticket: Mutex::new(None),
+                code: Mutex::new(None),
+                confirm: cfg.confirm_pairing,
+                receiver,
+                events: cfg.events,
+                sessions: Mutex::default(),
+                dials: Mutex::default(),
+                screens,
+                motion_sinks,
+                tunnel,
+                camera,
+                camera_sinks,
+                services,
+                os: Mutex::new((device.platform.clone(), device.os_version.clone())),
+                device,
+                link: Mutex::default(),
+                settings: Mutex::default(),
+                net_changed: Mutex::new(Instant::now()),
+                seen: Mutex::default(),
+                pauses: Mutex::default(),
+                #[cfg(feature = "mdns")]
+                mdns: Mutex::new(None),
+                up: Default::default(),
+            }
         });
 
         if saved != Some(node.port())
@@ -1182,6 +1201,46 @@ impl Node {
     /// P10.1, phone side: the computers with Remote phone turned on (off by default, S7).
     pub fn set_remote_phone_peers(&self, peers: Vec<String>) {
         self.tunnel.lock().unwrap().allowed = peers.into_iter().collect();
+    }
+
+    /// P11, phone: the app's camera (`None` = no camera; sessions end).
+    pub fn set_camera_source(&self, source: Option<Arc<dyn crate::camera::CameraSource>>) {
+        self.camera.lock().unwrap().source = source;
+        crate::camera::enforce(&self.camera);
+    }
+
+    /// P11, phone: the computers with Camera turned on (off by default); a running session for a
+    /// computer that was removed ends.
+    pub fn set_camera_peers(&self, peers: impl IntoIterator<Item = String>) {
+        self.camera.lock().unwrap().allowed = peers.into_iter().collect();
+        crate::camera::enforce(&self.camera);
+    }
+
+    /// P11, desktop: start a paired phone's camera. Records arrive in `on_record` (from the
+    /// network task: hand them off quickly); `on_end` gets the phone's reason if it ends there.
+    pub async fn open_camera(
+        self: &Arc<Self>,
+        peer_id: &str,
+        req: crate::camera::CameraStart,
+        on_record: impl FnMut(crate::media::Record) + Send + 'static,
+        on_end: impl FnOnce(String) + Send + 'static,
+    ) -> Result<crate::camera::CameraSession> {
+        crate::camera::CameraSession::open(
+            self,
+            self.camera_sinks.clone(),
+            peer_id,
+            req,
+            on_record,
+            on_end,
+        )
+        .await
+    }
+
+    /// A uni stream to a paired peer (the caller writes the prefix).
+    pub async fn open_uni_on(self: &Arc<Self>, peer_id: &str) -> Result<SendStream> {
+        let id = self.trusted(peer_id)?;
+        let conn = self.session(id).await?;
+        Ok(timeout(NET_TIMEOUT, conn.open_uni()).await??)
     }
 
     /// A bi stream to a paired peer on `channel` (the caller writes the prefix).

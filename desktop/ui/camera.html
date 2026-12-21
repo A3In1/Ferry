@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Phone camera</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+    #bar { display: flex; gap: 8px; padding: 6px; flex-wrap: wrap; align-items: center; }
+    #stage { flex: 1; display: flex; align-items: center; justify-content: center; background: #111; min-height: 0; }
+    canvas { max-width: 100%; max-height: 100%; }
+    #say { padding: 6px; margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <select id="lens" title="Which camera">
+      <option value="0">Back camera</option>
+      <option value="1">Front camera</option>
+    </select>
+    <select id="quality" title="Picture size">
+      <option value="720">720p</option>
+      <option value="1080">1080p</option>
+    </select>
+    <label id="vcamRow" title="Zoom, Meet, Teams and other apps can pick it as a camera"><input type="checkbox" id="vcam" checked> Let other apps use it</label>
+    <button id="go">Start</button>
+  </div>
+  <p id="say" class="muted">Turn on Camera in Ferry on the phone, then press Start. For the lowest delay, a phone that offers Webcam in its USB options can be plugged in and used directly instead.</p>
+  <div id="stage"><canvas id="screen" width="1280" height="720"></canvas></div>
+  <script src="camera.js"></script>
+</body>
+</html>

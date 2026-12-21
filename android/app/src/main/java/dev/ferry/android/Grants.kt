@@ -35,6 +35,11 @@ enum class Grant(val key: String, val label: String, val short: String, val why:
         "remote", "Remote phone", "Remote phone",
         "Use this phone from your computers, even locked and far away (developer mode: turn on wireless debugging and allow the computer once)",
     ),
+    /** P11: the camera runs only while a computer uses it, with Android's camera indicator on. */
+    CAMERA(
+        "camera", "Camera", "Camera", "Use this phone as a camera on your computers, for video calls",
+        listOf(Manifest.permission.CAMERA),
+    ),
 }
 
 // shortcut: grants are global, not per Mac, and don't expire after 30 days unused; make them
@@ -65,6 +70,7 @@ object Grants {
             Grant.MEDIA -> FerryListener.instance?.refreshMedia()
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
+            Grant.CAMERA -> PhoneCamera.apply(ctx)
             else -> {}
         }
     }
@@ -82,6 +88,7 @@ object Grants {
             Grant.MEDIA -> Outbox.broadcast(FerryListener.CLEARED) // clear the Mac's stale now-playing
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
+            Grant.CAMERA -> PhoneCamera.apply(ctx)
             else -> {}
         }
     }

@@ -32,6 +32,7 @@ pub const SUPPORTED: &[&str] = &[
     LINK_UPGRADE,
     PHONELINK,
     SCREEN_FSP2,
+    MEDIA_CAMERA,
 ];
 
 /// What both sides speak, sorted. Unknown strings are kept: a newer pair agrees on them.

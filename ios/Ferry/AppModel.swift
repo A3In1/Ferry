@@ -40,6 +40,15 @@ final class AppModel {
     private var bluetooth: Bluetooth?
     private var startTask: Task<Void, Never>?
     private var totals: [String: UInt64] = [:]
+    /// P11: this device as a camera on paired computers (off by default; only while on screen).
+    var cameraOn = UserDefaults.standard.bool(forKey: "cameraOn") {
+        didSet {
+            UserDefaults.standard.set(cameraOn, forKey: "cameraOn")
+            applyCamera()
+        }
+    }
+    private let camera = PhoneCamera()
+    private var onScreen = true
 
     init() {
         startTask = Task { await start() }
@@ -80,6 +89,7 @@ final class AppModel {
     func refresh() {
         guard let node else { return }
         peers = node.peers()
+        applyCamera()
         // the share extension offers these
         let summary = peers.map { PeerSummary(id: $0.id, name: $0.name) }
         try? JSONEncoder().encode(summary).write(to: Shared.peersFile, options: .atomic)
@@ -89,7 +99,17 @@ final class AppModel {
 
     // MARK: foreground and background
 
+    /// The camera is offered only while Ferry is on screen and Camera is on.
+    func applyCamera() {
+        guard let node else { return }
+        let on = cameraOn && onScreen
+        node.setCameraSource(source: on ? camera : nil)
+        node.setCameraPeers(peerIds: on ? peers.map(\.id) : [])
+    }
+
     func foreground() {
+        onScreen = true
+        applyCamera()
         bluetooth?.setScanning(true)
         let pb = UIPasteboard.general
         if paste.shouldOffer(changeCount: pb.changeCount, hasContent: pb.hasStrings || pb.hasURLs), !peers.isEmpty {
@@ -106,6 +126,9 @@ final class AppModel {
     func background() {
         // iOS suspends the app: only Bluetooth state restoration and long sends keep going
         bluetooth?.setScanning(false)
+        // the camera can't run off screen: a running session ends (the computer keeps the last frame)
+        onScreen = false
+        applyCamera()
     }
 
     // MARK: pairing

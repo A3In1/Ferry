@@ -63,6 +63,7 @@ final class AppModel {
     var remoteInputMonitor: Any?
     /// P10: remote-phone windows by phone.
     var remoteWindows: [String: RemotePhoneWindow] = [:]
+    var cameraWindows: [String: PhoneCameraWindow] = [:]
     // Phase 5 (Messages.swift), by peer id: texts and calls, open Messages windows, who an active call is with.
     var phoneTexts: [String: PhoneTexts] = [:]
     var messageWindows: [String: MessagesWindow] = [:]
@@ -278,7 +279,7 @@ final class AppModel {
                           + "Show a new code to pair.")
         case .ticketReplaced, .wrongCode:
             onPairingNotice(notice)
-        case .remotePhone:
+        case .remotePhone, .camera:
             break // phones only
         }
     }

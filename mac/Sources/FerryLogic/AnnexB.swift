@@ -34,4 +34,31 @@ public enum AnnexB {
         }
         return out
     }
+
+    /// P11: units back to Annex-B (4-byte start codes), for the media channel.
+    public static func withStartCodes(_ units: [Data]) -> Data {
+        var out = Data()
+        for u in units {
+            out.append(contentsOf: [0, 0, 0, 1])
+            out.append(u)
+        }
+        return out
+    }
+
+    /// P11: VideoToolbox's AVCC output (big-endian lengths of `lengthSize` bytes) as Annex-B.
+    /// A truncated length or unit ends the conversion there.
+    public static func fromAVCC(_ data: Data, lengthSize: Int = 4) -> Data {
+        let b = [UInt8](data)
+        var units: [Data] = []
+        var i = 0
+        while i + lengthSize <= b.count {
+            var len = 0
+            for k in 0..<lengthSize { len = len << 8 | Int(b[i + k]) }
+            i += lengthSize
+            guard len > 0, i + len <= b.count else { break }
+            units.append(Data(b[i..<(i + len)]))
+            i += len
+        }
+        return withStartCodes(units)
+    }
 }
