@@ -279,7 +279,7 @@ final class AppModel {
                           + "Show a new code to pair.")
         case .ticketReplaced, .wrongCode:
             onPairingNotice(notice)
-        case .remotePhone:
+        case .remotePhone, .camera:
             break // phones only
         }
     }

@@ -14,13 +14,6 @@ import FerryCore
     private let display = AVSampleBufferDisplayLayer()
     private let status = NSTextField(labelWithString: "Starting the phone's camera…")
     private var session: CameraSession?
-    private lazy var sink = CameraSink(video: VideoSink(layer: display) { [weak self] in
-        Task { @MainActor in try? await self?.session?.keyframe() }
-    }, rotate: { [weak self] r in
-        Task { @MainActor in self?.rotate(r) }
-    }, ended: { [weak self] why in
-        Task { @MainActor in self?.status.stringValue = "\(why). The last picture stays." }
-    })
 
     init(model: AppModel, peer: FfiPeer) {
         self.model = model
@@ -54,6 +47,13 @@ import FerryCore
         display.frame = window?.contentView?.bounds ?? .zero
         Task {
             guard let node = model.node else { return }
+            let sink = CameraSink(video: VideoSink(layer: display) { [weak self] in
+                Task { @MainActor in try? await self?.session?.keyframe() }
+            }, rotate: { [weak self] r in
+                Task { @MainActor in self?.rotate(r) }
+            }, ended: { [weak self] why in
+                Task { @MainActor in self?.status.stringValue = "\(why). The last picture stays." }
+            })
             do {
                 session = try await node.openCamera(peerId: peer.id, lens: 0, width: 1280, height: 720, fps: 30, codec: 1, sink: sink)
                 status.stringValue = ""
