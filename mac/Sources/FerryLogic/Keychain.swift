@@ -74,14 +74,19 @@ public final class KeychainStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let d = dataProtection { return d }
+        // Reads can succeed without the entitlement (and find nothing), so probe with a write.
         let probe: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: "probe",
+            kSecAttrSynchronizable as String: false,
             kSecUseDataProtectionKeychain as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
-        let s = SecItemCopyMatching(probe as CFDictionary, nil)
+        var add = probe
+        add[kSecValueData as String] = Data([0])
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let s = SecItemAdd(add as CFDictionary, nil)
+        if s == errSecSuccess { SecItemDelete(probe as CFDictionary) }
         let ok = s != errSecMissingEntitlement
         dataProtection = ok
         return ok
