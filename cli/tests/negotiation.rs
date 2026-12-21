@@ -16,6 +16,13 @@ use tokio::sync::mpsc;
 type Rx = mpsc::UnboundedReceiver<(String, Event, Instant)>;
 
 async fn node(root: &Path, name: &str, device: DeviceInfo) -> (Arc<Node>, Rx) {
+    // parallel tests can't all have Ferry's port: any free one unless a test picked its own
+    let port = if device.port == ferry_core::node::DEFAULT_PORT {
+        0
+    } else {
+        device.port
+    };
+    let device = DeviceInfo { port, ..device };
     let (tx, rx) = mpsc::unbounded_channel();
     let node = Node::start(NodeConfig {
         on_event: Arc::new(move |peer, ev| {
