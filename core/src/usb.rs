@@ -73,6 +73,10 @@ pub const MAX_BRIDGES: usize = 8;
 pub const MAX_UNTRUSTED_BRIDGES: usize = 2;
 /// Hellos being read at once; more connections are closed unread.
 pub const MAX_PENDING_HELLOS: usize = 4;
+/// Bytes of datagrams a Bluetooth bridge holds for the radio before dropping new ones (P4.3).
+/// About 0.3 s at the ~200 KiB/s an L2CAP channel manages: enough to keep it busy, small
+/// enough that an event never waits seconds behind file data.
+pub const BLE_QUEUE_CAP: usize = 64 << 10;
 
 /// One phone currently attached over USB.
 #[derive(Debug, Clone)]
@@ -279,12 +283,22 @@ impl Node {
             bail!("{} already has a USB bridge", peer.fmt_short());
         }
         let (n, b) = (self.clone(), bytes.clone());
+        let slow = serial.starts_with("ble:");
         // spawned under the lock, so its cleanup can't run before the insert below
         let task = tokio::spawn(async move {
             let (r, w) = tokio::io::split(stream);
-            let res = tokio::select! {
-                r = tcp_to_udp(r, &udp, endpoint, &b) => r,
-                r = udp_to_tcp(&udp, endpoint, w, &b) => r,
+            let res = if slow {
+                // Bluetooth (P4.3): a small queue with drop-tail, so QUIC sees loss instead of
+                // seconds of buffer, and events (higher stream priority) overtake file data.
+                tokio::select! {
+                    r = tcp_to_udp(r, &udp, endpoint, &b) => r,
+                    r = udp_to_stream_capped(&udp, endpoint, w, &b, BLE_QUEUE_CAP, None) => r,
+                }
+            } else {
+                tokio::select! {
+                    r = tcp_to_udp(r, &udp, endpoint, &b) => r,
+                    r = udp_to_tcp(&udp, endpoint, w, &b) => r,
+                }
             };
             n.bridge_closed(peer, shim, res, b.load(Ordering::Relaxed));
         });
@@ -530,6 +544,73 @@ async fn udp_to_tcp<W: AsyncWrite + Unpin>(
     }
 }
 
+/// [`udp_to_tcp`] for slow links: datagrams wait in a queue of at most `cap` bytes while the
+/// stream is busy; a datagram that doesn't fit is dropped (QUIC treats it as loss and slows
+/// down). `dropped` counts them, for tests and measurements.
+async fn udp_to_stream_capped<W: AsyncWrite + Unpin>(
+    udp: &UdpSocket,
+    endpoint: SocketAddr,
+    mut w: W,
+    bytes: &AtomicU64,
+    cap: usize,
+    dropped: Option<&AtomicU64>,
+) -> Result<()> {
+    let mut queue: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
+    let mut queued = 0usize;
+    let mut buf = vec![0u8; 65_535];
+    let mut out = Vec::with_capacity(BATCH + 2 + MAX_DATAGRAM);
+    loop {
+        // Take what's waiting and write it as one batch; while the write blocks, keep reading,
+        // so this queue (not the kernel's socket buffer) decides what is dropped.
+        out.clear();
+        while let Some(d) = queue.front() {
+            if !out.is_empty() && out.len() + 2 + d.len() > BATCH {
+                break;
+            }
+            let d = queue.pop_front().expect("front");
+            queued -= d.len();
+            out.extend_from_slice(&(d.len() as u16).to_be_bytes());
+            out.extend_from_slice(&d);
+        }
+        let idle = out.is_empty();
+        let write = async {
+            if idle {
+                std::future::pending::<std::io::Result<()>>().await
+            } else {
+                w.write_all(&out).await
+            }
+        };
+        tokio::pin!(write);
+        loop {
+            tokio::select! {
+                r = &mut write => {
+                    r?;
+                    bytes.fetch_add(out.len() as u64, Ordering::Relaxed);
+                    break;
+                }
+                r = udp.recv_from(&mut buf) => {
+                    let (n, from) = r?;
+                    if from != endpoint || !(1..=MAX_DATAGRAM).contains(&n) {
+                        debug!(%from, "bridge shim: dropped datagram");
+                        continue;
+                    }
+                    if queued + n > cap {
+                        if let Some(d) = dropped {
+                            d.fetch_add(1, Ordering::Relaxed);
+                        }
+                        continue;
+                    }
+                    queued += n;
+                    queue.push_back(buf[..n].to_vec());
+                    if idle {
+                        break; // nothing being written: start a write with it
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,6 +734,100 @@ mod tests {
         assert_eq!(links.iter().filter(|l| l.serial == "usb-1").count(), 1);
         assert!(links.iter().any(|l| l.peer_id == id));
         n.shutdown().await;
+    }
+
+    /// How long a datagram sent right after a flood takes to cross a ~200 KiB/s "radio", and
+    /// how many were dropped, with the given shim loop.
+    async fn marker_delay(capped: bool) -> (Duration, u64) {
+        let shim = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let ep = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let (shim_addr, ep_addr) = (shim.local_addr().unwrap(), ep.local_addr().unwrap());
+        let (near, mut far) = tokio::io::duplex(4096);
+        let (bytes, dropped) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (b, d) = (bytes.clone(), dropped.clone());
+        let pump = tokio::spawn(async move {
+            if capped {
+                let _ =
+                    udp_to_stream_capped(&shim, ep_addr, near, &b, BLE_QUEUE_CAP, Some(&d)).await;
+            } else {
+                let _ = udp_to_tcp(&shim, ep_addr, near, &b).await;
+            }
+        });
+        // the "radio": paced at 200 KiB/s; reports when the marker frame arrives
+        let (seen_tx, seen_rx) = tokio::sync::oneshot::channel();
+        let radio = tokio::spawn(async move {
+            let mut buf = vec![0u8; MAX_DATAGRAM];
+            let mut seen_tx = Some(seen_tx);
+            let mut r = tokio::io::BufReader::with_capacity(4096, &mut far);
+            while let Ok(Some(n)) = read_frame(&mut r, &mut buf).await {
+                if n == 7
+                    && buf[0] == 0xff
+                    && let Some(t) = seen_tx.take()
+                {
+                    let _ = t.send(std::time::Instant::now());
+                }
+                let us = (n as u64 + 2) * 1_000_000 / (200 << 10);
+                tokio::time::sleep(Duration::from_micros(us)).await;
+            }
+        });
+        let junk = vec![1u8; 1200];
+        for _ in 0..1500 {
+            ep.send_to(&junk, shim_addr).await.unwrap();
+        }
+        // like QUIC, resend until it gets through (a full queue drops it)
+        let t0 = std::time::Instant::now();
+        let resend = tokio::spawn(async move {
+            loop {
+                ep.send_to(&[0xff; 7], shim_addr).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let at = tokio::time::timeout(Duration::from_secs(30), seen_rx)
+            .await
+            .expect("marker arrives")
+            .unwrap();
+        for t in [resend, pump, radio] {
+            t.abort();
+        }
+        (at - t0, dropped.load(Ordering::Relaxed))
+    }
+
+    /// P4.3: behind a slow radio, a datagram sent after a flood waits at most for the capped
+    /// queue, not for everything the kernel would buffer; the rest is dropped.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn slow_link_queue_is_capped() {
+        let (waited, dropped) = marker_delay(true).await;
+        assert!(dropped > 0, "the flood overflows the cap");
+        // cap + one batch + the 4 KiB pipe at 200 KiB/s is about 0.65 s
+        assert!(
+            waited < Duration::from_millis(1500),
+            "marker waited {waited:?}"
+        );
+        eprintln!("capped queue: marker after {waited:?}; {dropped} datagrams dropped");
+    }
+
+    /// P4.4 numbers for the README: the same flood with and without the cap.
+    /// `cargo test --release -p ferry-core -- --ignored slow_link_numbers --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn slow_link_numbers() {
+        for capped in [false, true] {
+            let mut v = Vec::new();
+            for _ in 0..5 {
+                v.push(marker_delay(capped).await.0);
+            }
+            v.sort();
+            println!(
+                "{}: marker behind a flood at 200 KiB/s: median {:?}, worst {:?}",
+                if capped {
+                    "capped 64 KiB"
+                } else {
+                    "uncapped (kernel buffer)"
+                },
+                v[2],
+                v[4]
+            );
+        }
     }
 
     #[tokio::test]

@@ -34,6 +34,19 @@ object Tickets {
         return name.ifEmpty { null }
     }
 
+    /** The ticket's `id=` (the showing device's id), for matching a device the picker found. */
+    fun id(ticket: String): String? =
+        ticket.removePrefix(PREFIX).split('&').firstOrNull { it.startsWith("id=") }?.removePrefix("id=")?.ifEmpty { null }
+
+    /**
+     * The same ticket with its addresses (`a=`) replaced: for addresses the system picker gave
+     * (Android 17 without local network access only lets us dial those).
+     */
+    fun withAddrs(ticket: String, addrs: List<String>): String {
+        val parts = ticket.removePrefix(PREFIX).split('&').filterNot { it.startsWith("a=") }
+        return PREFIX + (parts + ("a=" + addrs.take(16).joinToString(","))).joinToString("&")
+    }
+
     /** What people type for an 8-digit pairing code: digits, ignoring spaces and dashes. Null if not 8 digits. */
     fun code(typed: String): String? = typed.filter { !it.isWhitespace() && it != '-' }.takeIf { it.length == 8 && it.all(Char::isDigit) }
 

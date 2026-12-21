@@ -3,6 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 (target 37): any traffic to the LAN (mDNS, QUIC to the Mac). Asked with Bluetooth:
+         both are in the Nearby devices group. Lan.kt has the picker fallback when it's refused. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Re-arm the Bluetooth presence scan after a reboot (P4.2). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Wi-Fi locks during Share Cursor (power save off). -->
@@ -27,6 +32,8 @@
     <!-- CDM association with the Mac: start the service from a background scan hit. -->
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
+    <!-- Android 16+: the system tells FerryCompanion when the associated Mac appears (P4.2). -->
+    <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
 
     <!-- Messages and Calls (each behind its own switch, asked only when turned on). -->
     <uses-permission android:name="android.permission.READ_SMS" />
@@ -141,6 +148,26 @@
         <receiver
             android:name=".TransferCancel"
             android:exported="false" />
+
+        <!-- After a reboot or an update: re-arm the Bluetooth presence scan, no app opening needed. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Android 16+: bound by the system while the associated Mac is present (P4.2). -->
+        <service
+            android:name=".FerryCompanion"
+            android:exported="true"
+            android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE">
+            <intent-filter>
+                <action android:name="android.companion.CompanionDeviceService" />
+            </intent-filter>
+        </service>
 
         <!-- Bluetooth presence scan results (PendingIntent; works with the process dead). -->
         <receiver

@@ -176,7 +176,7 @@ class FerryService : Service() {
     fun readvertise() {
         val node = Ferry.node.value ?: return
         presence?.stop()
-        presence = NsdPresence(this, node).also { it.start(Ferry.scope) }
+        presence = if (Lan.allowed(this)) NsdPresence(this, node).also { it.start(Ferry.scope) } else null
     }
 
     private suspend fun run() {
@@ -193,7 +193,8 @@ class FerryService : Service() {
         Ferry.node.value = node
         Ferry.status.value = RUNNING
         Ferry.refreshPeers()
-        presence = NsdPresence(this, node).also { it.start(Ferry.scope) }
+        // Android 17 with local network refused: no mDNS (USB, Bluetooth and the device picker still work)
+        if (Lan.allowed(this)) presence = NsdPresence(this, node).also { it.start(Ferry.scope) }
         val usbUp = catching { node.usbServe() }
             .onSuccess { Ferry.usbListening.value = true }
             .onFailure { Log.w(TAG, "USB bridge unavailable", it) } // Wi-Fi still works without it.

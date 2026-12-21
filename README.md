@@ -187,6 +187,17 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | No key bytes in files on Mac or Android | ✅ tested in the core (`no_key_bytes_in_files_after_migration`) and the Android store (`KeysTest`); ⏳ on the devices |
 | Device tests: typed-code pairing Mac with vivo; key migration on the vivo | ⏳ |
 
+## P4 status (Android 17 and Bluetooth fixes)
+
+| Item | Result |
+|---|---|
+| targetSdk 37; `ACCESS_LOCAL_NETWORK` asked together with Bluetooth (one Nearby devices question), on first launch and from Connection | ✅ app; ⏳ on an Android 17 phone |
+| Local network refused: pairing and reconnecting through Android's device picker (`DiscoveryRequest.FLAG_SHOW_PICKER`), whose picks may be dialed without the permission; mDNS stays off; USB and Bluetooth unaffected (T24, T26b) | ✅ app; the Mac advertises a pairing-mode record named after the Mac while a QR code or typed code is shown, so the picker lists it |
+| After a reboot or update: the Bluetooth presence scan is re-armed by a boot receiver (no node needed); on Android 16+ companion presence observing (`startObservingDevicePresence`) also starts Ferry through `FerryCompanion` | ✅ app; ⏳ reboot test on an Android 16 or 17 phone |
+| Bluetooth send queue capped at 64 KiB with drop-tail (the core's shim), and a 16 KiB pipe to the radio, so QUIC sees loss instead of seconds of buffer and events (stream priority 10) overtake file data | ✅ `core/src/usb.rs` (`udp_to_stream_capped`) |
+| Measured here (emulated 200 KiB/s radio, a datagram sent right after a flood): uncapped median 0.74 s, worst 1.02 s; capped median 0.47 s, worst 0.78 s | ✅ `cargo test --release -p ferry-core -- --ignored slow_link_numbers --nocapture`; the kernel buffer on this machine is small, phones buffer more |
+| Bluetooth throughput, idle battery and event delay behind a file on the vivo | ⏳ device test |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

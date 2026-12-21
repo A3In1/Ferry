@@ -29,6 +29,18 @@ class TicketsTest {
     }
 
     @Test
+    fun pickerAddresses() {
+        val t = "ferry://pair?v=1&id=abc&s=00&n=Mac&a=192.168.1.2:4000"
+        assertEquals("abc", Tickets.id(t))
+        assertNull(Tickets.id("ferry://pair?v=1&s=00"))
+        assertEquals(
+            "ferry://pair?v=1&id=abc&s=00&n=Mac&a=10.0.0.5:47101,[fe80::1%3]:47101",
+            Tickets.withAddrs(t, listOf("10.0.0.5:47101", "[fe80::1%3]:47101")),
+        )
+        assertEquals("ferry://pair?v=1&id=abc&a=1.2.3.4:5", Tickets.withAddrs("ferry://pair?v=1&id=abc", listOf("1.2.3.4:5")))
+    }
+
+    @Test
     fun typedCodes() {
         assertEquals("12345678", Tickets.code(" 1234 5678 "))
         assertEquals("12345678", Tickets.code("1234-5678"))

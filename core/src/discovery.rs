@@ -144,7 +144,9 @@ mod mdns {
             if !on {
                 return None;
             }
-            let instance = format!("ferry-pair-{}", hex::encode(rand::random::<[u8; 4]>()));
+            // The device name as the instance name: Android's device picker shows it (P4.1).
+            // Pairing mode is public anyway; the presence record stays anonymous.
+            let instance = instance_label(&node.device_name());
             let host = format!("{instance}.local.");
             let txt = node.pairing_txt();
             let info = ServiceInfo::new(MDNS_SERVICE, &instance, &host, (), node.port(), &txt[..])
@@ -222,6 +224,22 @@ mod mdns {
         }
     }
 
+    /// A DNS-SD instance label: at most 63 bytes, cut on a character boundary.
+    pub(crate) fn instance_label(name: &str) -> String {
+        let mut out = String::new();
+        for c in name.chars().filter(|c| !c.is_control() && *c != '.') {
+            if out.len() + c.len_utf8() > 63 {
+                break;
+            }
+            out.push(c);
+        }
+        if out.trim().is_empty() {
+            "Ferry".into()
+        } else {
+            out
+        }
+    }
+
     /// Returns the registered fullname.
     fn register(d: &ServiceDaemon, node: &Node) -> Result<String> {
         let instance = format!("ferry-{}", hex::encode(rand::random::<[u8; 6]>()));
@@ -238,6 +256,17 @@ mod mdns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "mdns")]
+    #[test]
+    fn instance_labels_fit_dns() {
+        use super::mdns::instance_label;
+        assert_eq!(instance_label("Vara's MacBook Pro"), "Vara's MacBook Pro");
+        assert_eq!(instance_label("a.b\nc"), "abc");
+        assert_eq!(instance_label("  "), "Ferry");
+        let long = instance_label(&"ü".repeat(40));
+        assert!(long.len() <= 63 && long.chars().all(|c| c == 'ü'));
+    }
 
     #[test]
     fn tags_match_only_the_right_peer() {

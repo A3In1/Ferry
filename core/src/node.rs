@@ -463,6 +463,10 @@ impl Node {
             expires: Instant::now() + TICKET_TTL,
             failures: 0,
         });
+        // P4.1: a phone without the local network permission finds us through Android's
+        // device picker, which lists pairing-mode records (no secret in it).
+        #[cfg(feature = "mdns")]
+        self.refresh_pairing_advert();
         Ok(self.ticket_string(secret))
     }
 
@@ -479,6 +483,8 @@ impl Node {
     /// Stops showing the QR ticket (the app closed its pairing screen).
     pub fn cancel_pairing_ticket(&self) {
         *self.ticket.lock().unwrap() = None;
+        #[cfg(feature = "mdns")]
+        self.refresh_pairing_advert();
     }
 
     /// Typed-code pairing, showing side: a fresh 8-digit code valid 10 minutes, single use.
@@ -492,7 +498,7 @@ impl Node {
             failures: 0,
         });
         #[cfg(feature = "mdns")]
-        self.advertise_pairing(true);
+        self.refresh_pairing_advert();
         digits
     }
 
@@ -500,7 +506,7 @@ impl Node {
     pub fn stop_pairing_code(&self) {
         *self.code.lock().unwrap() = None;
         #[cfg(feature = "mdns")]
-        self.advertise_pairing(false);
+        self.refresh_pairing_advert();
     }
 
     /// Whether a typed code is shown now (expired codes count as not shown).
@@ -572,6 +578,15 @@ impl Node {
             .lock()
             .unwrap()
             .insert(id, (name, addrs, Instant::now()));
+    }
+
+    /// The pairing-mode record is up while a QR ticket or a typed code is shown.
+    #[cfg(feature = "mdns")]
+    fn refresh_pairing_advert(&self) {
+        let now = Instant::now();
+        let ticket = (self.ticket.lock().unwrap().as_ref()).is_some_and(|t| now < t.expires);
+        let code = (self.code.lock().unwrap().as_ref()).is_some_and(|c| now < c.expires);
+        self.advertise_pairing(ticket || code);
     }
 
     #[cfg(feature = "mdns")]
@@ -1443,7 +1458,11 @@ impl Node {
         let mut slot = self.ticket.lock().unwrap();
         let t = slot.as_mut().filter(|t| Instant::now() < t.expires)?;
         if test(&t.secret) {
-            return slot.take().map(|t| t.secret);
+            let secret = slot.take().map(|t| t.secret);
+            drop(slot);
+            #[cfg(feature = "mdns")]
+            self.refresh_pairing_advert();
+            return secret;
         }
         t.failures += 1;
         warn!(failures = t.failures, "invalid pairing ticket proof");
@@ -1495,7 +1514,7 @@ impl Node {
             *slot = None;
             drop(slot);
             #[cfg(feature = "mdns")]
-            self.advertise_pairing(false);
+            self.refresh_pairing_advert();
             return Guess::Right;
         }
         c.failures += 1;
@@ -1509,7 +1528,7 @@ impl Node {
         *slot = None;
         drop(slot);
         #[cfg(feature = "mdns")]
-        self.advertise_pairing(false);
+        self.refresh_pairing_advert();
         warn!("pairing code burnt after {n} wrong guesses");
         (self.notices)(Notice::CodeBurnt);
         Guess::Burnt
