@@ -75,7 +75,7 @@ import UserNotifications
 
     func stop() {
         takeBack("Share Cursor turned off")
-        link?.close()
+        link?.end()
         link = nil
         for t in [tap, watch].compactMap(\.self) { CFMachPortInvalidate(t) }
         for s in sources {

@@ -377,7 +377,8 @@ impl ControlLink {
     pub fn take_back(&self) {
         self.with(|l| l.take_back());
     }
-    pub fn close(&self) {
+    /// Ends the session (not `close`: clashes with Kotlin's AutoCloseable).
+    pub fn end(&self) {
         if let Some(l) = self.link.lock().unwrap().take() {
             l.close();
         }
