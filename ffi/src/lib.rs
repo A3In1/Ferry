@@ -220,6 +220,170 @@ pub struct FfiDirectStatus {
 }
 
 /// A network this device is hosting.
+/// P9: an edge of the target's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl From<FfiEdge> for ferry_core::fsp2::Edge {
+    fn from(e: FfiEdge) -> Self {
+        match e {
+            FfiEdge::Left => Self::Left,
+            FfiEdge::Right => Self::Right,
+            FfiEdge::Top => Self::Top,
+            FfiEdge::Bottom => Self::Bottom,
+        }
+    }
+}
+
+impl From<ferry_core::fsp2::Edge> for FfiEdge {
+    fn from(e: ferry_core::fsp2::Edge) -> Self {
+        use ferry_core::fsp2::Edge;
+        match e {
+            Edge::Left => Self::Left,
+            Edge::Right => Self::Right,
+            Edge::Top => Self::Top,
+            Edge::Bottom => Self::Bottom,
+        }
+    }
+}
+
+/// P9: what the other computer's mouse and keyboard do here (coordinates 0…1 of this desktop;
+/// keys are USB HID usages, modifiers HID bits).
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FfiControlAction {
+    Enter {
+        x: f32,
+        y: f32,
+    },
+    MoveTo {
+        x: f32,
+        y: f32,
+    },
+    Button {
+        button: u8,
+        down: bool,
+    },
+    Key {
+        hid_usage: u16,
+        down: bool,
+        modifiers: u8,
+    },
+    Scroll {
+        dx: f32,
+        dy: f32,
+        flags: u8,
+    },
+    Leave,
+}
+
+/// P9 target: posts input on this computer (CGEventPost on the Mac).
+#[uniffi::export(foreign)]
+pub trait FfiInjector: Send + Sync {
+    fn width(&self) -> u32;
+    fn height(&self) -> u32;
+    fn act(&self, action: FfiControlAction);
+}
+
+struct InjectorBridge(Arc<dyn FfiInjector>);
+
+impl ferry_core::fsp2::Injector for InjectorBridge {
+    fn size(&self) -> (u32, u32) {
+        (self.0.width(), self.0.height())
+    }
+    fn act(&self, a: &ferry_core::fsp2::Action) {
+        use ferry_core::fsp2::Action;
+        let a = match *a {
+            Action::Enter { x, y } => FfiControlAction::Enter { x, y },
+            Action::MoveTo { x, y } => FfiControlAction::MoveTo { x, y },
+            Action::Button { button, down } => FfiControlAction::Button { button, down },
+            Action::Key {
+                hid_usage,
+                down,
+                modifiers,
+            } => FfiControlAction::Key {
+                hid_usage,
+                down,
+                modifiers,
+            },
+            Action::Scroll { dx, dy, flags } => FfiControlAction::Scroll { dx, dy, flags },
+            Action::Leave => FfiControlAction::Leave,
+            Action::Send(_) => return,
+        };
+        self.0.act(a);
+    }
+}
+
+/// P9 source: what the other computer says back.
+#[uniffi::export(foreign)]
+pub trait FfiControlListener: Send + Sync {
+    /// The pointer came back: put it at `fraction` along our `edge`.
+    fn on_returned(&self, edge: FfiEdge, fraction: f32);
+    /// The session ended (reason 3: remote input is off on that computer).
+    fn on_ended(&self, reason: u8, detail: String);
+}
+
+/// P9 source side: this computer's mouse and keyboard, used on another computer.
+#[derive(uniffi::Object)]
+pub struct ControlLink {
+    link: std::sync::Mutex<Option<ferry_core::fsp2::SourceLink>>,
+    width: u32,
+    height: u32,
+}
+
+impl ControlLink {
+    fn with(&self, f: impl FnOnce(&ferry_core::fsp2::SourceLink)) {
+        if let Some(l) = self.link.lock().unwrap().as_ref() {
+            f(l);
+        }
+    }
+}
+
+#[uniffi::export]
+impl ControlLink {
+    /// The other computer's desktop in pixels.
+    pub fn target_width(&self) -> u32 {
+        self.width
+    }
+    pub fn target_height(&self) -> u32 {
+        self.height
+    }
+    pub fn active(&self) -> bool {
+        let l = self.link.lock().unwrap();
+        l.as_ref().is_some_and(|l| l.active())
+    }
+    /// The pointer enters the other screen through its `edge` at `fraction` along it.
+    pub fn cross(&self, edge: FfiEdge, fraction: f32) {
+        self.with(|l| l.cross(edge.into(), fraction));
+    }
+    /// Local mouse movement in pixels.
+    pub fn motion(&self, dx: f32, dy: f32) {
+        self.with(|l| l.motion(dx, dy));
+    }
+    pub fn button(&self, button: u8, down: bool) {
+        self.with(|l| l.button(button, down));
+    }
+    pub fn key(&self, hid_usage: u16, down: bool, modifiers: u8) {
+        self.with(|l| l.key(hid_usage, down, modifiers));
+    }
+    pub fn scroll(&self, dx: f32, dy: f32, flags: u8) {
+        self.with(|l| l.scroll(dx, dy, flags));
+    }
+    /// The kill hotkey: everything is released over there and the pointer comes home.
+    pub fn take_back(&self) {
+        self.with(|l| l.take_back());
+    }
+    pub fn close(&self) {
+        if let Some(l) = self.link.lock().unwrap().take() {
+            l.close();
+        }
+    }
+}
+
 /// One form of a copied item (P8.3): `text/plain` or `image/png`, at most 1 MiB.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiClipRep {
@@ -334,16 +498,20 @@ pub struct FfiPairingDevice {
 #[derive(uniffi::Object)]
 pub struct ScreenStream {
     send: tokio::sync::Mutex<Option<ferry_core::node::SendStream>>,
-    recv: tokio::sync::Mutex<ferry_core::node::RecvStream>,
+    recv: tokio::sync::Mutex<Option<ferry_core::node::RecvStream>>,
     live: std::sync::Mutex<Option<ferry_core::node::ScreenLive>>,
+    version: u8,
+    motion: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<ferry_core::fsp2::Motion>>>,
 }
 
 impl From<ferry_core::node::Screen> for ScreenStream {
     fn from(s: ferry_core::node::Screen) -> Self {
         Self {
             send: tokio::sync::Mutex::new(Some(s.send)),
-            recv: tokio::sync::Mutex::new(s.recv),
+            recv: tokio::sync::Mutex::new(Some(s.recv)),
             live: std::sync::Mutex::new(Some(s.live)),
+            version: s.version,
+            motion: std::sync::Mutex::new(s.motion),
         }
     }
 }
@@ -352,10 +520,38 @@ impl From<ferry_core::node::Screen> for ScreenStream {
 impl ScreenStream {
     /// The next chunk of bytes; empty once the other side has finished.
     pub async fn read(&self) -> Result<Vec<u8>> {
+        let mut recv = self.recv.lock().await;
+        let recv = recv
+            .as_mut()
+            .ok_or_else(|| FerryError::msg("screen stream taken by serve_control"))?;
         // read_chunk hands over QUIC's own buffer: no zeroed 64 KiB per call on the frame path
-        let chunk =
-            (self.recv.lock().await.read_chunk(64 * 1024).await).map_err(anyhow::Error::from)?;
+        let chunk = (recv.read_chunk(64 * 1024).await).map_err(anyhow::Error::from)?;
         Ok(chunk.map(|b| b.to_vec()).unwrap_or_default())
+    }
+
+    /// 1: FSP1 (Share Cursor to a phone), 2: FSP2 (cursor and keyboard from a computer, P9).
+    pub fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// P9 target side of an FSP2 stream: plays the other computer's mouse and keyboard through
+    /// `injector` until the session ends. With `allowed` false (remote input is off for this
+    /// device, the default) it tells the other side and ends.
+    pub async fn serve_control(&self, injector: Arc<dyn FfiInjector>, allowed: bool) -> Result<()> {
+        let screen = ferry_core::node::Screen {
+            send: (self.send.lock().await.take())
+                .ok_or_else(|| FerryError::msg("screen stream finished"))?,
+            recv: (self.recv.lock().await.take())
+                .ok_or_else(|| FerryError::msg("screen stream finished"))?,
+            live: (self.live.lock().unwrap().take())
+                .ok_or_else(|| FerryError::msg("screen stream finished"))?,
+            version: self.version,
+            motion: self.motion.lock().unwrap().take(),
+        };
+        Ok(
+            ferry_core::fsp2::serve_target(screen, Arc::new(InjectorBridge(injector)), allowed)
+                .await?,
+        )
     }
 
     pub async fn write(&self, data: Vec<u8>) -> Result<()> {
@@ -1657,6 +1853,34 @@ impl FerryNode {
 
     pub async fn check_in(&self, peer_id: String) -> Result<()> {
         Ok(self.node.check_in(&peer_id).await?)
+    }
+
+    /// P9: use this computer's mouse and keyboard on a paired computer (FSP2).
+    pub async fn open_control(
+        &self,
+        peer_id: String,
+        listener: Arc<dyn FfiControlListener>,
+    ) -> Result<Arc<ControlLink>> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let link = ferry_core::fsp2::SourceLink::connect(&self.node, &peer_id, tx).await?;
+        let (width, height) = link.target_size;
+        tokio::spawn(async move {
+            use ferry_core::fsp2::SourceEvent;
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    SourceEvent::Returned { edge, fraction } => {
+                        listener.on_returned(edge.into(), fraction)
+                    }
+                    SourceEvent::Ended { reason, detail } => listener.on_ended(reason, detail),
+                    SourceEvent::CrossAcked { .. } => {}
+                }
+            }
+        });
+        Ok(Arc::new(ControlLink {
+            link: std::sync::Mutex::new(Some(link)),
+            width,
+            height,
+        }))
     }
 
     /// Mac: open a screen stream (Share Cursor control) to a paired phone.

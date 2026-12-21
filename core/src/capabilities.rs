@@ -18,8 +18,9 @@ pub const FILE_MANIFEST: &str = "file.manifest/1";
 pub const LINK_UPGRADE: &str = "link.upgrade/1";
 /// The Phone Link rule (P8.4): PhoneLinkState from a Windows computer.
 pub const PHONELINK: &str = "phonelink/1";
-/// Later phases; listed so the table and tests know their names. Not spoken by this build.
+/// Cursor and keyboard over datagrams between computers (P9).
 pub const SCREEN_FSP2: &str = "screen.fsp2/1";
+/// Later phases; listed so the table and tests know their names. Not spoken by this build.
 pub const MEDIA_CAMERA: &str = "media.camera/1";
 pub const MIGRATE: &str = "migrate/1";
 
@@ -30,6 +31,7 @@ pub const SUPPORTED: &[&str] = &[
     FILE_MANIFEST,
     LINK_UPGRADE,
     PHONELINK,
+    SCREEN_FSP2,
 ];
 
 /// What both sides speak, sorted. Unknown strings are kept: a newer pair agrees on them.
