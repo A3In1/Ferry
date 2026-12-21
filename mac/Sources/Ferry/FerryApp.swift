@@ -593,7 +593,7 @@ struct PairView: View {
                 case .codeBurnt:
                     code = nil
                     warning = "Three wrong codes were typed, so that code stopped working. If they weren't all yours, someone nearby tried to pair."
-                case .presenceChanged, .remotePhone:
+                case .presenceChanged, .remotePhone, .camera:
                     break
                 }
             }
