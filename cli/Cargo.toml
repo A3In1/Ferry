@@ -19,4 +19,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rand = "0.10"
 
 [dev-dependencies]
+hex = "0.4"
+blake3.workspace = true
+anyhow.workspace = true
 tempfile = "3"

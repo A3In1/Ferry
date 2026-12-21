@@ -148,6 +148,24 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | 1,000 events in order during a 1 GB transfer, none later than 100 ms (loopback) | ✅ worst 4.3 ms, all 1,000 sent while the 1 GB moved (release, `--ignored`) |
 | Path switch time Mac with vivo, cable pulled mid-transfer [D5] | ⏳ device test |
 
+## P2 status (reliable transfers, `file.manifest/1`)
+
+| Item | Result |
+|---|---|
+| Manifest with whole-file BLAKE3, ManifestReply, chunk frames with per-chunk BLAKE3, PackHeader, EntryResult, BatchDone | ✅ `core/src/file/manifest.rs`, channel version 2; older peers keep v1 |
+| A file is complete or absent: verified chunks only, whole-file check, fsync, no-replace placement, `name (1).ext` | ✅ |
+| Resume from the last whole chunk, also from a different batch (partials keyed by content) | ✅ tested with a damaged partial too |
+| Refusals: declined, no space (free-space check), over per-device limits, busy; per-device auto-accept | ✅ core; ⏳ the per-device Ask / auto-accept switch in the apps |
+| Folders (structure kept, never mixed into an earlier copy), pause and continue | ✅ core (`pause_transfer`); ⏳ app buttons |
+| Retry queue in the core (outbox) | ⏳ not built: resends resume, but nothing re-queues a batch by itself yet |
+| 7-day cleanup of partials (T53); failures listed per file for an end screen (`SendReport.failed`) | ✅ core; ⏳ app end screen |
+| Download-mark API in the core (`Receiver::set_download_mark`) | ✅ hook; the Mac keeps its own quarantine; Windows and Linux in P6 |
+| 10,000 files of 50 KB at ≥ 60% of bulk (loopback, release) | ✅ 61% (234 vs 383 MiB/s); thin margin |
+| Sender or receiver killed 20 times at random points; batch completes, files identical, nothing partial | ✅ in-process kills (`cli/tests/transfers.rs`); the SIGKILL CLI test (`crash_resume`) also passes on v2 |
+| Disk full | ✅ refused up front by the free-space check; ENOSPC while writing reports NO_SPACE (unit test, no real full disk here) |
+| Manifest and frame fuzzers for 1 h | ⏳ 20,000 random inputs in a unit test only; cargo-fuzz targets come with P3.6 |
+| 2 GB folder Mac to vivo and back over USB and Wi-Fi with a cable pull | ⏳ device test |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

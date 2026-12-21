@@ -383,6 +383,15 @@ async fn send(
             secs,
             r.bytes_sent as f64 / MIB / secs.max(1e-9)
         );
+        for (name, why) in &r.failed {
+            eprintln!("  not saved: {name}: {why}");
+        }
+        if !r.failed.is_empty() {
+            bail!(
+                "{} file(s) couldn't be saved on the other device",
+                r.failed.len()
+            );
+        }
         if (r.files_sent as usize) < files.len() {
             bail!(
                 "{} of {} files were declined",
