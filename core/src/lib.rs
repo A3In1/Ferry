@@ -2,6 +2,7 @@
 
 #[cfg(not(target_os = "android"))]
 pub mod adb;
+pub mod camera;
 pub mod capabilities;
 pub mod channel;
 pub mod codes;

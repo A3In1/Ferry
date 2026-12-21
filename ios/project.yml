@@ -47,7 +47,7 @@ targets:
         CFBundleDisplayName: Ferry
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSCameraUsageDescription: Ferry scans the pairing QR code shown on your other device.
+        NSCameraUsageDescription: Ferry scans the pairing QR code shown on your other device, and lets you use this camera on your computers when you turn that on.
         NSBluetoothAlwaysUsageDescription: Ferry finds your paired devices nearby and carries files over Bluetooth when there's no Wi-Fi.
         NSLocalNetworkUsageDescription: Ferry finds your paired devices on this Wi-Fi network.
         NSBonjourServices: [_ferry._udp]

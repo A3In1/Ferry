@@ -1,3 +1,4 @@
+import AVFoundation
 import FerryCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -24,6 +25,14 @@ struct ContentView: View {
                                 Button("Forget", role: .destructive) { model.forget(p) }
                             }
                     }
+                }
+                Section {
+                    Toggle("Use as a camera on computers", isOn: $model.cameraOn)
+                        .onChange(of: model.cameraOn) { _, on in
+                            if on { AVCaptureDevice.requestAccess(for: .video) { _ in } }
+                        }
+                } footer: {
+                    Text("Only while Ferry is open on screen. With a Mac, Continuity Camera works on its own, without Ferry.")
                 }
                 if !model.lines.isEmpty {
                     Section("Recent") {
