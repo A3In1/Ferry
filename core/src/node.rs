@@ -315,6 +315,8 @@ pub struct Node {
     camera_sinks: crate::camera::Sinks,
     /// P12: new-phone ledgers (`<data dir>/migrate`).
     migrate_dir: PathBuf,
+    /// P13.1: the user's own relay, when set.
+    relay_url: Option<iroh::RelayUrl>,
     services: Services,
     device: DeviceInfo,
     /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
@@ -344,11 +346,31 @@ impl Node {
         };
         let ident = identity::load(&*keys, legacy)?;
         let trust = TrustStore::load(&cfg.data_dir, keys.clone())?;
+        // P13.1: the user's own relay, only if they set one (pinned; never a public relay)
+        let relay = match crate::relay::RelaySettings::load(&cfg.data_dir) {
+            Ok(Some(r)) => match r.validate() {
+                Ok(url) => Some((url, r.pin)),
+                Err(e) => {
+                    warn!("relay setting ignored: {e:#}");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(e) => {
+                warn!("relay setting unreadable: {e:#}");
+                None
+            }
+        };
+        let relay_url = relay.as_ref().map(|(u, _)| u.clone());
         let lookup = MemoryLookup::new();
         let usb_lookup = MemoryLookup::with_provenance("usb");
         for p in trust.list() {
             if let Ok(id) = identity::parse_device_id(&p.id) {
-                lookup.add_endpoint_info(addr_of(id, &p.last_addrs));
+                let mut a = addr_of(id, &p.last_addrs);
+                if let Some(u) = &relay_url {
+                    a = a.with_relay_url(u.clone()); // far apart: through the user's relay
+                }
+                lookup.add_endpoint_info(a);
             }
         }
         // Minimal = crypto provider only: no n0 DNS/pkarr lookup; relays and UPnP off.
@@ -360,15 +382,20 @@ impl Node {
             .datagram_receive_buffer_size(Some(1 << 20))
             .build();
         let builder = |port: u16| -> Result<iroh::endpoint::Builder> {
-            Ok(Endpoint::builder(presets::Minimal)
-                .transport_config(transport.clone())
+            let b = Endpoint::builder(presets::Minimal);
+            let b = match &relay {
+                Some((url, pin)) => b
+                    .relay_mode(RelayMode::Custom(url.clone().into()))
+                    .ca_tls_config(crate::relay::pinned_tls(pin)),
+                None => b.relay_mode(RelayMode::Disabled),
+            };
+            Ok(b.transport_config(transport.clone())
                 .secret_key(ident.secret_key.clone())
                 .alpns(vec![
                     ALPN_SESSION.to_vec(),
                     ALPN_PAIR.to_vec(),
                     ALPN_PAIR_CODE.to_vec(),
                 ])
-                .relay_mode(RelayMode::Disabled)
                 .portmapper_config(PortmapperConfig::Disabled)
                 .address_lookup(lookup.clone())
                 .address_lookup(usb_lookup.clone())
@@ -461,6 +488,7 @@ impl Node {
                 camera,
                 camera_sinks,
                 migrate_dir,
+                relay_url,
                 services,
                 os: Mutex::new((device.platform.clone(), device.os_version.clone())),
                 device,
@@ -958,6 +986,19 @@ impl Node {
         }
     }
 
+    /// P13.1: adds the user's relay (if set) to a peer's addresses.
+    fn with_relay(&self, a: EndpointAddr) -> EndpointAddr {
+        match &self.relay_url {
+            Some(u) => a.with_relay_url(u.clone()),
+            None => a,
+        }
+    }
+
+    /// P13.1: the relay this node uses (from relay.json at start), if any.
+    pub fn relay_url(&self) -> Option<String> {
+        self.relay_url.as_ref().map(|u| u.to_string())
+    }
+
     /// P12, new phone: accept and import the old phone `from`'s MIGRATE batches (`None` ends
     /// new-phone mode). `import` gets each placed file with its category and date.
     pub fn set_migrate_from(
@@ -1426,7 +1467,8 @@ impl Node {
     ) -> Result<Connection> {
         let conn = timeout(
             NET_TIMEOUT,
-            self.endpoint.connect(addr_of(id, &extra), ALPN_SESSION),
+            self.endpoint
+                .connect(self.with_relay(addr_of(id, &extra)), ALPN_SESSION),
         )
         .await
         .context("connecting timed out (is the other device on this network?)")?

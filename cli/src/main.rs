@@ -90,6 +90,12 @@ enum Cmd {
     BenchFile { path: PathBuf, gib: f64 },
     /// Print the published capability table (every platform pair) as Markdown
     Capabilities,
+    /// P13.1: use your own relay for devices far apart (`ferry-relay` prints the address and
+    /// pin); takes effect at the next start. With no address, turns the relay off.
+    Relay {
+        url: Option<String>,
+        pin: Option<String>,
+    },
     /// Mac side of the USB link: attach phones plugged in via adb, receive until Ctrl-C
     Usb {
         #[arg(long, default_value = RECEIVED)]
@@ -156,6 +162,22 @@ async fn main() -> Result<()> {
 
     match cli.cmd {
         Cmd::Capabilities => print!("{}", ferry_core::capabilities::published_markdown()),
+        Cmd::Relay { url, pin } => {
+            use ferry_core::relay::RelaySettings;
+            match (url, pin) {
+                (Some(url), Some(pin)) => {
+                    RelaySettings::save(&data_dir, Some(&RelaySettings { url, pin }))?;
+                    println!("Relay set; it's used from the next start.");
+                }
+                (None, _) => {
+                    RelaySettings::save(&data_dir, None)?;
+                    println!("Relay off.");
+                }
+                (Some(_), None) => {
+                    anyhow::bail!("give the relay's pin too (ferry-relay prints it)")
+                }
+            }
+        }
         Cmd::Id => {
             let id = identity::load_or_create(&data_dir)?;
             println!("{}  {name}", id.secret_key.public().to_z32());

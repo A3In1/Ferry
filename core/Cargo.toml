@@ -14,6 +14,8 @@ blake3.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# P13.1: the pinned TLS check for the user's relay (same rustls as iroh)
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 tracing.workspace = true
 bytes = "1"
 tokio-util = "0.7"

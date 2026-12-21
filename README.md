@@ -331,6 +331,16 @@ only they move messages, call history and app data, and the report says so.
 | P12.2 Android: MediaStore, ContactsContract and CalendarContract export and import; iPhone: PhotoKit (iCloud-only items downloaded first or counted), Contacts and EventKit | ✅ builds and unit tests; ⏳ one iPhone and one Android phone, both directions |
 | P12.3 The official tools named first on both screens | ✅ |
 
+## P13 status (relay, benchmark, extras)
+
+| Item | Result |
+|---|---|
+| P13.1 Self-hosted relay (`relay/`, `ferry-relay`, with `relay/Dockerfile`): opt-in, off by default; a self-signed certificate made on first start and pinned by its BLAKE3 hash on each device (`core/src/relay.rs`), so no certificate authority is trusted; only device ids listed in `allowed.txt` get in, and there is no password. Set with `ferry relay <address> <pin>` or `set_relay` in the apps' core; used from the next start | ✅ `relay/tests/relay.rs` (two devices through the relay; unlisted device and wrong pin refused); ⏳ two devices on different networks |
+| P13.1 Relay setting in the apps' screens | ❌ not built yet (CLI and core only) |
+| P13.2 Benchmark page (`docs/benchmark.md`): loopback figures measured, every device target listed as not measured until run | ✅ |
+| P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
+| P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

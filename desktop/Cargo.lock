@@ -1497,6 +1497,7 @@ dependencies = [
  "mdns-sd",
  "prost",
  "rand 0.10.5",
+ "rustls",
  "serde",
  "serde_json",
  "spake2",

@@ -565,6 +565,29 @@ pub fn migrate_read_ics(text: String) -> Vec<FfiCalEvent> {
         .collect()
 }
 
+/// P13.1: the user's own relay for devices far apart, saved in `data_dir`; used from the node's
+/// next start. An empty `url` turns it off. `pin` is what ferry-relay prints (64 hex digits).
+#[uniffi::export]
+pub fn set_relay(data_dir: String, url: String, pin: String) -> Result<()> {
+    use ferry_core::relay::RelaySettings;
+    let dir = std::path::Path::new(&data_dir);
+    let s = (!url.trim().is_empty()).then(|| RelaySettings {
+        url: url.trim().to_string(),
+        pin: pin.trim().to_string(),
+    });
+    Ok(RelaySettings::save(dir, s.as_ref())?)
+}
+
+/// P13.1: the relay address saved in `data_dir` ("" = none).
+#[uniffi::export]
+pub fn relay_url(data_dir: String) -> String {
+    ferry_core::relay::RelaySettings::load(std::path::Path::new(&data_dir))
+        .ok()
+        .flatten()
+        .map(|s| s.url)
+        .unwrap_or_default()
+}
+
 /// P12: the standard "can't move" lines for a run from `from` to `to` (platform names), for the
 /// report the old phone sends.
 #[uniffi::export]
