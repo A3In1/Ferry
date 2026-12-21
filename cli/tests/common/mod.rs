@@ -21,6 +21,7 @@ pub fn config(root: &Path, name: &str) -> NodeConfig {
         confirm_pairing: Arc::new(|_| Box::pin(async { true })),
         on_screen: Arc::new(|_, _| {}),
         on_event: Arc::new(|_, _| {}),
+        device: Default::default(),
     }
 }
 

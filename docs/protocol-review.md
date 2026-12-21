@@ -8,8 +8,8 @@ items that need both sides to agree go behind feature negotiation (item 1).
 
 | # | Change | Layer | Value | Effort | Status |
 |---|---|---|---|---|---|
-| 1 | Feature list in `Hello` (field 5, `repeated string features`); absent = none | session | enables 2, 3 and later changes without a protocol bump | S | proposed |
-| 2 | One ordered events stream per session (fallback: one stream per event) | framing | fixes notification add/remove reordering; one stream per session instead of per event | M | proposed |
+| 1 | Feature list in `Hello` (field 5, `repeated string features`); absent = none | session | enables 2, 3 and later changes without a protocol bump | S | **done** (P1: `core/src/capabilities.rs`) |
+| 2 | One ordered events stream per session (fallback: one stream per event) | framing | fixes notification add/remove reordering; one stream per session instead of per event | M | **done** (P1: `events.ordered/1`) |
 | 3 | QUIC datagrams for pointer moves (CURSOR move, SCROLL) | screen | moves are dropped, not delayed, on Wi-Fi loss: smoother cursor crossing | M | proposed |
 | 4 | Bluetooth bridge queueing: measure, then cap the queue (drop-tail in the shim) | BLE | events and acks stay fast while a file crawls over Bluetooth | S–M | measure first |
 | 5 | Try BBR instead of the default congestion controller on Wi-Fi | transport | maybe higher throughput on lossy 2.4 GHz; unknown until measured | S | measure first |

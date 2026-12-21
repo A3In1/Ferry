@@ -72,6 +72,8 @@ enum Cmd {
     },
     /// Create a random file of <gib> GiB (for throughput tests)
     BenchFile { path: PathBuf, gib: f64 },
+    /// Print the published capability table (every platform pair) as Markdown
+    Capabilities,
     /// Mac side of the USB link: attach phones plugged in via adb, receive until Ctrl-C
     Usb {
         #[arg(long, default_value = RECEIVED)]
@@ -137,6 +139,7 @@ async fn main() -> Result<()> {
     let name = cli.name.unwrap_or_else(hostname);
 
     match cli.cmd {
+        Cmd::Capabilities => print!("{}", ferry_core::capabilities::published_markdown()),
         Cmd::Id => {
             let id = identity::load_or_create(&data_dir)?;
             println!("{}  {name}", id.secret_key.public().to_z32());
@@ -202,6 +205,7 @@ async fn start(data_dir: &Path, name: &str, download_dir: PathBuf, yes: bool) ->
         // Phase 2 events from the phone, printed for testing
         on_screen: Arc::new(|_, _| {}),
         on_event: Arc::new(|peer, ev| println!("event from {}: {:?}", &peer[..10], ev.kind)),
+        device: Default::default(),
     })
     .await
 }
