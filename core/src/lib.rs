@@ -7,9 +7,11 @@ pub mod channel;
 pub mod codes;
 pub mod discovery;
 pub mod file;
+pub mod fsp2;
 #[cfg(feature = "fuzzing")]
 pub mod fuzz;
 pub mod identity;
+pub mod keymap;
 pub mod keystore;
 pub mod marks;
 pub mod node;

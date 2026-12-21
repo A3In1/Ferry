@@ -380,12 +380,24 @@ extension AppModel {
     /// Idempotent; also from tick (a forgotten phone turns it off).
     func updateCrossing() {
         let want = node == nil ? nil : cursorPeer.flatMap { peer($0)?.id }
-        if crossing?.peerId == want, want == nil || crossing?.edge == cursorEdge { return }
+        let current = crossing?.peerId ?? computerCrossing?.peerId
+        let currentEdge = crossing?.edge ?? computerCrossing?.edge
+        if current == want, want == nil || currentEdge == cursorEdge { return }
         crossing?.stop()
         crossing = nil
+        computerCrossing?.stop()
+        computerCrossing = nil
         guard let want else { return }
-        crossing = Crossing(model: self, peerId: want, edge: cursorEdge)
-        if crossing == nil {
+        // P9: a computer gets the mouse and keyboard over FSP2; a phone gets Share Cursor (FSP1)
+        let made: Bool
+        if isComputer(peer(want)?.platform ?? "") {
+            computerCrossing = ComputerCrossing(model: self, peerId: want, edge: cursorEdge)
+            made = computerCrossing != nil
+        } else {
+            crossing = Crossing(model: self, peerId: want, edge: cursorEdge)
+            made = crossing != nil
+        }
+        if !made {
             UserDefaults.standard.removeObject(forKey: "cursorPeer")
             logger.notice("cursor: macOS refused the event tap (Ferry isn't trusted for Accessibility)")
             if confirm("Allow Ferry to share the cursor", "Turn on Ferry in System Settings → Privacy & Security → Accessibility, then choose "

@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 
 use crate::channel::{CH_EVENTS, CH_FILE, CH_SCREEN, CHANNEL_VERSION, read_msg, read_prefix_any};
 use crate::file::Receiver;
-use crate::node::{ERR_UNKNOWN_CHANNEL, EventFn, Screen, ScreenFn, ScreenLive};
+use crate::node::{ERR_UNKNOWN_CHANNEL, EventFn, MotionSinks, Screen, ScreenFn, ScreenLive};
 use crate::proto::Event;
 
 pub type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -193,26 +193,39 @@ fn is_eof(e: &anyhow::Error) -> bool {
 pub(crate) struct ScreenService {
     pub on_screen: ScreenFn,
     pub live: Arc<AtomicUsize>,
+    pub motion: MotionSinks,
 }
 
 impl Service for ScreenService {
     fn channel(&self) -> u8 {
         CH_SCREEN
     }
+    /// 1: FSP1 (phones), 2: FSP2 (P9, with motion datagrams).
+    fn versions(&self) -> &'static [u8] {
+        &[CHANNEL_VERSION, crate::fsp2::CHANNEL_VERSION]
+    }
     fn on_bi(
         self: Arc<Self>,
         peer: String,
-        _v: u8,
+        version: u8,
         send: SendStream,
         recv: RecvStream,
     ) -> BoxFuture {
         Box::pin(async move {
+            let motion = (version == crate::fsp2::CHANNEL_VERSION).then(|| {
+                // the newest FSP2 session takes the peer's datagrams
+                let (tx, rx) = tokio::sync::mpsc::channel(256);
+                self.motion.lock().unwrap().insert(peer.clone(), tx);
+                rx
+            });
             (self.on_screen)(
                 peer,
                 Screen {
                     send,
                     recv,
                     live: ScreenLive::new(&self.live),
+                    version,
+                    motion,
                 },
             );
         })

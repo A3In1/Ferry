@@ -141,13 +141,21 @@ pub struct PeerSession {
 pub type EventFn = Arc<dyn Fn(String, Event) + Send + Sync>;
 pub type ScreenFn = Arc<dyn Fn(String, Screen) + Send + Sync>;
 
-/// A CH_SCREEN bi stream carrying FSP1 bytes (after the channel prefix).
-/// While any is alive the idle reaper leaves sessions open (cursor sharing can be silent).
+/// A CH_SCREEN bi stream carrying FSP1 (`version` 1) or FSP2 (`version` 2, see
+/// [`crate::fsp2`]) bytes after the channel prefix. While any is alive the idle reaper leaves
+/// sessions open (cursor sharing can be silent).
 pub struct Screen {
     pub send: SendStream,
     pub recv: RecvStream,
     pub live: ScreenLive,
+    pub version: u8,
+    /// FSP2: the peer's motion datagrams (newest last; a full queue drops new ones).
+    pub motion: Option<tokio::sync::mpsc::Receiver<crate::fsp2::Motion>>,
 }
+
+/// Where each peer's FSP2 motion datagrams go (the newest FSP2 session per peer).
+pub(crate) type MotionSinks =
+    Arc<Mutex<HashMap<String, tokio::sync::mpsc::Sender<crate::fsp2::Motion>>>>;
 
 pub struct ScreenLive(Arc<AtomicUsize>);
 
@@ -285,6 +293,7 @@ pub struct Node {
     dials: DialLocks,
     /// Open screen streams (see [`Screen`]).
     screens: Arc<AtomicUsize>,
+    motion_sinks: MotionSinks,
     services: Services,
     device: DeviceInfo,
     /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
@@ -370,6 +379,7 @@ impl Node {
             None => builder(0)?.bind().await.context("bind endpoint")?,
         };
         let screens: Arc<AtomicUsize> = Arc::default();
+        let motion_sinks = MotionSinks::default();
         let receiver = Receiver::new(cfg.download_dir, cfg.accept, cfg.events.clone());
         let mut services = Services::default();
         services.register(Arc::new(FileService(receiver.clone())));
@@ -377,6 +387,7 @@ impl Node {
         services.register(Arc::new(ScreenService {
             on_screen: cfg.on_screen,
             live: screens.clone(),
+            motion: motion_sinks.clone(),
         }));
         let mut device = cfg.device;
         if device.platform.is_empty() {
@@ -406,6 +417,7 @@ impl Node {
             sessions: Mutex::default(),
             dials: Mutex::default(),
             screens,
+            motion_sinks,
             services,
             os: Mutex::new((device.platform.clone(), device.os_version.clone())),
             device,
@@ -1146,7 +1158,22 @@ impl Node {
             send,
             recv,
             live: ScreenLive::new(&self.screens),
+            version: crate::channel::CHANNEL_VERSION,
+            motion: None,
         })
+    }
+
+    /// FSP2 source side (P9): a CH_SCREEN version 2 stream to a paired computer, plus the
+    /// session for motion datagrams. Use [`crate::fsp2::SourceLink`].
+    pub async fn open_control(
+        self: &Arc<Self>,
+        peer_id: &str,
+    ) -> Result<(SendStream, RecvStream, Connection, ScreenLive)> {
+        let id = self.trusted(peer_id)?;
+        let conn = self.session(id).await?;
+        let (mut send, recv) = timeout(NET_TIMEOUT, conn.open_bi()).await??;
+        crate::channel::write_prefix_v(&mut send, CH_SCREEN, crate::fsp2::CHANNEL_VERSION).await?;
+        Ok((send, recv, conn, ScreenLive::new(&self.screens)))
     }
 
     /// The live session with `id` (either direction), or a newly dialed one.
@@ -1649,6 +1676,18 @@ impl Node {
                     let services = self.services.clone();
                     let peer = peer.clone();
                     tokio::spawn(async move { services.route_uni(peer, recv).await });
+                }
+                dg = conn.read_datagram() => {
+                    let Ok(dg) = dg else { break };
+                    // FSP2 motion (P9); anything else is ignored
+                    if let Some(m) = crate::fsp2::Motion::decode(&dg) {
+                        let mut sinks = self.motion_sinks.lock().unwrap();
+                        if let Some(tx) = sinks.get(&peer)
+                            && let Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) = tx.try_send(m)
+                        {
+                            sinks.remove(&peer);
+                        }
+                    }
                 }
             }
         }

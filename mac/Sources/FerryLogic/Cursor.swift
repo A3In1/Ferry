@@ -84,3 +84,63 @@ public struct VirtualCursor: Equatable, Sendable {
 
     public var normalized: (x: Float, y: Float) { (Float(min(max(x, 0), width) / width), Float(y / height)) }
 }
+
+// MARK: P9 cursor and keyboard to another computer (FSP2)
+
+/// The peer is a computer (cursor and keyboard go over with FSP2; phones use Share Cursor).
+public func isComputer(_ platform: String) -> Bool { ["macos", "windows", "linux"].contains(platform) }
+
+/// HID modifier bits (as on the wire) from CGEventFlags raw bits. Left and right aren't told
+/// apart by the flags, so both map to the left key.
+public func hidModifiers(_ flags: UInt64) -> UInt8 {
+    var m: UInt8 = 0
+    if flags & 0x40000 != 0 { m |= 0x01 } // control
+    if flags & 0x20000 != 0 { m |= 0x02 } // shift
+    if flags & 0x80000 != 0 { m |= 0x04 } // option
+    if flags & 0x100000 != 0 { m |= 0x08 } // command
+    return m
+}
+
+/// CGEventFlags raw bits for HID modifier bits (either side).
+public func cgFlags(_ hid: UInt8) -> UInt64 {
+    var f: UInt64 = 0
+    if hid & 0x11 != 0 { f |= 0x40000 }
+    if hid & 0x22 != 0 { f |= 0x20000 }
+    if hid & 0x44 != 0 { f |= 0x80000 }
+    if hid & 0x88 != 0 { f |= 0x100000 }
+    return f
+}
+
+/// A CGMouseButton number (0 left, 1 right, 2 middle, 3 back, 4 forward) as the wire button.
+public func wireButton(_ cg: Int64) -> UInt8? {
+    switch cg {
+    case 0: 1
+    case 1: 2
+    case 2: 3
+    case 3: 4
+    case 4: 5
+    default: nil
+    }
+}
+
+/// The wire button as a CGMouseButton number.
+public func cgButton(_ wire: UInt8) -> Int64? {
+    (1...5).contains(wire) ? Int64(wire) - 1 : nil
+}
+
+/// Is this kVK a modifier key, and which CGEventFlags bit does it hold down?
+public func modifierFlag(forKey kvk: UInt16) -> UInt64? {
+    switch kvk {
+    case 0x3B, 0x3E: 0x40000 // control
+    case 0x38, 0x3C: 0x20000 // shift
+    case 0x3A, 0x3D: 0x80000 // option
+    case 0x37, 0x36: 0x100000 // command
+    case 0x39: 0x10000 // caps lock
+    default: nil
+    }
+}
+
+/// Control-Option-Escape: take the pointer back, or stop another computer's.
+public func isTakeBackKey(_ kvk: UInt16, flags: UInt64) -> Bool {
+    kvk == 0x35 && flags & 0x40000 != 0 && flags & 0x80000 != 0
+}

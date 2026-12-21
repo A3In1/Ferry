@@ -1489,6 +1489,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "bytes",
  "ferry-proto",
  "hex",
  "iroh",
@@ -1530,6 +1531,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows",
+ "x11rb",
  "zbus 5.19.0",
 ]
 

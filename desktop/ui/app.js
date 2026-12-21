@@ -62,6 +62,17 @@ async function refreshPeers() {
     const row = el('li', {}, el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: state })), send);
     if (p.phone && p.connected) row.append(texts);
     row.append(cont, forget);
+    // P9: a computer beside this one shares the mouse and keyboard
+    if (p.computer) {
+      const side = el('select', { title: `Where ${p.name} sits beside this computer` });
+      for (const [v, t] of [['', 'Not beside'], ['left', 'On the left'], ['right', 'On the right'], ['above', 'Above'], ['below', 'Below']]) {
+        side.append(el('option', { value: v, textContent: t, selected: p.side === v }));
+      }
+      side.onchange = async () => { await call('set_layout', { peer: p.id, side: side.value }); refreshPeers(); };
+      const allow = el('input', { type: 'checkbox', checked: p.remote_input });
+      allow.onchange = () => call('set_remote_input', { peer: p.id, allowed: allow.checked });
+      row.append(side, el('label', { className: 'sub', title: `${p.name} can use this computer's mouse and keyboard; Ctrl+Alt+Esc stops it` }, allow, ' Can use my mouse and keyboard'));
+    }
     // P8.4 (Windows): Phone Link shows this phone's notifications, texts and calls instead of Ferry
     if (p.phone_link !== null && p.phone_link !== undefined) {
       const box = el('input', { type: 'checkbox', checked: p.phone_link });
@@ -215,6 +226,18 @@ $('callReplySend').onclick = async () => {
   $('callReply').value = '';
 };
 
+// --- cursor and keyboard (P9) ---
+listen('control-controlled', (e) => {
+  const who = e.payload;
+  $('controlledText').textContent = who ? `${who} is using this computer's mouse and keyboard. Ctrl+Alt+Esc stops it.` : '';
+  show($('controlled'), !!who);
+});
+listen('control-using', (e) => {
+  $('using').textContent = e.payload ? 'Your mouse and keyboard are on the other computer. Ctrl+Alt+Esc brings them back.' : '';
+  show($('using'), !!e.payload);
+});
+$('controlledStop').onclick = () => invoke('stop_remote_input');
+
 // --- transfers ---
 function drawTransfers(rows) {
   const ul = $('transfers');
@@ -283,6 +306,9 @@ async function start() {
   $('status').textContent = await invoke('status');
   try { $('me').textContent = await invoke('device_name'); } catch { return; }
   await loadSettings();
+  const off = await invoke('control_unavailable');
+  $('controlOff').textContent = off;
+  show($('controlOff'), !!off);
   drawTransfers(await invoke('transfers'));
   refreshPeers();
 }

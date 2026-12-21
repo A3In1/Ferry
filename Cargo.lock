@@ -845,6 +845,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "bytes",
  "ferry-proto",
  "hex",
  "iroh",

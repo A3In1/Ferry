@@ -7,10 +7,15 @@ pub mod app;
 #[cfg(target_os = "linux")]
 pub mod bluetooth;
 pub mod clip;
+pub mod control;
 #[cfg(target_os = "linux")]
 pub mod direct;
 #[cfg(windows)]
 pub mod direct_windows;
+#[cfg(windows)]
+pub mod input_windows;
+#[cfg(target_os = "linux")]
+pub mod input_x11;
 pub mod keys;
 pub mod logic;
 

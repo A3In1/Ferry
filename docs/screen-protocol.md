@@ -84,3 +84,37 @@ pub async fn open_screen(&self, peer_id: String) -> Result<Arc<ScreenStream>>;  
 fn on_screen_stream(&self, peer_id: String, stream: Arc<ScreenStream>);         // phone
 ```
 The idle-session reaper must not close a session while a screen stream is open.
+
+# FSP2: cursor and keyboard between computers (P9, `screen.fsp2/1`)
+
+`core/src/fsp2.rs` is the reference (state machines, encoding and their tests). Carrier: a CH_SCREEN
+bi stream with channel version **2**, plus QUIC datagrams on the same session. The *source* is the
+computer whose mouse and keyboard are used; the *target* is the one the pointer moved to.
+
+- Both directions start with `FSP2`, then frames: `u8 type`, `u32 len`, payload (big-endian). Unknown
+  types are skipped; frames over 64 KiB close the stream.
+- Datagram MOTION: `[0x03, 0x02, 0x30, u32 epoch, u32 seq, f32 dx, f32 dy]`. `dx`, `dy` are the *total*
+  movement since the crossing, as fractions of the target's desktop (from its INFO). The newest `seq`
+  wins, so a lost datagram loses nothing. The source batches for 1 ms.
+
+| Type | Name | Payload | Direction |
+|---|---|---|---|
+| `0x01` | INFO | `u32 width`, `u32 height` (desktop px) | target → source, first |
+| `0x03` | END | `u8 reason` (0 normal, 3 not allowed), UTF-8 detail | either |
+| `0x40` | CROSS | `u32 epoch`, `u8 edge` (target's: 0 left, 1 right, 2 top, 3 bottom), `f32 fraction` | source → target |
+| `0x41` | CROSS_ACK | `u32 epoch` | target → source |
+| `0x42` | BUTTON | `u32 epoch`, `u32 motion_seq`, `u8 button` (1 left, 2 right, 3 middle, 4 back, 5 forward), `u8 down`, `f32 dx`, `f32 dy` (the totals at `motion_seq`) | source → target |
+| `0x43` | KEY | `u32 epoch`, `u16 HID usage`, `u8 down`, `u8 HID modifier bits` | source → target |
+| `0x44` | SCROLL | `u32 epoch`, `f32 dx`, `f32 dy` (lines, +dy up), `u8 flags` (bit0 continuous) | source → target |
+| `0x45` | HEARTBEAT | `u32 epoch`, every 200 ms while crossed | source → target |
+| `0x46` | RELEASE_ALL | `u32 epoch` | source → target |
+| `0x47` | RETURN | `u32 epoch`, `u8 edge`, `f32 fraction`: the pointer went back out | target → source |
+| `0x48` | DROP_FILE | `u32 epoch`, 16-byte batch id | source → target |
+
+Rules: CROSS starts a new epoch, releases anything held and acks; messages and motion from any other
+epoch are dropped. A BUTTON first moves to its own totals (so a click lands where it was made even
+if its motion datagram was lost or overtaken). After 3 missed heartbeats, on END, or when the stream
+closes, the target releases every key and button it holds. Remote input is off by default per
+device (S7): the target answers END 3 unless the user allowed that device, shows an indicator while
+the pointer is there, posts nothing on a lock screen, and Ctrl+Alt+Esc (Control-Option-Escape on a
+Mac) takes the pointer back or stops the other computer.
