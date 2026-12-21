@@ -1,0 +1,53 @@
+[package]
+name = "ferry-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Ferry for Windows and Linux (Tauri 2)"
+
+# Its own workspace: the GUI stack (Tauri, WebKitGTK on Linux) stays out of the core's builds.
+[workspace]
+
+[[bin]]
+name = "ferry-desktop"
+path = "src/main.rs"
+
+[lib]
+name = "ferry_desktop"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+ferry-core = { path = "../core", features = ["mdns"] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+hex = "0.4"
+blake3 = "1.8"
+rand = "0.10"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+arboard = { version = "3", default-features = false }
+notify-rust = "4"
+keyring = { version = "3", features = ["sync-secret-service", "windows-native", "crypto-rust"] }
+directories = "6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# NetworkManager for the direct Wi-Fi link (P6.6)
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
