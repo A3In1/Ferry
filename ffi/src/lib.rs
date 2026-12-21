@@ -220,6 +220,13 @@ pub struct FfiDirectStatus {
 }
 
 /// A network this device is hosting.
+/// One form of a copied item (P8.3): `text/plain` or `image/png`, at most 1 MiB.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiClipRep {
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiHosted {
     pub channel_mhz: u32,
@@ -470,6 +477,26 @@ pub enum FfiEvent {
     /// Mac → phone: place a call to this number
     CallDial {
         number: String,
+    },
+    /// P8.3: one copy in one or more forms; replaces Clipboard (receivers take both)
+    ClipboardItem {
+        id: Vec<u8>,
+        reps: Vec<FfiClipRep>,
+        /// a password or code: keep it out of clipboard history and managers
+        sensitive: bool,
+        /// clear it this many seconds later if it is still there (60 when sensitive)
+        expire_s: u32,
+    },
+    /// P8.2: phone → computer: a one-time code from a text; offer Copy, clear after expire_s
+    Code {
+        code: String,
+        sender: String,
+        received_ms: i64,
+        expire_s: u32,
+    },
+    /// P8.4: Windows → phone: Phone Link handles notifications, texts and calls for this computer
+    PhoneLinkState {
+        linked: bool,
     },
     Call {
         state: FfiCallState,
@@ -778,6 +805,24 @@ impl FfiEvent {
             },
             Kind::PhoneRunning(r) => Self::PhoneRunning { running: r.running },
             Kind::CallDial(c) => Self::CallDial { number: c.number },
+            Kind::ClipboardItem(c) => Self::ClipboardItem {
+                id: c.id,
+                reps: (c.reps.into_iter())
+                    .map(|r| FfiClipRep {
+                        mime: r.mime,
+                        data: r.data,
+                    })
+                    .collect(),
+                sensitive: c.sensitive,
+                expire_s: c.expire_s,
+            },
+            Kind::Code(c) => Self::Code {
+                code: c.code,
+                sender: c.sender,
+                received_ms: c.received_ms,
+                expire_s: c.expire_s,
+            },
+            Kind::PhoneLink(p) => Self::PhoneLinkState { linked: p.linked },
         })
     }
 
@@ -928,6 +973,34 @@ impl FfiEvent {
             Self::SmsRead { thread_id } => Kind::SmsRead(proto::SmsRead { thread_id }),
             Self::PhoneRunning { running } => Kind::PhoneRunning(proto::PhoneRunning { running }),
             Self::CallDial { number } => Kind::CallDial(proto::CallDial { number }),
+            Self::ClipboardItem {
+                id,
+                reps,
+                sensitive,
+                expire_s,
+            } => Kind::ClipboardItem(proto::ClipboardItem {
+                id,
+                reps: (reps.into_iter())
+                    .map(|r| proto::Representation {
+                        mime: r.mime,
+                        data: r.data,
+                    })
+                    .collect(),
+                sensitive,
+                expire_s,
+            }),
+            Self::Code {
+                code,
+                sender,
+                received_ms,
+                expire_s,
+            } => Kind::Code(proto::Code {
+                code,
+                sender,
+                received_ms,
+                expire_s,
+            }),
+            Self::PhoneLinkState { linked } => Kind::PhoneLink(proto::PhoneLinkState { linked }),
         };
         proto::Event { kind: Some(kind) }
     }
@@ -1686,6 +1759,12 @@ pub fn core_version() -> String {
     )
 }
 
+/// P8.2: the one-time code in an incoming text, if it carries one (Android sends a Code event).
+#[uniffi::export]
+pub fn extract_code(text: String) -> Option<String> {
+    ferry_core::codes::extract(&text)
+}
+
 #[cfg(test)]
 mod event_tests {
     use super::*;
@@ -1722,6 +1801,22 @@ mod event_tests {
                 dismiss: false,
             },
             FfiEvent::Clipboard { text: "x".into() },
+            FfiEvent::ClipboardItem {
+                id: vec![1; 16],
+                reps: vec![FfiClipRep {
+                    mime: "text/plain".into(),
+                    data: b"pw".to_vec(),
+                }],
+                sensitive: true,
+                expire_s: 60,
+            },
+            FfiEvent::Code {
+                code: "123456".into(),
+                sender: "Bank".into(),
+                received_ms: 5,
+                expire_s: 60,
+            },
+            FfiEvent::PhoneLinkState { linked: true },
             FfiEvent::NowPlaying {
                 active: true,
                 app_name: "Music".into(),

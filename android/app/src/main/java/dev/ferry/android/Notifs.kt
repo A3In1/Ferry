@@ -23,6 +23,7 @@ class FerryApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Grants.init(this)
+        PhoneLink.load(this)
         Notifs.createChannels(this)
         Transfers.start(this)
     }

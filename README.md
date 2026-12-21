@@ -250,6 +250,23 @@ and open `Ferry.xcodeproj`. CI builds it for the simulator.
 | P7.6 Send Clipboard button; paste prompt when Ferry opens with something new copied; a link shared to Ferry opens on the other device | ✅ |
 | P7.7 Linux: iPhone notifications and texts over Bluetooth (ANCS, MAP) | not yet ([D3]) |
 
+## P8 status (phone features and release 1.0)
+
+Every app is version 1.0.0 (`scripts/check-version.sh`, checked in CI). A version tag (`v1.0.0`)
+runs `.github/workflows/release.yml`, which builds Android (Play bundle, Play and full APKs), Mac,
+Linux (.deb, AppImage, Flatpak) and Windows (MSI, installer) and puts them on a draft GitHub
+release. Signing and notarisation run only when their secrets are set. Nothing is published: the
+draft, App Store, Play and Flathub uploads are done by hand.
+
+| Item | Result |
+|---|---|
+| P8.1 Calls: Android sends caller name and number; Answer, Decline and Reply by text (decline, then the phone texts the caller) from the Windows and Linux window; Mac answers on the Mac or the phone (TalkOnMac) | ✅ desktop and Android; ⏳ Mac hands-free on devices [D12]; Linux PipeWire hands-free audio not yet [D13] |
+| P8.2 Codes: the core finds the one-time code in a text (`core/src/codes.rs`, several languages, skips amounts, phone numbers, times); Android sends a Code event; Mac, Windows and Linux show it with Copy (Linux in the notification, Windows in the window); copied codes are marked sensitive and cleared after 60 s; never logged or stored | ✅ core tests; ⏳ on devices; iPhone codes on Linux wait on [D3] |
+| P8.3 ClipboardItem (text, PNG) with a sensitive mark: EXTRA_IS_SENSITIVE on Android, the concealed type on Mac, `x-kde-passwordManagerHint` on Linux, no history, cloud or monitoring on Windows, local-only and expiring on iPhone; automatic sync never sends a password manager's copy, Send Clipboard does (marked) | ✅ |
+| P8.4 Phone Link rule: Windows checks for Phone Link and asks once per phone "Do you use Phone Link with …?"; on yes it sends PhoneLinkState and the phone stops sending that computer notifications, texts, codes and calls; a Phone Link switch per phone in the window | ✅ Android rule tested (`Phase8Test`), desktop rule tested; ⏳ detection on Windows [D18] |
+| P8.5 Play SMS and call-log declaration | ⏳ yours to submit in the Play Console |
+| P8.6 Release builds: draft release from a tag | ✅ workflow; ⏳ first tag; MSIX, App Store and Play uploads by hand |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

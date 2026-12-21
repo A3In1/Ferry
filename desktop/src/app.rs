@@ -10,8 +10,8 @@ use std::time::Duration;
 use ferry_core::file::FileEvent;
 use ferry_core::node::{LocalLink, Node, NodeConfig, Notice};
 use ferry_core::proto::{
-    Clipboard, Event, Link, SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest,
-    event::Kind,
+    CallCommand, Event, Link, PhoneLinkState, SmsMarkRead, SmsMessagesRequest, SmsSend,
+    SmsThreadsRequest, call, call_command, event::Kind,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -35,6 +35,8 @@ pub struct App {
     clip: Arc<Clip>,
     /// Status line for the window ("" when running).
     status: Mutex<String>,
+    /// Phones told about Phone Link during their current session (P8.4).
+    phone_link_told: Mutex<BTreeSet<String>>,
 }
 
 /// A question for the window: pairing codes to compare, or leaving Wi-Fi for a direct link.
@@ -55,6 +57,9 @@ pub struct PeerView {
     platform: String,
     /// Texts and phone notifications come from Android phones.
     phone: bool,
+    /// P8.4, Windows and Android phones only: Phone Link shows this phone's notifications,
+    /// texts and calls here.
+    phone_link: Option<bool>,
 }
 
 #[derive(Clone, Serialize)]
@@ -123,6 +128,83 @@ impl App {
         }
     }
 
+    /// A code's notification: Copy on Linux (desktop notifications with actions); elsewhere the
+    /// window shows the code with its Copy button.
+    fn notify_code(&self, summary: String, body: String, code: String) {
+        #[cfg(target_os = "linux")]
+        {
+            let clip = self.clip.clone();
+            std::thread::spawn(move || {
+                let shown = notify_rust::Notification::new()
+                    .appname("Ferry")
+                    .summary(&summary)
+                    .body(&body)
+                    .action("copy", "Copy")
+                    .timeout(notify_rust::Timeout::Milliseconds(
+                        logic::SENSITIVE_EXPIRY_S * 1000,
+                    ))
+                    .show();
+                match shown {
+                    Ok(h) => h.wait_for_action(|a| {
+                        if a == "copy" {
+                            clip.set_item(&code, true, logic::SENSITIVE_EXPIRY_S);
+                        }
+                    }),
+                    Err(e) => tracing::debug!("notification: {e}"),
+                }
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = code;
+            self.notify(&summary, &format!("{body}. Copy it in Ferry."));
+        }
+    }
+
+    /// P8.4 on Windows: when an Android phone connects, ask once whether Phone Link handles it,
+    /// then tell the phone the answer on every connection.
+    async fn phone_link_check(self: &Arc<Self>, peer: String, name: String) {
+        let installed = std::env::var_os("LOCALAPPDATA")
+            .is_some_and(|d| logic::phone_link_installed(std::path::Path::new(&d)));
+        let answered = self.settings().phone_link.get(&peer).copied();
+        let linked = match logic::phone_link_step(installed, answered) {
+            logic::PhoneLinkStep::Nothing => return,
+            logic::PhoneLinkStep::Tell(l) => l,
+            logic::PhoneLinkStep::Ask => {
+                let yes = self
+                    .ask(
+                        format!("Do you use Phone Link with {name}?"),
+                        format!(
+                            "If you do, Phone Link shows {name}'s notifications, texts and calls here, \
+                             and Ferry stops sending them. Files, the clipboard and links stay with Ferry. \
+                             You can change this in the device's settings."
+                        ),
+                        "Yes, I use Phone Link",
+                        "No",
+                    )
+                    .await;
+                let mut s = self.settings();
+                s.phone_link.insert(peer.clone(), yes);
+                if let Err(e) = s.save(&self.settings_path()) {
+                    tracing::warn!("settings: {e:#}");
+                }
+                *self.settings.lock().unwrap() = s;
+                yes
+            }
+        };
+        self.tell_phone_link(&peer, linked).await;
+    }
+
+    async fn tell_phone_link(&self, peer: &str, linked: bool) {
+        let Ok(node) = self.node() else { return };
+        let ev = Event {
+            kind: Some(Kind::PhoneLink(PhoneLinkState { linked })),
+        };
+        if let Err(e) = node.send_event(peer, &ev).await {
+            tracing::debug!("phone link state: {e:#}");
+        }
+    }
+
     fn file_event(&self, e: FileEvent) {
         if self.transfers.lock().unwrap().apply(&e) {
             let _ = self
@@ -136,6 +218,39 @@ impl App {
         let s = self.settings();
         match ev.kind {
             Some(Kind::Clipboard(c)) if s.clipboard_sync => self.clip.set(&c.text),
+            Some(Kind::ClipboardItem(c)) if s.clipboard_sync => {
+                if let Some(text) = logic::item_text(&c) {
+                    self.clip.set_item(&text, c.sensitive, c.expire_s);
+                }
+            }
+            // P8.2: shown with Copy; the code is never logged or stored
+            Some(Kind::Code(c)) if s.phone_notifications => {
+                let (summary, body) = logic::code_notification(&c.code, &c.sender);
+                self.notify_code(summary, body, c.code.clone());
+                let _ = self.handle.emit(
+                    "code",
+                    serde_json::json!({ "peer": peer, "code": c.code, "sender": c.sender,
+                                        "expire_s": c.expire_s.max(1) }),
+                );
+            }
+            // P8.1: the call window (Windows without Phone Link, and Linux until hands-free audio)
+            Some(Kind::Call(c)) if s.phone_notifications => {
+                let who = logic::caller(&c.name, &c.number);
+                let ringing = c.state == call::State::Ringing as i32;
+                let state = match call::State::try_from(c.state) {
+                    Ok(call::State::Ringing) => "ringing",
+                    Ok(call::State::Active) => "active",
+                    _ => "idle",
+                };
+                if ringing {
+                    self.notify(&format!("{who} is calling"), "Answer or decline in Ferry.");
+                    show_window(&self.handle);
+                }
+                let _ = self.handle.emit(
+                    "call",
+                    serde_json::json!({ "peer": peer, "state": state, "who": who, "number": c.number }),
+                );
+            }
             Some(Kind::Link(l)) if s.open_links && logic::safe_to_open(&l.url) => {
                 if let Err(e) = self.handle.opener().open_url(&l.url, None::<&str>) {
                     tracing::warn!("open link: {e}");
@@ -266,9 +381,17 @@ fn peers(app: State<'_, Arc<App>>) -> CmdResult<Vec<PeerView>> {
         .map(|p| {
             let s = node.peer_session(&p.id);
             let platform = s.as_ref().map(|s| s.platform.clone()).unwrap_or_default();
+            let phone = platform == "android" || p.platform == "android";
             PeerView {
                 connected: s.is_some(),
-                phone: platform == "android",
+                phone,
+                phone_link: (cfg!(windows) && phone).then(|| {
+                    app.settings()
+                        .phone_link
+                        .get(&p.id)
+                        .copied()
+                        .unwrap_or(false)
+                }),
                 platform,
                 id: p.id,
                 name: p.name,
@@ -488,6 +611,55 @@ async fn sms_send(
         .map_err(|e| format!("The text wasn't sent: {e:#}"))
 }
 
+/// P8.2: Copy on a code in the window: concealed from clipboard history, cleared after 60 s.
+#[tauri::command]
+fn copy_code(app: State<'_, Arc<App>>, code: String) {
+    app.clip.set_item(&code, true, logic::SENSITIVE_EXPIRY_S);
+}
+
+/// P8.1: Answer or Decline in the call window; the phone does it.
+#[tauri::command]
+async fn call_command(app: State<'_, Arc<App>>, peer: String, answer: bool) -> CmdResult<()> {
+    let cmd = if answer {
+        call_command::Cmd::Answer
+    } else {
+        call_command::Cmd::Decline
+    };
+    let ev = Event {
+        kind: Some(Kind::CallCommand(CallCommand { cmd: cmd as i32 })),
+    };
+    app.node()?
+        .send_event(&peer, &ev)
+        .await
+        .map_err(|e| format!("Couldn't reach the phone: {e:#}"))
+}
+
+/// P8.1: Reply by text: declines the call, then the phone texts the caller.
+#[tauri::command]
+async fn call_reply(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    number: String,
+    body: String,
+) -> CmdResult<()> {
+    if !logic::reply_ok(&body) || number.trim().is_empty() {
+        return Err("Type a message first.".into());
+    }
+    call_command(app.clone(), peer.clone(), false).await?;
+    sms_send(app, peer, number, body).await
+}
+
+/// P8.4: the per-phone Phone Link switch in the window.
+#[tauri::command]
+async fn set_phone_link(app: State<'_, Arc<App>>, peer: String, linked: bool) -> CmdResult<()> {
+    let mut s = app.settings();
+    s.phone_link.insert(peer.clone(), linked);
+    s.save(&app.settings_path()).map_err(err)?;
+    *app.settings.lock().unwrap() = s;
+    app.tell_phone_link(&peer, linked).await;
+    Ok(())
+}
+
 /// "Continue on": the link on the clipboard opens on `peer`, other text lands on its clipboard.
 #[tauri::command]
 async fn continue_on(app: State<'_, Arc<App>>, peer: String) -> CmdResult<String> {
@@ -506,7 +678,11 @@ async fn continue_on_peer(app: &Arc<App>, peer: &str) -> CmdResult<String> {
         ),
         None if !text.trim().is_empty() => (
             Event {
-                kind: Some(Kind::Clipboard(Clipboard { text })),
+                // the person chose to send it, so a password goes too, marked and expiring
+                kind: Some(Kind::ClipboardItem(logic::clipboard_item(
+                    text,
+                    Clip::secret(),
+                ))),
             },
             "Clipboard sent",
         ),
@@ -573,6 +749,9 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     let _ = app.node.set(node.clone());
     *app.status.lock().unwrap() = String::new();
     let _ = app.handle.emit("ready", ());
+    if cfg!(windows) {
+        watch_phone_link(app.clone(), node.clone());
+    }
     watch_network(node);
     Ok(())
 }
@@ -645,6 +824,32 @@ fn asker(app: &Arc<App>) -> logic::AskFn {
             .await
         })
     })
+}
+
+/// P8.4: each time an Android phone connects (checked every 3 s), runs the Phone Link check once.
+fn watch_phone_link(app: Arc<App>, node: Arc<Node>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            for p in node.peers() {
+                let live = node
+                    .peer_session(&p.id)
+                    .is_some_and(|s| s.platform == "android");
+                let mut told = app.phone_link_told.lock().unwrap();
+                if !live {
+                    told.remove(&p.id);
+                    continue;
+                }
+                if told.insert(p.id.clone()) {
+                    drop(told);
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(
+                        async move { a.phone_link_check(p.id, p.name).await },
+                    );
+                }
+            }
+        }
+    });
 }
 
 /// Calls `network_changed` when this computer's addresses change (T6), checked every 5 s.
@@ -778,6 +983,7 @@ pub fn run() {
                 next_prompt: AtomicU64::new(1),
                 clip: Clip::new(),
                 status: Mutex::new("Starting…".into()),
+                phone_link_told: Mutex::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -791,7 +997,7 @@ pub fn run() {
                     let a = a2.clone();
                     tauri::async_runtime::spawn(async move {
                         a.to_connected(Event {
-                            kind: Some(Kind::Clipboard(Clipboard { text })),
+                            kind: Some(Kind::ClipboardItem(logic::clipboard_item(text, false))),
                         })
                         .await;
                     });
@@ -837,6 +1043,10 @@ pub fn run() {
             sms_threads,
             sms_messages,
             sms_send,
+            copy_code,
+            call_command,
+            call_reply,
+            set_phone_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

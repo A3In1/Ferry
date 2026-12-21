@@ -2,6 +2,8 @@ import FerryCore
 import FerryLogic
 import Foundation
 import Observation
+import Security
+import UniformTypeIdentifiers
 import UIKit
 import os
 
@@ -226,7 +228,10 @@ final class AppModel {
         if let url = pb.url, url.scheme == "https" || url.scheme == "http" {
             event = .link(url: url.absoluteString)
         } else if let text = pb.string, !text.isEmpty {
-            event = .clipboard(text: text)
+            var id = Data(count: 16)
+            id.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+            event = .clipboardItem(id: id, reps: [FfiClipRep(mime: "text/plain;charset=utf-8", data: Data(text.utf8))],
+                                   sensitive: false, expireS: 0)
         } else {
             return put("clip", "The clipboard is empty")
         }
@@ -284,6 +289,20 @@ final class AppModel {
             // Universal Clipboard covers Apple devices; this is text from Android or a PC
             UIPasteboard.general.string = text
             put("clip-in", "Copied text from \(name(of: peer))")
+        case let .clipboardItem(_, reps, sensitive, expireS):
+            var item: [String: Any] = [:]
+            if let t = reps.first(where: { $0.mime.hasPrefix("text/plain") }), let s = String(data: t.data, encoding: .utf8) {
+                item[UTType.utf8PlainText.identifier] = s
+            }
+            if let png = reps.first(where: { $0.mime == "image/png" }) { item[UTType.png.identifier] = png.data }
+            guard !item.isEmpty else { return }
+            // a sensitive item stays on this device (no Universal Clipboard) and expires
+            var options: [UIPasteboard.OptionsKey: Any] = [:]
+            if sensitive { options[.localOnly] = true }
+            if expireS > 0 { options[.expirationDate] = Date().addingTimeInterval(TimeInterval(expireS)) }
+            UIPasteboard.general.setItems([item], options: options)
+            put("clip-in", sensitive ? "Copied a password from \(name(of: peer)) for \(expireS) seconds"
+                                     : "Copied from \(name(of: peer))")
         case let .link(url):
             if let u = URL(string: url), u.scheme == "https" || u.scheme == "http" {
                 UIApplication.shared.open(u)

@@ -46,6 +46,8 @@ final class AppModel {
     /// Phone-notification categories registered so far, by id (see `categoryID`).
     var categories: [String: UNNotificationCategory] = [:]
     /// Last general-pasteboard changeCount we've seen or caused (echo suppression).
+    /// P8.2: the code last offered per phone (from its text), so its Code event isn't shown twice.
+    var offeredCode: [String: String] = [:]
     var seenClipboardChange = NSPasteboard.general.changeCount
     /// The 1 s clipboard poll; only runs while "Sync clipboard to phone" is on.
     var clipboardPoll: Task<Void, Never>?
@@ -476,7 +478,7 @@ enum Notifications {
     static let buttonPrefix = "b|"
     /// Phase 5: texts are "s|<peerId>|<messageId>", the ringing call "c|<peerId>".
     static let smsPrefix = "s|", callPrefix = "c|"
-    static let sms = "sms", smsCode = "sms-code", call = "call", callMac = "call-mac"
+    static let sms = "sms", smsCode = "sms-code", codeOnly = "code", call = "call", callMac = "call-mac"
     static let replyAction = "reply", copyAction = "copy", answerAction = "answer", declineAction = "decline"
     static let answerMacAction = "answer-mac", answerPhoneAction = "answer-phone"
     static let addressKey = "address", threadKey = "thread", codeKey = "code"

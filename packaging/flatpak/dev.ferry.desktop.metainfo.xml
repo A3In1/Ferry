@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.ferry.desktop</id>
+  <name>Ferry</name>
+  <summary>Files, clipboard and links between your devices</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Send files, share the clipboard and open links between your phone and computers, on the same Wi-Fi, over a direct link or USB.</p>
+  </description>
+  <launchable type="desktop-id">dev.ferry.desktop.desktop</launchable>
+  <releases>
+    <release version="1.0.0" date="2026-12-21"/>
+  </releases>
+</component>
