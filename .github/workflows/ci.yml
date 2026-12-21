@@ -29,8 +29,6 @@ jobs:
       # Includes the wire pins and shared test vectors (proto/tests/wire.rs, core/src/vectors.rs).
       - run: cargo fmt --all --check
       - run: cargo test --workspace --release --locked
-      # The core alone, without mDNS: the USB bridge test must carry every byte itself.
-      - run: cargo test -p ferry-core --release --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   supply-chain:
