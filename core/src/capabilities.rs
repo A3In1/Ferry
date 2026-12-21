@@ -14,15 +14,16 @@ pub const CONTROL_V2: &str = "control.v2/1";
 pub const EVENTS_ORDERED: &str = "events.ordered/1";
 /// Manifest, verified chunks, packs and atomic placement (P2).
 pub const FILE_MANIFEST: &str = "file.manifest/1";
-/// Later phases; listed so the table and tests know their names. Not spoken by this build.
+/// Direct Wi-Fi upgrade (P5); offered only when the app gave the core its radios.
 pub const LINK_UPGRADE: &str = "link.upgrade/1";
+/// Later phases; listed so the table and tests know their names. Not spoken by this build.
 pub const PHONELINK: &str = "phonelink/1";
 pub const SCREEN_FSP2: &str = "screen.fsp2/1";
 pub const MEDIA_CAMERA: &str = "media.camera/1";
 pub const MIGRATE: &str = "migrate/1";
 
 /// Features this build speaks, advertised in every Hello.
-pub const SUPPORTED: &[&str] = &[CONTROL_V2, EVENTS_ORDERED, FILE_MANIFEST];
+pub const SUPPORTED: &[&str] = &[CONTROL_V2, EVENTS_ORDERED, FILE_MANIFEST, LINK_UPGRADE];
 
 /// What both sides speak, sorted. Unknown strings are kept: a newer pair agrees on them.
 pub fn intersect(ours: &[String], theirs: &[String]) -> Vec<String> {
@@ -49,6 +50,10 @@ pub fn this_platform() -> &'static str {
 
 fn is_phone(p: &str) -> bool {
     matches!(p, "android" | "ios" | "ipados")
+}
+
+fn is_apple(p: &str) -> bool {
+    matches!(p, "macos" | "ios" | "ipados")
 }
 
 fn is_computer(p: &str) -> bool {
@@ -131,8 +136,9 @@ const ROWS: &[Row] = &[
         id: "direct_link",
         label: "Nearby with no shared Wi-Fi",
         needs: &[LINK_UPGRADE],
-        pair_ok: |_, _| true,
-        pair_reason: "",
+        // neither Apple device can host; two of them use AWDL natively instead
+        pair_ok: |a, b| !(is_apple(a) && is_apple(b)),
+        pair_reason: "two Apple devices use AirDrop's own direct link instead",
     },
     Row {
         id: "camera",
@@ -261,21 +267,22 @@ mod tests {
         let t = table(&mac, &phone);
         assert!(row(&t, "files").available);
         assert!(row(&t, "calls").available);
-        assert!(!row(&t, "direct_link").available, "link.upgrade/1 is P5");
-        assert!(row(&t, "direct_link").reason.contains(LINK_UPGRADE));
+        assert!(row(&t, "direct_link").available);
         assert!(!row(&t, "new_phone").available);
         // symmetric
         assert_eq!(table(&phone, &mac), t);
 
-        let mut newer = phone.clone();
-        newer.features.push(LINK_UPGRADE.into());
-        assert!(
-            !row(&table(&mac, &newer), "direct_link").available,
-            "both must list it"
-        );
-        let mut mac2 = mac.clone();
-        mac2.features.push(LINK_UPGRADE.into());
-        assert!(row(&table(&mac2, &newer), "direct_link").available);
+        // an app without radios doesn't list link.upgrade/1: both must list it
+        let mut older = phone.clone();
+        older.features.retain(|f| f != LINK_UPGRADE);
+        let r = row(&table(&mac, &older), "direct_link");
+        assert!(!r.available && r.reason.contains(LINK_UPGRADE));
+        // two Apple devices: never, whatever they list
+        let iphone = Side {
+            platform: "ios".into(),
+            features: s(SUPPORTED),
+        };
+        assert!(!row(&table(&mac, &iphone), "direct_link").available);
 
         let pc = Side {
             platform: "linux".into(),

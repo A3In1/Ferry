@@ -211,6 +211,12 @@ impl Node {
         self.usb.lock().unwrap().bridges.get(&id).map(|b| b.shim)
     }
 
+    /// The live bridge to `id`: its label (`ble:...` for Bluetooth) and shim address.
+    pub(crate) fn bridge_of(&self, id: EndpointId) -> Option<(String, SocketAddr)> {
+        let usb = self.usb.lock().unwrap();
+        usb.bridges.get(&id).map(|b| (b.serial.clone(), b.shim))
+    }
+
     pub(crate) fn is_usb_addr(&self, a: SocketAddr) -> bool {
         self.usb.lock().unwrap().is_shim(a)
     }

@@ -78,6 +78,9 @@ message UpgradeOffer {
   uint32 channel_mhz = 3;
   repeated string host_addrs = 4;
   uint32 idle_close_s = 5; // 60
+  // What the upgrade is for, so the joiner can ask its user (P5; zero when the joiner asked).
+  uint64 pending_bytes = 6;
+  UpgradeRequest.Purpose purpose = 7;
 }
 message UpgradeResult {
   enum Reason {
