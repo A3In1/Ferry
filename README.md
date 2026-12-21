@@ -301,6 +301,22 @@ Open decision (yours): starting a session while the phone is far away needs wire
 turned back on. For now you turn it on at the phone; the alternative is a one-time
 WRITE_SECURE_SETTINGS grant over USB so Ferry can turn it on itself.
 
+## P11 status (phone as camera)
+
+A phone's camera on a computer. On the phone, turn on **Camera** in Ferry (off by default, never
+switched on by "Turn on all sharing"; on an iPhone it works only while Ferry is on screen). Then
+**Camera** in the Windows and Linux window, or **Use as Camera…** in the Mac menu. An iPhone with
+a Mac uses Apple's Continuity Camera; the Mac menu explains it.
+
+| Item | Result |
+|---|---|
+| P11.1 Media channel (`core/src/camera.rs`, channel 0x04, `media.camera/1`): Start, Stop and Keyframe on a bi stream, frames on a uni stream in the P10 media format; more than 200 ms queued drops to the next keyframe; per-computer permission, one desktop at a time, turning Camera off ends a session with a reason | ✅ `cli/tests/camera.rs` and unit tests |
+| P11.1 Android: Camera2 into MediaCodec (H.264, HEVC when asked), in a camera foreground service so it keeps going with the screen locked; iPhone: AVCaptureSession into VideoToolbox, foreground only | ✅ builds and unit tests; ⏳ [D16] |
+| P11.2 Camera windows: Windows and Linux (WebCodecs, turned upright), Mac (AVSampleBufferDisplayLayer); the last picture stays when the phone stops | ✅ builds; ⏳ [D16] |
+| P11.2 Linux virtual camera: a v4l2loopback device fed by ffmpeg (both installed by the user) | ✅ unit tests; ⏳ [D16] |
+| P11.2 Mac camera extension and Windows media source (MFCreateVirtualCamera), so Zoom, Meet and Teams can pick the phone there; PipeWire camera node on Linux | ❌ not built yet |
+| P11.3 USB webcam mode and Continuity Camera guidance | ✅ text in the camera windows and Mac menu |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge
