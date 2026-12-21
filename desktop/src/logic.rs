@@ -66,6 +66,10 @@ pub struct Settings {
     pub direct_always: Vec<String>,
     /// P8.4 (Windows): the answer to "Do you use Phone Link with this phone?", per phone.
     pub phone_link: HashMap<String, bool>,
+    /// P9, S7: devices allowed to use this computer's mouse and keyboard (none by default).
+    pub remote_input: Vec<String>,
+    /// P9: where each paired computer sits beside this one ("left", "right", "above", "below").
+    pub layout: HashMap<String, String>,
 }
 
 impl Default for Settings {
@@ -77,6 +81,8 @@ impl Default for Settings {
             open_links: true,
             direct_always: Vec::new(),
             phone_link: HashMap::new(),
+            remote_input: Vec::new(),
+            layout: HashMap::new(),
         }
     }
 }

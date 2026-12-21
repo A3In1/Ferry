@@ -267,6 +267,22 @@ draft, App Store, Play and Flathub uploads are done by hand.
 | P8.5 Play SMS and call-log declaration | ⏳ yours to submit in the Play Console |
 | P8.6 Release builds: draft release from a tag | ✅ workflow; ⏳ first tag; MSIX, App Store and Play uploads by hand |
 
+## P9 status (cursor and keyboard over datagrams)
+
+`core/src/fsp2.rs` is FSP2 (`screen.fsp2/1`, documented in `docs/screen-protocol.md`): motion in
+QUIC datagrams where the newest wins, clicks fenced to the move they follow, keys and scrolls in
+order, epochs, a heartbeat, release-all. Keys travel as USB HID usages (`core/src/keymap.rs` maps
+them to Linux, Windows and Mac codes). Place a computer beside this one (Windows and Linux: in the
+device list; Mac: Share Cursor and Cursor Crosses At) and push the pointer past that edge.
+
+| Item | Result |
+|---|---|
+| P9.1 FSP2: motion datagrams, epochs, fencing, heartbeat, release-all; a silent source leaves no key held | ✅ `fsp2` tests and `cli/tests/fsp2.rs` (two real nodes) |
+| P9.2 Capture and injection: Windows low-level hooks and SendInput; X11 XInput 2 raw events, grabs and XTest; Mac event taps and CGEvent posting | ✅ builds, desktop logic tested; ⏳ on real machines; Wayland portals and libei not yet (the window says so) |
+| P9.3 Layout (which edge each computer sits at), edge crossing after an 8 px push, Ctrl+Alt+Esc (Control-Option-Escape on a Mac); S7: off by default per device, an indicator while another computer is in control, nothing posted on the Windows lock screen | ✅; ⏳ on devices |
+| P9.4 File drag across the edge | not yet (DROP_FILE is in the protocol) |
+| Exit: latency at p99 on a timing rig, a 1 h soak with 5% loss | ⏳ needs the rig [D5] |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

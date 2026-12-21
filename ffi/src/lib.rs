@@ -1983,6 +1983,17 @@ pub fn core_version() -> String {
     )
 }
 
+/// P9: a macOS virtual key code (kVK) for a USB HID usage, and back.
+#[uniffi::export]
+pub fn hid_to_mac_key(hid: u16) -> Option<u16> {
+    ferry_core::keymap::hid_to_mac(hid)
+}
+
+#[uniffi::export]
+pub fn mac_key_to_hid(kvk: u16) -> Option<u16> {
+    ferry_core::keymap::mac_to_hid(kvk)
+}
+
 /// P8.2: the one-time code in an incoming text, if it carries one (Android sends a Code event).
 #[uniffi::export]
 pub fn extract_code(text: String) -> Option<String> {

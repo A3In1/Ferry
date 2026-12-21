@@ -56,6 +56,11 @@ final class AppModel {
     var clipboardNext: [String: String] = [:]
     // Phase 4 (Screen.swift, Crossing.swift): cursor sharing.
     var crossing: Crossing?
+    /// P9: Share Cursor to a computer (FSP2).
+    var computerCrossing: ComputerCrossing?
+    /// P9: sessions in which another computer uses this Mac's mouse and keyboard.
+    var remoteInputTasks: [Task<Void, Never>] = []
+    var remoteInputMonitor: Any?
     // Phase 5 (Messages.swift), by peer id: texts and calls, open Messages windows, who an active call is with.
     var phoneTexts: [String: PhoneTexts] = [:]
     var messageWindows: [String: MessagesWindow] = [:]
@@ -500,9 +505,11 @@ final class Bridge: FerryDelegate {
         Task { @MainActor in model.handle(event, from: peerId) }
     }
 
-    /// Phones open screen streams, Macs don't accept them.
+    /// FSP2 (P9): another computer's mouse and keyboard; FSP1 streams are for phones.
     func onScreenStream(peerId: String, stream: ScreenStream) {
-        Task { await stream.finish() }
+        Task { @MainActor in
+            if stream.version() == 2 { model.serveRemoteInput(stream, from: peerId) } else { await stream.finish() }
+        }
     }
 
     func onNotice(notice: FfiNotice) {

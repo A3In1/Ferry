@@ -37,6 +37,34 @@ pub struct App {
     status: Mutex<String>,
     /// Phones told about Phone Link during their current session (P8.4).
     phone_link_told: Mutex<BTreeSet<String>>,
+    /// P9: capture and injection, or why this session has none.
+    control: OnceLock<Result<crate::control::Platform, String>>,
+    /// P9: sessions in which another computer uses this one's mouse and keyboard.
+    serving: Arc<crate::control::Serving>,
+}
+
+/// P9: what the window and tray show about cursor and keyboard sharing.
+struct ControlStatus(AppHandle);
+
+impl crate::control::Status for ControlStatus {
+    fn using(&self, peer: Option<&str>) {
+        let _ = self.0.emit("control-using", peer);
+    }
+    fn controlled(&self, peer: Option<&str>) {
+        let _ = self.0.emit("control-controlled", peer);
+        if let Some(t) = self.0.tray_by_id("ferry") {
+            let tip = match peer {
+                Some(_) => {
+                    "Ferry: another computer is using this mouse and keyboard (Ctrl+Alt+Esc stops it)"
+                }
+                None => "Ferry",
+            };
+            let _ = t.set_tooltip(Some(tip));
+        }
+    }
+    fn say(&self, text: &str) {
+        let _ = self.0.emit("notice", text);
+    }
 }
 
 /// A question for the window: pairing codes to compare, or leaving Wi-Fi for a direct link.
@@ -60,6 +88,12 @@ pub struct PeerView {
     /// P8.4, Windows and Android phones only: Phone Link shows this phone's notifications,
     /// texts and calls here.
     phone_link: Option<bool>,
+    /// P9: a computer, so it can sit beside this one and share the mouse and keyboard.
+    computer: bool,
+    /// Where it sits: "left", "right", "above", "below" or "".
+    side: String,
+    /// It may use this computer's mouse and keyboard.
+    remote_input: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -382,7 +416,16 @@ fn peers(app: State<'_, Arc<App>>) -> CmdResult<Vec<PeerView>> {
             let s = node.peer_session(&p.id);
             let platform = s.as_ref().map(|s| s.platform.clone()).unwrap_or_default();
             let phone = platform == "android" || p.platform == "android";
+            let settings = app.settings();
+            let plat = if platform.is_empty() {
+                p.platform.as_str()
+            } else {
+                platform.as_str()
+            };
             PeerView {
+                computer: matches!(plat, "macos" | "windows" | "linux"),
+                side: settings.layout.get(&p.id).cloned().unwrap_or_default(),
+                remote_input: settings.remote_input.contains(&p.id),
                 connected: s.is_some(),
                 phone,
                 phone_link: (cfg!(windows) && phone).then(|| {
@@ -708,7 +751,13 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     let s = app.settings();
     let dl = download_folder(&s);
     std::fs::create_dir_all(&dl)?;
-    let (a1, a2, a3, a4) = (app.clone(), app.clone(), app.clone(), app.clone());
+    let (a1, a2, a3, a4, a5) = (
+        app.clone(),
+        app.clone(),
+        app.clone(),
+        app.clone(),
+        app.clone(),
+    );
     let node = Node::start(NodeConfig {
         data_dir: app.data_dir.clone(),
         device_name: hostname(),
@@ -729,7 +778,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
             })
         }),
         on_event: Arc::new(move |peer, ev| a3.event(peer, ev)),
-        on_screen: Arc::new(|_, _| {}),
+        on_screen: Arc::new(move |peer, screen| a5.on_screen(peer, screen)),
         device: Default::default(),
         key_store: crate::keys::store(),
         notices: Arc::new(move |n| a4.notice(n)),
@@ -752,6 +801,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     if cfg!(windows) {
         watch_phone_link(app.clone(), node.clone());
     }
+    start_control(&app, &node);
     watch_network(node);
     Ok(())
 }
@@ -824,6 +874,144 @@ fn asker(app: &Arc<App>) -> logic::AskFn {
             .await
         })
     })
+}
+
+/// P9: capture this computer's input (edges, the hotkey) and offer injection.
+fn start_control(app: &Arc<App>, node: &Arc<Node>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let platform = crate::control::platform(tx);
+    if let Err(e) = &platform {
+        tracing::info!("cursor and keyboard sharing unavailable: {e}");
+    }
+    let input = platform.as_ref().ok().map(|(i, _)| i.clone());
+    let _ = app.control.set(platform);
+    let Some(input) = input else { return };
+    // the OS thread's events onto the async side
+    let (atx, arx) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        while let Ok(e) = rx.recv() {
+            if atx.send(e).is_err() {
+                break;
+            }
+        }
+    });
+    let (a, b) = (app.clone(), app.clone());
+    let status: Arc<dyn crate::control::Status> = Arc::new(ControlStatus(app.handle.clone()));
+    tauri::async_runtime::spawn(crate::control::run_source(
+        node.clone(),
+        input,
+        arx,
+        move || crate::control::layout(&a.settings().layout),
+        status,
+        move || {
+            if b.serving.stop_all() > 0 {
+                b.notify("Ferry", "Stopped the other computer's mouse and keyboard.");
+            }
+        },
+    ));
+}
+
+impl App {
+    /// A screen stream from a peer: FSP2 (P9) plays its mouse and keyboard here, if allowed.
+    fn on_screen(self: &Arc<Self>, peer: String, screen: ferry_core::node::Screen) {
+        if screen.version != ferry_core::fsp2::CHANNEL_VERSION {
+            return; // FSP1 is for phones
+        }
+        let allowed = self.settings().remote_input.contains(&peer);
+        let injector = match self.control.get() {
+            Some(Ok((_, inj))) => inj.clone(),
+            _ => {
+                let a = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = ferry_core::fsp2::serve_target(screen, Arc::new(Nothing), false).await;
+                    drop(a);
+                });
+                return;
+            }
+        };
+        let name = (self.node().ok())
+            .and_then(|n| n.peers().into_iter().find(|p| p.id == peer))
+            .map(|p| p.name)
+            .unwrap_or_else(|| "Another computer".into());
+        #[cfg(windows)]
+        let locked: fn() -> bool = crate::input_windows::locked;
+        #[cfg(not(windows))]
+        let locked: fn() -> bool = || false;
+        let indicated = Arc::new(crate::control::Indicated {
+            inner: injector,
+            peer: name,
+            status: Arc::new(ControlStatus(self.handle.clone())),
+            locked,
+        });
+        let serving = self.serving.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            if let Err(e) = ferry_core::fsp2::serve_target(screen, indicated, allowed).await {
+                tracing::debug!("remote input session: {e:#}");
+            }
+        });
+        let id = serving.add(task.inner().abort_handle());
+        let s = self.serving.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = task.await;
+            s.done(id);
+        });
+    }
+}
+
+/// Injection for sessions that are refused anyway.
+struct Nothing;
+
+impl ferry_core::fsp2::Injector for Nothing {
+    fn size(&self) -> (u32, u32) {
+        (1, 1)
+    }
+    fn act(&self, _: &ferry_core::fsp2::Action) {}
+}
+
+/// P9: where a computer sits beside this one ("" = nowhere).
+#[tauri::command]
+fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
+    let mut s = app.settings();
+    if crate::control::parse_side(&side).is_some() {
+        // one computer per edge
+        s.layout.retain(|_, v| *v != side);
+        s.layout.insert(peer, side);
+    } else {
+        s.layout.remove(&peer);
+    }
+    s.save(&app.settings_path()).map_err(err)?;
+    *app.settings.lock().unwrap() = s;
+    Ok(())
+}
+
+/// P9, S7: let `peer` use this computer's mouse and keyboard (off by default).
+#[tauri::command]
+fn set_remote_input(app: State<'_, Arc<App>>, peer: String, allowed: bool) -> CmdResult<()> {
+    let mut s = app.settings();
+    s.remote_input.retain(|p| *p != peer);
+    if allowed {
+        s.remote_input.push(peer);
+    } else {
+        app.serving.stop_all();
+    }
+    s.save(&app.settings_path()).map_err(err)?;
+    *app.settings.lock().unwrap() = s;
+    Ok(())
+}
+
+/// The window's Stop button while another computer uses this one.
+#[tauri::command]
+fn stop_remote_input(app: State<'_, Arc<App>>) -> usize {
+    app.serving.stop_all()
+}
+
+/// Why cursor and keyboard sharing can't run here ("" when it can).
+#[tauri::command]
+fn control_unavailable(app: State<'_, Arc<App>>) -> String {
+    match app.control.get() {
+        Some(Err(e)) => e.clone(),
+        _ => String::new(),
+    }
 }
 
 /// P8.4: each time an Android phone connects (checked every 3 s), runs the Phone Link check once.
@@ -984,6 +1172,8 @@ pub fn run() {
                 clip: Clip::new(),
                 status: Mutex::new("Starting…".into()),
                 phone_link_told: Mutex::default(),
+                control: OnceLock::new(),
+                serving: Arc::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -1047,6 +1237,10 @@ pub fn run() {
             call_command,
             call_reply,
             set_phone_link,
+            set_layout,
+            set_remote_input,
+            stop_remote_input,
+            control_unavailable,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

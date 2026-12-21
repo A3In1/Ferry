@@ -14,6 +14,12 @@
   <p id="status" class="status"></p>
   <p id="notice" class="notice" hidden></p>
 
+  <section id="controlled" class="panel" hidden>
+    <p id="controlledText"></p>
+    <button id="controlledStop">Stop</button>
+  </section>
+  <p id="using" class="notice" hidden></p>
+
   <section id="callBox" class="panel" hidden>
     <h2 id="callTitle"></h2>
     <p id="callSub" class="muted"></p>
@@ -104,6 +110,7 @@
     <label><input type="checkbox" id="setClip"> Share the clipboard with connected devices</label>
     <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
+    <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
   </section>
 

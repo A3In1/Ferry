@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }.symbol("cursorarrow.motionlines")
             .tip("Move the pointer past the \(model.cursorEdge.rawValue) edge of the screen to use it on \(peer.name). Press Escape to come back.")
         share.state = model.cursorPeer == peer.id ? .on : .off
-        if model.cursorPeer == peer.id, let problem = model.crossing?.problem {
+        if model.cursorPeer == peer.id, let problem = model.crossing?.problem ?? model.computerCrossing?.problem {
             share.title = "Share Cursor (not working)"
             share.toolTip = problem
         }
@@ -123,6 +123,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }.symbol("moon").tip("Turn Do Not Disturb on or off on \(peer.name). Set Up Focus Sync in Settings makes the Mac follow too.")
         dnd.state = model.phoneDnd[peer.id] == true ? .on : .off
         let clip = model.clipboardHasText
+        // P9, S7: a computer may use this Mac's mouse and keyboard only when allowed here
+        let remote = ClosureItem("Can Use This Mac's Mouse and Keyboard") { [weak self] in
+            guard let model = self?.model else { return }
+            model.setRemoteInput(!model.allowsRemoteInput(peer.id), peer: peer.id)
+        }.symbol("keyboard").tip("Lets \(peer.name) move its pointer onto this Mac and type here. Control-Option-Escape stops it.")
+        remote.state = model.allowsRemoteInput(peer.id) ? .on : .off
+        if isComputer(peer.platform) {
+            if model.computerCrossing?.problem == nil {
+                share.toolTip = "Move the pointer past the \(model.cursorEdge.rawValue) edge of the screen to use \(peer.name) with this Mac's "
+                    + "mouse and keyboard. Control-Option-Escape brings it back."
+            }
+            return [
+                ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane"),
+                ClosureItem("Send Clipboard") { [weak self] in self?.model.sendClipboard(to: peer.id) }.symbol("doc.on.clipboard")
+                    .enabled(clip),
+                .separator(),
+                share,
+                remote,
+            ]
+        }
         return [
             ClosureItem("Messages", key: keys ? "2" : "") { [weak self] in self?.model.openMessages(peer) }.symbol("message")
                 .unreadBadge(model.phoneTexts[peer.id]?.unread ?? 0),

@@ -97,6 +97,13 @@ impl Edge {
     }
 }
 
+/// Mouse buttons on the wire.
+pub const BUTTON_LEFT: u8 = 1;
+pub const BUTTON_RIGHT: u8 = 2;
+pub const BUTTON_MIDDLE: u8 = 3;
+pub const BUTTON_BACK: u8 = 4;
+pub const BUTTON_FORWARD: u8 = 5;
+
 /// End reasons (as in FSP1).
 pub const END_NORMAL: u8 = 0;
 pub const END_NOT_ALLOWED: u8 = 3;
@@ -119,6 +126,7 @@ pub enum Msg {
         epoch: u32,
     },
     /// Fenced to motion `motion_seq`, whose totals it carries, so it lands where the user clicked.
+    /// Buttons: [`BUTTON_LEFT`], [`BUTTON_RIGHT`], [`BUTTON_MIDDLE`], [`BUTTON_BACK`], [`BUTTON_FORWARD`].
     Button {
         epoch: u32,
         motion_seq: u32,

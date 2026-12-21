@@ -45,10 +45,15 @@ directories = "6"
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 # BlueZ: the Bluetooth peripheral with an L2CAP channel, like the Mac (P6.5)
 bluer = { version = "0.17", features = ["bluetoothd", "l2cap"] }
+# X11: XTest to post input, XInput 2 raw events and grabs to capture it (P9)
+x11rb = { version = "0.13", features = ["xtest", "xinput"] }
 
 [target.'cfg(windows)'.dependencies]
 # Wi-Fi Direct legacy access point for the direct link (P6.6)
-windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation", "Win32_System_DataExchange"] }
+windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation", "Win32_System_DataExchange",
+  # P9: input hooks, SendInput, the lock-screen check
+  "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_StationsAndDesktops",
+] }
 
 [dev-dependencies]
 tempfile = "3"
