@@ -16,14 +16,21 @@ pub const EVENTS_ORDERED: &str = "events.ordered/1";
 pub const FILE_MANIFEST: &str = "file.manifest/1";
 /// Direct Wi-Fi upgrade (P5); offered only when the app gave the core its radios.
 pub const LINK_UPGRADE: &str = "link.upgrade/1";
-/// Later phases; listed so the table and tests know their names. Not spoken by this build.
+/// The Phone Link rule (P8.4): PhoneLinkState from a Windows computer.
 pub const PHONELINK: &str = "phonelink/1";
+/// Later phases; listed so the table and tests know their names. Not spoken by this build.
 pub const SCREEN_FSP2: &str = "screen.fsp2/1";
 pub const MEDIA_CAMERA: &str = "media.camera/1";
 pub const MIGRATE: &str = "migrate/1";
 
 /// Features this build speaks, advertised in every Hello.
-pub const SUPPORTED: &[&str] = &[CONTROL_V2, EVENTS_ORDERED, FILE_MANIFEST, LINK_UPGRADE];
+pub const SUPPORTED: &[&str] = &[
+    CONTROL_V2,
+    EVENTS_ORDERED,
+    FILE_MANIFEST,
+    LINK_UPGRADE,
+    PHONELINK,
+];
 
 /// What both sides speak, sorted. Unknown strings are kept: a newer pair agrees on them.
 pub fn intersect(ours: &[String], theirs: &[String]) -> Vec<String> {
