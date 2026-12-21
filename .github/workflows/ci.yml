@@ -95,10 +95,18 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
+      # Caches Gradle's downloads (plugins included) between runs: a plugin lookup that hit a
+      # network error once failed the whole job on main.
+      - uses: gradle/actions/setup-gradle@v4
       # The app's sources import the generated UniFFI bindings, so build them first.
       - run: scripts/build-android.sh
       - working-directory: android
-        run: ./gradlew --no-daemon :app:testFullDebugUnitTest :app:testPlayDebugUnitTest
+        # retry downloads that fail on the network (Gradle's default is 3 tries, 1 s apart)
+        run: >-
+          ./gradlew --no-daemon
+          -Dorg.gradle.internal.repository.max.retries=6
+          -Dorg.gradle.internal.repository.initial.backoff=2000
+          :app:testFullDebugUnitTest :app:testPlayDebugUnitTest
 
   mac:
     name: Swift tests (FerryLogic)

@@ -4,9 +4,13 @@
 //! tested without a screen lives in [`logic`].
 
 pub mod app;
+#[cfg(target_os = "linux")]
+pub mod bluetooth;
 pub mod clip;
 #[cfg(target_os = "linux")]
 pub mod direct;
+#[cfg(windows)]
+pub mod direct_windows;
 pub mod keys;
 pub mod logic;
 

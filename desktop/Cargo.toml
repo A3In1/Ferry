@@ -43,6 +43,12 @@ directories = "6"
 [target.'cfg(target_os = "linux")'.dependencies]
 # NetworkManager for the direct Wi-Fi link (P6.6)
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# BlueZ: the Bluetooth peripheral with an L2CAP channel, like the Mac (P6.5)
+bluer = { version = "0.17", features = ["bluetoothd", "l2cap"] }
+
+[target.'cfg(windows)'.dependencies]
+# Wi-Fi Direct legacy access point for the direct link (P6.6)
+windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation"] }
 
 [dev-dependencies]
 tempfile = "3"
