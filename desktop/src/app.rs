@@ -41,6 +41,8 @@ pub struct App {
     control: OnceLock<Result<crate::control::Platform, String>>,
     /// P9: sessions in which another computer uses this one's mouse and keyboard.
     serving: Arc<crate::control::Serving>,
+    /// P10: remote-phone sessions by phone.
+    remotes: tokio::sync::Mutex<HashMap<String, ferry_core::remote::RemotePhone>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -354,7 +356,7 @@ impl App {
                     "Three wrong pairing codes were typed, so the code stopped working. If that wasn't you, someone nearby tried to pair.",
                 );
             }
-            Notice::PresenceChanged => {}
+            Notice::PresenceChanged | Notice::RemotePhone { .. } => {}
         }
     }
 
@@ -968,6 +970,167 @@ impl ferry_core::fsp2::Injector for Nothing {
     fn act(&self, _: &ferry_core::fsp2::Action) {}
 }
 
+// --- P10 remote phone ---
+
+/// The laptop's own login before each remote-phone session: Windows Hello (PIN, face,
+/// fingerprint) on Windows, the desktop's polkit password prompt on Linux.
+async fn confirm_login(reason: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Security::Credentials::UI::{
+            UserConsentVerificationResult as R, UserConsentVerifier,
+        };
+        let r = tokio::task::spawn_blocking(move || {
+            UserConsentVerifier::RequestVerificationAsync(&windows::core::HSTRING::from(reason))
+                .and_then(|op| op.join())
+        })
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("Windows Hello: {e}"))?;
+        match r {
+            R::Verified => Ok(()),
+            R::DeviceNotPresent | R::NotConfiguredForUser | R::DisabledByPolicy => Err(
+                "Set up Windows Hello (a PIN is enough) in Settings, then try again. Ferry asks for it before each remote session."
+                    .into(),
+            ),
+            _ => Err("Windows didn't confirm it was you.".into()),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = reason;
+        let ok = tokio::process::Command::new("pkexec")
+            .arg("/bin/true")
+            .status()
+            .await
+            .map_err(|_| {
+                "This computer has no password prompt (polkit's pkexec) for Ferry to use."
+                    .to_string()
+            })?
+            .success();
+        if ok {
+            Ok(())
+        } else {
+            Err("The password wasn't confirmed.".into())
+        }
+    }
+}
+
+/// Opens the viewer window for `peer`.
+#[tauri::command]
+fn open_remote(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let name = (app.node()?.peers().into_iter())
+        .find(|p| p.id == peer)
+        .map(|p| p.name)
+        .unwrap_or_else(|| "Phone".into());
+    let label = format!("remote-{}", &peer[..peer.len().min(16)]);
+    if let Some(w) = app.handle.get_webview_window(&label) {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = format!("remote.html?peer={peer}");
+    tauri::WebviewWindowBuilder::new(&app.handle, label, tauri::WebviewUrl::App(url.into()))
+        .title(format!("{name} (remote)"))
+        .inner_size(420.0, 860.0)
+        .build()
+        .map_err(err)?;
+    Ok(())
+}
+
+/// Starts the session; video records (core/src/media.rs) go to `video` as raw bytes.
+#[tauri::command]
+async fn remote_start(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    screen_off: bool,
+    video: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+) -> CmdResult<()> {
+    let node = app.node()?;
+    let name = (node.peers().into_iter())
+        .find(|p| p.id == peer)
+        .map(|p| p.name)
+        .unwrap_or_else(|| "the phone".into());
+    confirm_login(format!("Use {name} from this computer")).await?;
+    let adb = ferry_core::adb::find_adb(None).map_err(err)?;
+    let options = ferry_core::remote::Options {
+        screen_off,
+        ..Default::default()
+    };
+    let phone = ferry_core::remote::RemotePhone::start(&node, &peer, &adb, &options, move |r| {
+        let _ = video.send(tauri::ipc::InvokeResponseBody::Raw(r.encode()));
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))?;
+    if let Some(old) = app.remotes.lock().await.insert(peer, phone) {
+        old.stop().await;
+    }
+    Ok(())
+}
+
+/// Input from the viewer window.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase", tag = "kind")]
+enum RemoteInput {
+    Touch { action: u8, x: f32, y: f32 },
+    Key { code: String, down: bool, mods: u8 },
+    Scroll { x: f32, y: f32, dx: f32, dy: f32 },
+    Text { text: String },
+    Button { button: u8 },
+    Screen { on: bool },
+    Keyframe,
+}
+
+#[tauri::command]
+async fn remote_input(app: State<'_, Arc<App>>, peer: String, input: RemoteInput) -> CmdResult<()> {
+    use ferry_core::remote::{Control, PhoneButton, TouchAction};
+    let c = match input {
+        RemoteInput::Touch { action, x, y } => Control::Touch {
+            action: match action {
+                0 => TouchAction::Down,
+                1 => TouchAction::Up,
+                _ => TouchAction::Move,
+            },
+            x,
+            y,
+        },
+        RemoteInput::Key { code, down, mods } => {
+            let Some(code) =
+                logic::web_code_to_hid(&code).and_then(ferry_core::keymap::hid_to_android)
+            else {
+                return Ok(());
+            };
+            Control::Key {
+                code,
+                down,
+                meta: ferry_core::keymap::android_meta(mods),
+            }
+        }
+        RemoteInput::Scroll { x, y, dx, dy } => Control::Scroll { x, y, dx, dy },
+        RemoteInput::Text { text } => Control::Text(text),
+        RemoteInput::Button { button } => Control::Button(match button {
+            0 => PhoneButton::Back,
+            1 => PhoneButton::Home,
+            2 => PhoneButton::Recents,
+            _ => PhoneButton::Power,
+        }),
+        RemoteInput::Screen { on } => Control::Screen { on },
+        RemoteInput::Keyframe => Control::Keyframe,
+    };
+    let remotes = app.remotes.lock().await;
+    let phone = remotes.get(&peer).ok_or("The remote session ended.")?;
+    phone.send(&c).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Ends the session: the server stops and wireless debugging is turned off on the phone.
+#[tauri::command]
+async fn remote_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let phone = app.remotes.lock().await.remove(&peer);
+    if let Some(p) = phone {
+        p.stop().await;
+    }
+    Ok(())
+}
+
 /// P9: where a computer sits beside this one ("" = nowhere).
 #[tauri::command]
 fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
@@ -1174,6 +1337,7 @@ pub fn run() {
                 phone_link_told: Mutex::default(),
                 control: OnceLock::new(),
                 serving: Arc::default(),
+                remotes: Default::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -1204,6 +1368,25 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|w, e| {
+            // closing a viewer ends its remote session (and turns wireless debugging off)
+            if w.label().starts_with("remote-") {
+                if let tauri::WindowEvent::Destroyed = e {
+                    let app = w.state::<Arc<App>>().inner().clone();
+                    let prefix = w.label().trim_start_matches("remote-").to_string();
+                    tauri::async_runtime::spawn(async move {
+                        let peers: Vec<String> = (app.remotes.lock().await.keys())
+                            .filter(|p| p.starts_with(&prefix))
+                            .cloned()
+                            .collect();
+                        for p in peers {
+                            if let Some(r) = app.remotes.lock().await.remove(&p) {
+                                r.stop().await;
+                            }
+                        }
+                    });
+                }
+                return;
+            }
             // closing the window keeps Ferry running in the tray
             if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                 api.prevent_close();
@@ -1241,6 +1424,10 @@ pub fn run() {
             set_remote_input,
             stop_remote_input,
             control_unavailable,
+            open_remote,
+            remote_start,
+            remote_input,
+            remote_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

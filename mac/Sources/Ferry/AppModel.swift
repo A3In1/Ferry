@@ -61,6 +61,8 @@ final class AppModel {
     /// P9: sessions in which another computer uses this Mac's mouse and keyboard.
     var remoteInputTasks: [Task<Void, Never>] = []
     var remoteInputMonitor: Any?
+    /// P10: remote-phone windows by phone.
+    var remoteWindows: [String: RemotePhoneWindow] = [:]
     // Phase 5 (Messages.swift), by peer id: texts and calls, open Messages windows, who an active call is with.
     var phoneTexts: [String: PhoneTexts] = [:]
     var messageWindows: [String: MessagesWindow] = [:]
@@ -276,6 +278,8 @@ final class AppModel {
                           + "Show a new code to pair.")
         case .ticketReplaced, .wrongCode:
             onPairingNotice(notice)
+        case .remotePhone:
+            break // phones only
         }
     }
 

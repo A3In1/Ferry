@@ -184,6 +184,96 @@ pub fn all() -> impl Iterator<Item = u16> {
     KEYS.iter().map(|r| r.0)
 }
 
+/// Android KeyEvent key codes (P10: the remote-phone server types these).
+pub fn hid_to_android(hid: u16) -> Option<u16> {
+    Some(match hid {
+        0x04..=0x1D => 29 + (hid - 0x04), // A…Z
+        0x1E..=0x26 => 8 + (hid - 0x1E),  // 1…9
+        0x27 => 7,                        // 0
+        0x28 => 66,                       // enter
+        0x29 => 111,                      // escape
+        0x2A => 67,                       // backspace (DEL)
+        0x2B => 61,
+        0x2C => 62,
+        0x2D => 69,
+        0x2E => 70,
+        0x2F => 71,
+        0x30 => 72,
+        0x31 => 73,
+        0x33 => 74,
+        0x34 => 75,
+        0x35 => 68,
+        0x36 => 55,
+        0x37 => 56,
+        0x38 => 76,
+        0x39 => 115,                       // caps lock
+        0x3A..=0x45 => 131 + (hid - 0x3A), // F1…F12
+        0x46 => 120,                       // print screen (SYSRQ)
+        0x47 => 116,
+        0x48 => 121,
+        0x49 => 124,
+        0x4A => 122, // home (MOVE_HOME)
+        0x4B => 92,
+        0x4C => 112, // delete (FORWARD_DEL)
+        0x4D => 123,
+        0x4E => 93,
+        0x4F => 22,
+        0x50 => 21,
+        0x51 => 20,
+        0x52 => 19,
+        0x53 => 143,
+        0x54 => 154,
+        0x55 => 155,
+        0x56 => 156,
+        0x57 => 157,
+        0x58 => 160,
+        0x59..=0x61 => 145 + (hid - 0x59), // keypad 1…9
+        0x62 => 144,
+        0x63 => 158,
+        0x65 => 82, // menu
+        0x67 => 161,
+        0xE0 => 113,
+        0xE1 => 59,
+        0xE2 => 57,
+        0xE3 => 117,
+        0xE4 => 114,
+        0xE5 => 60,
+        0xE6 => 58,
+        0xE7 => 118,
+        _ => return None,
+    })
+}
+
+/// Android meta state for HID modifier bits.
+pub fn android_meta(modifiers: u8) -> u32 {
+    let mut m = 0;
+    if modifiers & MOD_LSHIFT != 0 {
+        m |= 0x1 | 0x40;
+    }
+    if modifiers & MOD_RSHIFT != 0 {
+        m |= 0x1 | 0x80;
+    }
+    if modifiers & MOD_LALT != 0 {
+        m |= 0x2 | 0x10;
+    }
+    if modifiers & MOD_RALT != 0 {
+        m |= 0x2 | 0x20;
+    }
+    if modifiers & MOD_LCTRL != 0 {
+        m |= 0x1000 | 0x2000;
+    }
+    if modifiers & MOD_RCTRL != 0 {
+        m |= 0x1000 | 0x4000;
+    }
+    if modifiers & MOD_LGUI != 0 {
+        m |= 0x10000 | 0x20000;
+    }
+    if modifiers & MOD_RGUI != 0 {
+        m |= 0x10000 | 0x40000;
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +319,18 @@ mod tests {
         assert_eq!(modifier_bit(0xE7), MOD_RGUI);
         assert_eq!(modifier_bit(0x04), 0);
         assert!(all().count() > 100);
+        assert_eq!(hid_to_android(0x04), Some(29), "KEYCODE_A");
+        assert_eq!(hid_to_android(0x1D), Some(54), "KEYCODE_Z");
+        assert_eq!(hid_to_android(0x27), Some(7), "KEYCODE_0");
+        assert_eq!(hid_to_android(0x45), Some(142), "KEYCODE_F12");
+        assert_eq!(hid_to_android(0x61), Some(153), "KEYCODE_NUMPAD_9");
+        assert_eq!(
+            android_meta(MOD_LSHIFT | MOD_RCTRL),
+            0x1 | 0x40 | 0x1000 | 0x4000
+        );
+        // every key with a desktop code has an Android one, apart from the ISO key and pause
+        for h in all() {
+            assert!(hid_to_android(h).is_some() || h == 0x64, "{h:#x}");
+        }
     }
 }

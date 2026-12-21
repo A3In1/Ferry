@@ -102,6 +102,8 @@ pub enum FfiNotice {
     /// This device's presence changed (after forgetting a device): re-advertise now,
     /// re-reading `presence_txt` and `presence_ble_uuid`.
     PresenceChanged,
+    /// P10, phone: a computer is (or no longer is) using this phone remotely: the indicator.
+    RemotePhone { peer_id: String, active: bool },
 }
 
 impl From<ferry_core::node::Notice> for FfiNotice {
@@ -112,6 +114,10 @@ impl From<ferry_core::node::Notice> for FfiNotice {
             N::WrongCode { attempts } => Self::WrongCode { attempts },
             N::CodeBurnt => Self::CodeBurnt,
             N::PresenceChanged => Self::PresenceChanged,
+            N::RemotePhone { peer, active } => Self::RemotePhone {
+                peer_id: peer,
+                active,
+            },
         }
     }
 }
@@ -381,6 +387,92 @@ impl ControlLink {
     pub fn end(&self) {
         if let Some(l) = self.link.lock().unwrap().take() {
             l.close();
+        }
+    }
+}
+
+/// P10: the remote-phone video, record by record (core/src/media.rs).
+#[uniffi::export(foreign)]
+pub trait FfiRemoteVideo: Send + Sync {
+    /// codec 1 = H.264; sent first and again when the size or rotation changes.
+    fn on_header(&self, codec: u8, width: u16, height: u16, rotation: u16);
+    /// One Annex-B access unit. flags bit0 keyframe, bit1 codec config (SPS/PPS).
+    fn on_frame(&self, pts_us: u64, flags: u8, data: Vec<u8>);
+}
+
+/// P10: a running remote-phone session (computer side).
+#[derive(uniffi::Object)]
+pub struct RemoteSession {
+    phone: tokio::sync::Mutex<Option<ferry_core::remote::RemotePhone>>,
+}
+
+impl RemoteSession {
+    async fn send(&self, c: ferry_core::remote::Control) -> Result<()> {
+        match self.phone.lock().await.as_ref() {
+            Some(p) => Ok(p.send(&c).await?),
+            None => Err(FerryError::msg("the remote session ended")),
+        }
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemoteSession {
+    /// action 0 down, 1 up, 2 move; x, y 0…1 of the video.
+    pub async fn touch(&self, action: u8, x: f32, y: f32) -> Result<()> {
+        use ferry_core::remote::TouchAction as A;
+        let action = match action {
+            0 => A::Down,
+            1 => A::Up,
+            _ => A::Move,
+        };
+        self.send(ferry_core::remote::Control::Touch { action, x, y })
+            .await
+    }
+
+    /// A key by USB HID usage and HID modifier bits (mapped to Android here).
+    pub async fn key(&self, hid_usage: u16, down: bool, modifiers: u8) -> Result<()> {
+        let Some(code) = ferry_core::keymap::hid_to_android(hid_usage) else {
+            return Ok(());
+        };
+        let meta = ferry_core::keymap::android_meta(modifiers);
+        self.send(ferry_core::remote::Control::Key { code, down, meta })
+            .await
+    }
+
+    pub async fn scroll(&self, x: f32, y: f32, dx: f32, dy: f32) -> Result<()> {
+        self.send(ferry_core::remote::Control::Scroll { x, y, dx, dy })
+            .await
+    }
+
+    pub async fn text(&self, text: String) -> Result<()> {
+        self.send(ferry_core::remote::Control::Text(text)).await
+    }
+
+    /// 0 back, 1 home, 2 recents, 3 power.
+    pub async fn button(&self, button: u8) -> Result<()> {
+        use ferry_core::remote::PhoneButton as B;
+        let b = match button {
+            0 => B::Back,
+            1 => B::Home,
+            2 => B::Recents,
+            _ => B::Power,
+        };
+        self.send(ferry_core::remote::Control::Button(b)).await
+    }
+
+    /// The phone's own screen on or off (the video keeps going).
+    pub async fn screen(&self, on: bool) -> Result<()> {
+        self.send(ferry_core::remote::Control::Screen { on }).await
+    }
+
+    pub async fn keyframe(&self) -> Result<()> {
+        self.send(ferry_core::remote::Control::Keyframe).await
+    }
+
+    /// Ends the session; wireless debugging is turned off on the phone.
+    pub async fn stop(&self) {
+        if let Some(p) = self.phone.lock().await.take() {
+            p.stop().await;
         }
     }
 }
@@ -1854,6 +1946,55 @@ impl FerryNode {
 
     pub async fn check_in(&self, peer_id: String) -> Result<()> {
         Ok(self.node.check_in(&peer_id).await?)
+    }
+
+    /// P10, computer: use a paired Android phone remotely (developer mode). `adb_path` empty =
+    /// find adb. The video goes to `video`.
+    pub async fn open_remote_phone(
+        &self,
+        peer_id: String,
+        adb_path: String,
+        max_size: u16,
+        screen_off: bool,
+        video: Arc<dyn FfiRemoteVideo>,
+    ) -> Result<Arc<RemoteSession>> {
+        let explicit = (!adb_path.is_empty()).then(|| std::path::PathBuf::from(&adb_path));
+        let adb = ferry_core::adb::find_adb(explicit.as_deref())?;
+        let options = ferry_core::remote::Options {
+            max_size,
+            screen_off,
+            ..Default::default()
+        };
+        let phone = ferry_core::remote::RemotePhone::start(
+            &self.node,
+            &peer_id,
+            &adb,
+            &options,
+            move |r| {
+                use ferry_core::media::Record;
+                match r {
+                    Record::Header(h) => {
+                        video.on_header(h.codec as u8, h.width, h.height, h.rotation)
+                    }
+                    Record::Frame(f) => video.on_frame(f.pts_us, f.flags, f.data),
+                }
+            },
+        )
+        .await?;
+        Ok(Arc::new(RemoteSession {
+            phone: tokio::sync::Mutex::new(Some(phone)),
+        }))
+    }
+
+    /// P10.1, phone: this phone's wireless debugging port (`port` 0 turns the tunnel off).
+    pub fn set_adb_target(&self, port: u16) {
+        let target = (port != 0).then(|| std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+        self.node.set_adb_target(target);
+    }
+
+    /// P10.1, phone: the computers with Remote phone turned on (off by default).
+    pub fn set_remote_phone_peers(&self, peer_ids: Vec<String>) {
+        self.node.set_remote_phone_peers(peer_ids);
     }
 
     /// P9: use this computer's mouse and keyboard on a paired computer (FSP2).

@@ -14,11 +14,14 @@ pub mod identity;
 pub mod keymap;
 pub mod keystore;
 pub mod marks;
+pub mod media;
 pub mod node;
 pub mod pairing;
+pub mod remote;
 pub mod sanitize;
 pub mod services;
 pub mod trust;
+pub mod tunnel;
 pub mod upgrade;
 pub mod usb;
 #[cfg(test)]

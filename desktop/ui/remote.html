@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Remote phone</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+    #bar { display: flex; gap: 6px; padding: 6px; flex-wrap: wrap; }
+    #stage { flex: 1; display: flex; align-items: center; justify-content: center; background: #111; min-height: 0; }
+    canvas { max-width: 100%; max-height: 100%; outline: none; cursor: crosshair; }
+    #say { padding: 6px; margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <button id="back" class="quiet" title="Back">Back</button>
+    <button id="home" class="quiet" title="Home">Home</button>
+    <button id="recents" class="quiet" title="Recent apps">Recents</button>
+    <button id="power" class="quiet" title="Power button">Power</button>
+    <label><input type="checkbox" id="screenOff"> Phone screen off</label>
+    <button id="end">End session</button>
+  </div>
+  <p id="say" class="muted">Confirm it's you on this computer to start.</p>
+  <div id="stage"><canvas id="screen" tabindex="0" width="360" height="780"></canvas></div>
+  <script src="remote.js"></script>
+</body>
+</html>

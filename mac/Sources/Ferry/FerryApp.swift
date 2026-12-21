@@ -129,6 +129,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             model.setRemoteInput(!model.allowsRemoteInput(peer.id), peer: peer.id)
         }.symbol("keyboard").tip("Lets \(peer.name) move its pointer onto this Mac and type here. Control-Option-Escape stops it.")
         remote.state = model.allowsRemoteInput(peer.id) ? .on : .off
+        // P10.4: an iPhone is used from the Mac through Apple's iPhone Mirroring
+        if ["ios", "ipados"].contains(peer.platform) {
+            return [
+                ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane"),
+                ClosureItem("Send Clipboard") { [weak self] in self?.model.sendClipboard(to: peer.id) }.symbol("doc.on.clipboard")
+                    .enabled(clip),
+                .separator(),
+                ClosureItem("iPhone Mirroring") { [weak self] in self?.model.openIPhoneMirroring() }.symbol("iphone")
+                    .tip("Apple's iPhone Mirroring shows and controls \(peer.name) on this Mac"),
+            ]
+        }
         if isComputer(peer.platform) {
             if model.computerCrossing?.problem == nil {
                 share.toolTip = "Move the pointer past the \(model.cursorEdge.rawValue) edge of the screen to use \(peer.name) with this Mac's "
@@ -147,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             ClosureItem("Messages", key: keys ? "2" : "") { [weak self] in self?.model.openMessages(peer) }.symbol("message")
                 .unreadBadge(model.phoneTexts[peer.id]?.unread ?? 0),
             ClosureItem("Browse Files", key: keys ? "3" : "") { [weak self] in self?.model.openFiles(peer) }.symbol("folder"),
+            ClosureItem("Use Phone Remotely…") { [weak self] in self?.model.openRemotePhone(peer) }.symbol("iphone.gen3")
+                .tip("Show and use \(peer.name) here, even locked and far away. Needs Developer options and Wireless debugging on the phone, "
+                    + "and Remote phone turned on in Ferry there."),
             .separator(),
             ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane")
                 .tip("You can also drop files on the Ferry icon in the menu bar"),
@@ -575,7 +589,7 @@ struct PairView: View {
                 case .codeBurnt:
                     code = nil
                     warning = "Three wrong codes were typed, so that code stopped working. If they weren't all yours, someone nearby tried to pair."
-                case .presenceChanged:
+                case .presenceChanged, .remotePhone:
                     break
                 }
             }

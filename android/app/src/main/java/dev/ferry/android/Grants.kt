@@ -30,6 +30,11 @@ enum class Grant(val key: String, val label: String, val short: String, val why:
     ),
     /** Needs All files access (a special access, not a runtime permission; see [PhoneFiles]). */
     FILES("files", "Files", "Files", "Let your Mac browse this phone's storage and copy files from it"),
+    /** P10: needs Developer options and wireless debugging, and the computer's adb key accepted here. */
+    REMOTE(
+        "remote", "Remote phone", "Remote phone",
+        "Use this phone from your computers, even locked and far away (developer mode: turn on wireless debugging and allow the computer once)",
+    ),
 }
 
 // shortcut: grants are global, not per Mac, and don't expire after 30 days unused; make them
@@ -59,6 +64,7 @@ object Grants {
         if (!enabled) revoked(ctx, g) else when (g) {
             Grant.MEDIA -> FerryListener.instance?.refreshMedia()
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
+            Grant.REMOTE -> RemoteAccess.apply(ctx)
             else -> {}
         }
     }
@@ -75,6 +81,7 @@ object Grants {
             Grant.RING -> Ringer.stop(ctx)
             Grant.MEDIA -> Outbox.broadcast(FerryListener.CLEARED) // clear the Mac's stale now-playing
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
+            Grant.REMOTE -> RemoteAccess.apply(ctx)
             else -> {}
         }
     }

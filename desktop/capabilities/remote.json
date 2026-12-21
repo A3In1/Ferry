@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote",
+  "description": "The remote-phone viewer window (P10): Ferry's own commands only.",
+  "windows": ["remote-*"],
+  "permissions": ["core:default"]
+}

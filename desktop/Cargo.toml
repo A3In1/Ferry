@@ -50,7 +50,7 @@ x11rb = { version = "0.13", features = ["xtest", "xinput"] }
 
 [target.'cfg(windows)'.dependencies]
 # Wi-Fi Direct legacy access point for the direct link (P6.6)
-windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation", "Win32_System_DataExchange",
+windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation", "Win32_System_DataExchange", "Security_Credentials_UI",
   # P9: input hooks, SendInput, the lock-screen check
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_StationsAndDesktops",
 ] }

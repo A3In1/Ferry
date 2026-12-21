@@ -453,6 +453,84 @@ pub fn phone_link_step(installed: bool, answered: Option<bool>) -> PhoneLinkStep
     }
 }
 
+/// P10: a browser `KeyboardEvent.code` as a USB HID usage (the viewer window's keys).
+pub fn web_code_to_hid(code: &str) -> Option<u16> {
+    if let Some(c) = code.strip_prefix("Key")
+        && let [b] = c.as_bytes()
+        && b.is_ascii_uppercase()
+    {
+        return Some(0x04 + (b - b'A') as u16);
+    }
+    if let Some(d) = code.strip_prefix("Digit")
+        && let [b] = d.as_bytes()
+        && b.is_ascii_digit()
+    {
+        return Some(if *b == b'0' {
+            0x27
+        } else {
+            0x1E + (b - b'1') as u16
+        });
+    }
+    if let Some(n) = code.strip_prefix('F').and_then(|n| n.parse::<u16>().ok())
+        && (1..=12).contains(&n)
+    {
+        return Some(0x3A + n - 1);
+    }
+    if let Some(n) = code
+        .strip_prefix("Numpad")
+        .and_then(|n| n.parse::<u16>().ok())
+        && n <= 9
+    {
+        return Some(if n == 0 { 0x62 } else { 0x59 + n - 1 });
+    }
+    Some(match code {
+        "Enter" => 0x28,
+        "Escape" => 0x29,
+        "Backspace" => 0x2A,
+        "Tab" => 0x2B,
+        "Space" => 0x2C,
+        "Minus" => 0x2D,
+        "Equal" => 0x2E,
+        "BracketLeft" => 0x2F,
+        "BracketRight" => 0x30,
+        "Backslash" => 0x31,
+        "Semicolon" => 0x33,
+        "Quote" => 0x34,
+        "Backquote" => 0x35,
+        "Comma" => 0x36,
+        "Period" => 0x37,
+        "Slash" => 0x38,
+        "CapsLock" => 0x39,
+        "Insert" => 0x49,
+        "Home" => 0x4A,
+        "PageUp" => 0x4B,
+        "Delete" => 0x4C,
+        "End" => 0x4D,
+        "PageDown" => 0x4E,
+        "ArrowRight" => 0x4F,
+        "ArrowLeft" => 0x50,
+        "ArrowDown" => 0x51,
+        "ArrowUp" => 0x52,
+        "NumpadEnter" => 0x58,
+        "NumpadDecimal" => 0x63,
+        "ContextMenu" => 0x65,
+        "ControlLeft" => 0xE0,
+        "ShiftLeft" => 0xE1,
+        "AltLeft" => 0xE2,
+        "MetaLeft" => 0xE3,
+        "ControlRight" => 0xE4,
+        "ShiftRight" => 0xE5,
+        "AltRight" => 0xE6,
+        "MetaRight" => 0xE7,
+        _ => return None,
+    })
+}
+
+/// HID modifier bits from a browser event's modifier flags.
+pub fn web_modifiers(ctrl: bool, shift: bool, alt: bool, meta: bool) -> u8 {
+    (ctrl as u8) | (shift as u8) << 1 | (alt as u8) << 2 | (meta as u8) << 3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,5 +731,34 @@ mod tests {
         // old settings files load with no answers
         let s: Settings = serde_json::from_str(r#"{"clipboard_sync":false}"#).unwrap();
         assert!(s.phone_link.is_empty() && !s.clipboard_sync);
+    }
+
+    #[test]
+    fn browser_keys() {
+        assert_eq!(web_code_to_hid("KeyA"), Some(0x04));
+        assert_eq!(web_code_to_hid("KeyZ"), Some(0x1D));
+        assert_eq!(web_code_to_hid("Digit1"), Some(0x1E));
+        assert_eq!(web_code_to_hid("Digit0"), Some(0x27));
+        assert_eq!(web_code_to_hid("F12"), Some(0x45));
+        assert_eq!(web_code_to_hid("Numpad0"), Some(0x62));
+        assert_eq!(web_code_to_hid("Numpad9"), Some(0x61));
+        assert_eq!(web_code_to_hid("ArrowUp"), Some(0x52));
+        assert_eq!(web_code_to_hid("Keyab"), None);
+        assert_eq!(web_code_to_hid("F13"), None);
+        assert_eq!(web_modifiers(true, true, false, false), 0x03);
+        // every one maps to an Android key
+        for c in [
+            "KeyQ",
+            "Digit5",
+            "Enter",
+            "Backspace",
+            "ArrowLeft",
+            "ShiftRight",
+        ] {
+            assert!(
+                ferry_core::keymap::hid_to_android(web_code_to_hid(c).unwrap()).is_some(),
+                "{c}"
+            );
+        }
     }
 }
