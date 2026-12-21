@@ -62,6 +62,30 @@ pub fn ble_uuid(presence_key: &[u8; 32], nonce: &[u8; 8]) -> String {
     )
 }
 
+/// P7 inverted roles: a backgrounded iPhone can't read others' rotating UUIDs and may only
+/// scan for fixed ones. So while an iPhone or iPad is paired, computers and Android phones also
+/// advertise this fixed service (the same GATT service that holds the L2CAP PSM) and serve
+/// [`PRESENCE_CHAR`] in it. Strangers learn that a Ferry device is near, not which.
+pub const FERRY_SERVICE: &str = "f377e501-0000-1000-8000-00805f9b34fb";
+/// Characteristic in [`FERRY_SERVICE`]: 16 bytes, nonce (8) || tag (8), as in the mDNS TXT.
+pub const PRESENCE_CHAR: &str = "f377e502-0000-1000-8000-00805f9b34fb";
+
+/// The [`PRESENCE_CHAR`] value: nonce || tag.
+pub fn presence_char(presence_key: &[u8; 32], nonce: &[u8; 8]) -> [u8; 16] {
+    let mut v = [0u8; 16];
+    v[..8].copy_from_slice(nonce);
+    v[8..].copy_from_slice(&tag(presence_key, nonce));
+    v
+}
+
+/// Which paired peer (if any) serves this [`PRESENCE_CHAR`] value.
+pub fn match_presence_char(peers: &[TrustedPeer], value: &[u8]) -> Option<String> {
+    let v: &[u8; 16] = value.try_into().ok()?;
+    let nonce: [u8; 8] = v[..8].try_into().ok()?;
+    let t: [u8; 8] = v[8..].try_into().ok()?;
+    match_tag(peers, &nonce, &t)
+}
+
 /// Which paired peer (if any) advertised this UUID (any case, with or without dashes).
 pub fn match_ble_uuid(peers: &[TrustedPeer], uuid: &str) -> Option<String> {
     let mut u = [0u8; 16];
@@ -277,8 +301,19 @@ mod tests {
             presence_key: hex::encode(k),
             paired_at_unix: 0,
             last_addrs: vec![],
+            platform: String::new(),
         };
         let peers = vec![peer("one", &k1), peer("two", &k2)];
+        // P7: the characteristic a backgrounded iPhone reads
+        let v = presence_char(&k2, &[3u8; 8]);
+        assert_eq!(&v[..8], &[3u8; 8]);
+        assert_eq!(match_presence_char(&peers, &v).as_deref(), Some("two"));
+        assert_eq!(match_presence_char(&peers, &v[..15]), None);
+        let mut forged = v;
+        forged[15] ^= 1;
+        assert_eq!(match_presence_char(&peers, &forged), None);
+        // the fixed service also carries the PSM, so its prefix is Ferry's
+        assert!(FERRY_SERVICE.starts_with(&hex::encode(BLE_PREFIX)));
         let nonce = [9u8; 8];
         let txt = presence_txt(&k2, &nonce);
         let get = |k: &str| txt.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str());

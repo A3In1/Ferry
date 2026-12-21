@@ -736,6 +736,24 @@ impl Node {
         discovery::ble_uuid(&self.presence_key(), &self.nonce())
     }
 
+    /// P7: the 16-byte value of the presence characteristic in the fixed Ferry service
+    /// ([`discovery::PRESENCE_CHAR`]); rotates with the presence nonce.
+    pub fn presence_char_value(&self) -> Vec<u8> {
+        discovery::presence_char(&self.presence_key(), &self.nonce()).to_vec()
+    }
+
+    /// P7 (iPhone side): which paired peer serves this presence characteristic value.
+    pub fn match_presence_char(&self, value: &[u8]) -> Option<String> {
+        discovery::match_presence_char(self.trust.lock().unwrap().list(), value)
+    }
+
+    /// Whether an iPhone or iPad is paired: then advertise the fixed Ferry service too (P7).
+    pub fn apple_phone_paired(&self) -> bool {
+        (self.trust.lock().unwrap().list())
+            .iter()
+            .any(|p| matches!(p.platform.as_str(), "ios" | "ipados"))
+    }
+
     /// Which paired peer advertised this Bluetooth service UUID (phone-side scan results).
     pub fn match_presence_ble(&self, uuid: &str) -> Option<String> {
         let peer = discovery::match_ble_uuid(self.trust.lock().unwrap().list(), uuid);
@@ -1240,8 +1258,27 @@ impl Node {
         shared
     }
 
+    /// Keeps the peer's platform in the trust store (P7), saved only when it changes.
+    fn remember_platform(&self, id: EndpointId, platform: &str) {
+        if platform.is_empty() {
+            return;
+        }
+        let mut trust = self.trust.lock().unwrap();
+        let Some(mut p) = trust.get(&id.to_z32()).cloned() else {
+            return;
+        };
+        if p.platform != platform {
+            p.platform = platform.to_string();
+            if let Err(e) = trust.upsert(p) {
+                warn!("save peer platform: {e:#}");
+            }
+        }
+    }
+
     /// Right after a session is adopted: tell a control.v2/1 peer our settings.
     async fn session_started(&self, sh: &Shared) {
+        let platform = sh.peer.lock().unwrap().platform.clone();
+        self.remember_platform(sh.id, &platform);
         let settings = *self.settings.lock().unwrap();
         if sh.control.is_some() && settings != PeerSettings::default() {
             let msg = Control {
@@ -1403,6 +1440,7 @@ impl Node {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64),
             last_addrs: addrs,
+            platform: String::new(),
         };
         self.trust.lock().unwrap().upsert(peer.clone())?;
         self.lookup.add_endpoint_info(addr_of(id, &peer.last_addrs));

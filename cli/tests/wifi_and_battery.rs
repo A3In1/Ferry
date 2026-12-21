@@ -26,6 +26,14 @@ async fn port_survives_restart() {
     let port = a.port();
     a.shutdown().await;
     drop(a);
+    // the old socket can take a moment to close (CI saw a random port once): wait until it's free,
+    // which is what a real restart sees too
+    for _ in 0..100 {
+        if std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let a = node(root.path(), "a").await;
     assert_eq!(a.port(), port, "same UDP port after restart");
     a.shutdown().await;

@@ -369,16 +369,28 @@ fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
 #[tauri::command]
 async fn send_files(app: State<'_, Arc<App>>, peer: String, paths: Vec<PathBuf>) -> CmdResult<()> {
     let node = app.node()?;
+    // P7.2: an iPhone or iPad only receives while Ferry is open on it
+    let target = node.peers().into_iter().find(|p| p.id == peer);
+    let iphone = target
+        .as_ref()
+        .is_some_and(|p| matches!(p.platform.as_str(), "ios" | "ipados"));
+    let name = target.map(|p| p.name).unwrap_or_default();
     let tid: [u8; 16] = rand::random();
     let files: Vec<(PathBuf, Option<String>)> = paths.into_iter().map(|p| (p, None)).collect();
     let a = app.inner().clone();
     tauri::async_runtime::spawn(async move {
         let r = node.send_named(&peer, &files, Some(tid)).await;
         let id = hex::encode(tid);
-        a.transfers
-            .lock()
-            .unwrap()
-            .finished(&id, r.map(|r| r.bytes_sent).map_err(|e| format!("{e:#}")));
+        a.transfers.lock().unwrap().finished(
+            &id,
+            r.map(|r| r.bytes_sent).map_err(|e| {
+                if iphone {
+                    format!("Open Ferry on {name}, then try again.")
+                } else {
+                    format!("{e:#}")
+                }
+            }),
+        );
         let _ = a
             .handle
             .emit("transfers", a.transfers.lock().unwrap().rows());

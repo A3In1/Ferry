@@ -21,6 +21,11 @@ bindgen = ["uniffi/cli"]
 default = ["mdns"]
 mdns = ["ferry-core/mdns"]
 
+# libc 0.2.190 and later define the route socket constants (netwatch) and in6_ifreq (netdev)
+# for macOS only, so iroh stops building for iOS. Keep 0.2.189 until those crates catch up.
+[target.'cfg(target_os = "ios")'.dependencies]
+libc = "=0.2.189"
+
 [dependencies]
 tokio.workspace = true
 hex = "0.4"

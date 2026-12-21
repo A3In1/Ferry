@@ -1098,6 +1098,9 @@ pub struct FfiPeer {
     pub name: String,
     pub paired_at_unix: i64,
     pub last_addrs: Vec<String>,
+    /// From the peer's last Hello (`ios`, `android`, ...); empty before the first session.
+    /// A send to an iPhone that doesn't answer says "Open Ferry on the iPhone" (P7.2).
+    pub platform: String,
 }
 
 impl From<TrustedPeer> for FfiPeer {
@@ -1107,6 +1110,7 @@ impl From<TrustedPeer> for FfiPeer {
             name: p.name,
             paired_at_unix: p.paired_at_unix,
             last_addrs: p.last_addrs.iter().map(ToString::to_string).collect(),
+            platform: p.platform,
         }
     }
 }
@@ -1383,6 +1387,23 @@ impl FerryNode {
     /// Bluetooth service UUID to advertise (Mac); rotates every 15 min, so re-read it then.
     pub fn presence_ble_uuid(&self) -> String {
         self.node.presence_ble_uuid()
+    }
+
+    /// P7: serve this (16 bytes, nonce || tag) as the presence characteristic in the fixed
+    /// Ferry service, so a backgrounded iPhone can tell which paired device it found. Rotates
+    /// with the presence UUID.
+    pub fn presence_char_value(&self) -> Vec<u8> {
+        self.node.presence_char_value()
+    }
+
+    /// P7 (iPhone): the paired peer serving this presence characteristic value.
+    pub fn match_presence_char(&self, value: Vec<u8>) -> Option<String> {
+        self.node.match_presence_char(&value)
+    }
+
+    /// P7: an iPhone or iPad is paired, so advertise the fixed Ferry service UUID too.
+    pub fn apple_phone_paired(&self) -> bool {
+        self.node.apple_phone_paired()
     }
 
     /// Paired peer that advertised this Bluetooth service UUID (phone scan results).

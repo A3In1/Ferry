@@ -20,6 +20,11 @@ pub struct TrustedPeer {
     pub presence_key: String,
     pub paired_at_unix: i64,
     pub last_addrs: Vec<std::net::SocketAddr>,
+    /// What the peer said it runs in its last Hello (`android`, `ios`, `macos`, ...); empty
+    /// until the first session. P7: while an iPhone or iPad is paired, others also advertise
+    /// the fixed Ferry service so a backgrounded iPhone can find them.
+    #[serde(default)]
+    pub platform: String,
 }
 
 /// `<data_dir>/peers.json`. Every mutation is saved immediately (atomic replace).
@@ -130,6 +135,7 @@ mod tests {
             presence_key: "00".repeat(32),
             paired_at_unix: 1,
             last_addrs: vec!["192.168.1.2:4000".parse().unwrap()],
+            platform: String::new(),
         };
         s.upsert(p.clone()).unwrap();
         p.name = "Renamed".into();

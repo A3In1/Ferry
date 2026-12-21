@@ -215,7 +215,9 @@ object Ferry {
                 Transfers.sendCancelled(app, tid, e.byPeer)
             } catch (e: Exception) {
                 Log.w(TAG, "send to ${peer.name} failed: ${e.text()}")
-                Transfers.sendFailed(app, tid, "Couldn't send to ${peer.name}", e.friendly())
+                // P7.2: an iPhone only receives while Ferry is open on it
+                val hint = if (peer.platform == "ios" || peer.platform == "ipados") "Open Ferry on ${peer.name}, then try again." else e.friendly()
+                Transfers.sendFailed(app, tid, "Couldn't send to ${peer.name}", hint)
             } finally {
                 files.forEach { runCatching { it.pfd?.close() } }
             }

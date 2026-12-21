@@ -98,6 +98,7 @@ fn presence_vectors() {
             presence_key: hex::encode(key),
             paired_at_unix: 0,
             last_addrs: vec![],
+            platform: String::new(),
         })
         .collect();
     for (name, key) in &keys {

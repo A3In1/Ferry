@@ -230,7 +230,10 @@ final class AppModel {
             } catch {
                 logger.error("send to \(peer.name) failed: \(error, privacy: .public)")
                 end(t, .failed("Couldn't send"), line: "Couldn't send \(what) to \(peer.name)", symbol: "exclamationmark.triangle")
-                showAlert("Couldn't send \(what) to \(peer.name)", reachHint(peer.name))
+                // P7.2: an iPhone or iPad only receives while Ferry is open on it
+                let iphone = peer.platform == "ios" || peer.platform == "ipados"
+                showAlert("Couldn't send \(what) to \(peer.name)",
+                          iphone ? "Open Ferry on \(peer.name), then try again." : reachHint(peer.name))
             }
         }
     }
