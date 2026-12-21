@@ -10,6 +10,7 @@ pub mod file;
 pub mod fuzz;
 pub mod identity;
 pub mod keystore;
+pub mod marks;
 pub mod node;
 pub mod pairing;
 pub mod sanitize;

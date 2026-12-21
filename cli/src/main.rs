@@ -248,7 +248,7 @@ async fn main() -> Result<()> {
 }
 
 async fn start(data_dir: &Path, name: &str, download_dir: PathBuf, yes: bool) -> Result<Arc<Node>> {
-    Node::start(NodeConfig {
+    let node = Node::start(NodeConfig {
         data_dir: data_dir.into(),
         device_name: name.into(),
         download_dir,
@@ -262,7 +262,11 @@ async fn start(data_dir: &Path, name: &str, download_dir: PathBuf, yes: bool) ->
         key_store: None,
         notices: Arc::new(print_notice),
     })
-    .await
+    .await?;
+    // S8: Mark of the Web on Windows, user.xdg.origin.url on Linux (a no-op on macOS)
+    node.files()
+        .set_download_mark(Some(ferry_core::marks::mark_fn()));
+    Ok(node)
 }
 
 fn file_keys(data_dir: &Path) -> Arc<dyn KeyStore> {
