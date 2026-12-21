@@ -54,6 +54,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
+        with:
+          # the default also asks for "tools", which current command-line tools no longer have
+          packages: platform-tools
       - name: Android SDK packages (same versions as android/app/build.gradle.kts)
         run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.16248370"
       - uses: dtolnay/rust-toolchain@stable
