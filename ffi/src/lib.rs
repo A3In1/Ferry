@@ -1958,32 +1958,40 @@ impl FerryNode {
         screen_off: bool,
         video: Arc<dyn FfiRemoteVideo>,
     ) -> Result<Arc<RemoteSession>> {
-        let explicit = (!adb_path.is_empty()).then(|| std::path::PathBuf::from(&adb_path));
-        let adb = ferry_core::adb::find_adb(explicit.as_deref())?;
-        let options = ferry_core::remote::Options {
-            max_size,
-            screen_off,
-            ..Default::default()
-        };
-        let phone = ferry_core::remote::RemotePhone::start(
-            &self.node,
-            &peer_id,
-            &adb,
-            &options,
-            move |r| {
-                use ferry_core::media::Record;
-                match r {
-                    Record::Header(h) => {
-                        video.on_header(h.codec as u8, h.width, h.height, h.rotation)
+        #[cfg(target_os = "android")]
+        {
+            let _ = (peer_id, adb_path, max_size, screen_off, video);
+            Err(FerryError::msg("a phone can't control another phone"))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let explicit = (!adb_path.is_empty()).then(|| std::path::PathBuf::from(&adb_path));
+            let adb = ferry_core::adb::find_adb(explicit.as_deref())?;
+            let options = ferry_core::remote::Options {
+                max_size,
+                screen_off,
+                ..Default::default()
+            };
+            let phone = ferry_core::remote::RemotePhone::start(
+                &self.node,
+                &peer_id,
+                &adb,
+                &options,
+                move |r| {
+                    use ferry_core::media::Record;
+                    match r {
+                        Record::Header(h) => {
+                            video.on_header(h.codec as u8, h.width, h.height, h.rotation)
+                        }
+                        Record::Frame(f) => video.on_frame(f.pts_us, f.flags, f.data),
                     }
-                    Record::Frame(f) => video.on_frame(f.pts_us, f.flags, f.data),
-                }
-            },
-        )
-        .await?;
-        Ok(Arc::new(RemoteSession {
-            phone: tokio::sync::Mutex::new(Some(phone)),
-        }))
+                },
+            )
+            .await?;
+            Ok(Arc::new(RemoteSession {
+                phone: tokio::sync::Mutex::new(Some(phone)),
+            }))
+        }
     }
 
     /// P10.1, phone: this phone's wireless debugging port (`port` 0 turns the tunnel off).

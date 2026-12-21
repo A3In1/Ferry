@@ -8,20 +8,33 @@
 //! The phone's lock screen is never bypassed: the user types the PIN in the viewer, and Ferry
 //! doesn't keep it.
 
+#[cfg(not(target_os = "android"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
+#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 
+#[cfg(not(target_os = "android"))]
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(not(target_os = "android"))]
 use tokio::net::TcpStream;
+#[cfg(not(target_os = "android"))]
 use tokio::net::tcp::OwnedWriteHalf;
+#[cfg(not(target_os = "android"))]
 use tokio::process::{Child, Command};
+#[cfg(not(target_os = "android"))]
 use tokio::sync::Mutex;
+#[cfg(not(target_os = "android"))]
 use tracing::{debug, info};
 
+#[cfg(not(target_os = "android"))]
 use crate::adb;
+#[cfg(not(target_os = "android"))]
 use crate::media::{self, Record};
+#[cfg(not(target_os = "android"))]
 use crate::tunnel::AdbTunnel;
 
 /// The app whose APK carries the server.
@@ -194,6 +207,7 @@ pub fn parse_pm_path(out: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+#[cfg(not(target_os = "android"))]
 /// The shell command that starts the server from the installed APK.
 pub fn server_command(apk: &str, o: &Options) -> Result<String> {
     ensure!(
@@ -210,6 +224,7 @@ pub fn server_command(apk: &str, o: &Options) -> Result<String> {
     ))
 }
 
+#[cfg(not(target_os = "android"))]
 /// A running remote-phone session.
 pub struct RemotePhone {
     adb: PathBuf,
@@ -221,6 +236,7 @@ pub struct RemotePhone {
     _tunnel: Option<AdbTunnel>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl RemotePhone {
     /// Through the Ferry session with `peer` (works on any path the session has).
     pub async fn start(
@@ -373,6 +389,7 @@ impl RemotePhone {
 
 /// adb's forward accepts at once even before the server listens (then closes): retry until the
 /// expected hello arrives.
+#[cfg(not(target_os = "android"))]
 async fn connect_with_hello(port: u16, hello: &[u8; 4]) -> Result<TcpStream> {
     for _ in 0..100 {
         if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)).await {
@@ -389,6 +406,19 @@ async fn connect_with_hello(port: u16, hello: &[u8; 4]) -> Result<TcpStream> {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     bail!("the phone's remote server didn't start")
+}
+
+/// On a phone there is no controller side; this stand-in keeps the FFI the same everywhere.
+#[cfg(target_os = "android")]
+pub struct RemotePhone(());
+
+#[cfg(target_os = "android")]
+impl RemotePhone {
+    pub async fn send(&self, _c: &Control) -> anyhow::Result<()> {
+        anyhow::bail!("a phone can't control another phone")
+    }
+
+    pub async fn stop(self) {}
 }
 
 #[cfg(test)]
