@@ -31,8 +31,8 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::{
-    Cancel, CancelEntry, Cancelled, Cancels, ERR_CANCELLED, EventSink, FileEvent, PARTIAL_DIR,
-    Receiver, SendReport, peer_cancelled, place, stopped_by_cancel, transfer_id,
+    Cancel, CancelEntry, Cancelled, Cancels, ERR_CANCELLED, EventSink, FileEvent, PART_WAIT,
+    PARTIAL_DIR, Receiver, SendReport, peer_cancelled, place, stopped_by_cancel, transfer_id,
 };
 use crate::channel::{CH_FILE, read_msg, write_msg, write_prefix_v};
 use crate::proto::{
@@ -499,6 +499,9 @@ impl Receiver {
         let dir = self.v2_dir();
         fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         let mut slots = Vec::with_capacity(entries.len());
+        // one wait for the whole manifest (as in v1): per entry, a big batch could wait for hours
+        let deadline = Instant::now() + PART_WAIT;
+        let mut mine = HashSet::new();
         for (i, e) in entries.iter().enumerate() {
             if !accepted.get(i).copied().unwrap_or(false) {
                 slots.push(None);
@@ -510,16 +513,26 @@ impl Receiver {
                 content_key(e)
             };
             let mut part = dir.join(&key);
-            {
+            loop {
                 let mut parts = self.parts_in_use.lock().unwrap();
-                if !parts.insert(part.clone()) {
-                    // the same content twice (in this batch or a live one): a private partial
-                    self.policy.privates.lock().unwrap().insert(key.clone());
-                    part = dir.join(format!("{key}-{}-{i}", hex::encode(&id[..4])));
-                    let _ = fs::remove_file(&part);
-                    parts.insert(part.clone());
+                if parts.insert(part.clone()) {
+                    break;
                 }
+                // Held by a batch that may be dying (its sender was killed and reconnected):
+                // wait a little, once per manifest, before giving up on resuming it.
+                if Instant::now() < deadline && !mine.contains(&part) {
+                    drop(parts);
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                // the same content twice (in this batch or a live one): a private partial
+                self.policy.privates.lock().unwrap().insert(key.clone());
+                part = dir.join(format!("{key}-{}-{i}", hex::encode(&id[..4])));
+                let _ = fs::remove_file(&part);
+                parts.insert(part.clone());
+                break;
             }
+            mine.insert(part.clone());
             // Only files that already have a partial are touched here (a batch of 10,000 small
             // files mostly has none).
             let offset = match fs::metadata(&part) {
