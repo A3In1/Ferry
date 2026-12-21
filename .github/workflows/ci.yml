@@ -58,7 +58,14 @@ jobs:
           # the default also asks for "tools", which current command-line tools no longer have
           packages: platform-tools
       - name: Android SDK packages (same versions as android/app/build.gradle.kts)
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.16248370"
+        run: |
+          # API 37 and NDK 30 may still be on a preview channel; channel 3 includes every channel.
+          pkgs=("platforms;android-37" "build-tools;37.0.0" "ndk;30.0.16248370")
+          if ! sdkmanager --channel=3 "${pkgs[@]}"; then
+            echo "Not found. Matching packages on this sdkmanager:"
+            sdkmanager --list --channel=3 | grep -E "platforms;android-3[67]|build-tools;3[67]|ndk;30" || true
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
