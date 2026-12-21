@@ -47,6 +47,8 @@ async function refreshPeers() {
       const paths = Array.isArray(picked) ? picked : [picked];
       await call('send_files', { peer: p.id, paths });
     };
+    const texts = el('button', { textContent: 'Texts', className: 'quiet' });
+    texts.onclick = () => openTexts(p);
     const cont = el('button', { textContent: 'Continue on', className: 'quiet', title: 'Send the link or text on the clipboard' });
     cont.onclick = async () => notice(await call('continue_on', { peer: p.id }));
     const forget = el('button', { textContent: 'Forget', className: 'quiet' });
@@ -57,7 +59,10 @@ async function refreshPeers() {
       }
     };
     const state = p.connected ? 'Connected' : 'Not connected';
-    ul.append(el('li', {}, el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: state })), send, cont, forget));
+    const row = el('li', {}, el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: state })), send);
+    if (p.phone && p.connected) row.append(texts);
+    row.append(cont, forget);
+    ul.append(row);
   }
 }
 
@@ -110,6 +115,65 @@ $('pairTicket').onclick = async () => {
   $('ticketInput').value = '';
   refreshPeers();
 };
+
+// --- texts (from an Android phone) ---
+let textsPeer = null;
+let openThread = null;
+function when(ms) {
+  const d = new Date(ms);
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString();
+}
+async function openTexts(p) {
+  textsPeer = p;
+  openThread = null;
+  $('textsTitle').textContent = `Texts on ${p.name}`;
+  show($('texts'), true);
+  show($('threadsBox'), true);
+  show($('convBox'), false);
+  $('threads').replaceChildren();
+  show($('nothreads'), true);
+  await call('sms_threads', { peer: p.id });
+}
+$('closeTexts').onclick = () => { show($('texts'), false); textsPeer = null; };
+$('backThreads').onclick = () => { openThread = null; show($('convBox'), false); show($('threadsBox'), true); call('sms_threads', { peer: textsPeer.id }); };
+listen('sms-threads', (e) => {
+  if (!textsPeer || e.payload.peer !== textsPeer.id) return;
+  show($('nothreads'), false);
+  const ul = $('threads');
+  ul.replaceChildren();
+  for (const t of e.payload.threads) {
+    const li = el('li', { className: t.unread > 0 ? 'unread' : '' },
+      el('span', { className: 'grow' }, t.who, el('span', { className: 'sub', textContent: `${t.snippet} · ${when(t.date_ms)}` })));
+    li.onclick = async () => {
+      openThread = t;
+      $('convTitle').textContent = t.who;
+      $('conv').replaceChildren();
+      show($('threadsBox'), false);
+      show($('convBox'), true);
+      await call('sms_messages', { peer: textsPeer.id, thread: t.id });
+    };
+    ul.append(li);
+  }
+});
+listen('sms-messages', (e) => {
+  if (!openThread || e.payload.thread !== openThread.id) return;
+  const ul = $('conv');
+  ul.replaceChildren(...e.payload.texts.map((m) => el('li', { className: m.outgoing ? 'out' : '', textContent: m.body, title: when(m.date_ms) })));
+  ul.scrollTop = ul.scrollHeight;
+});
+listen('sms-new', (e) => {
+  if (!textsPeer || e.payload.peer !== textsPeer.id) return;
+  if (openThread && e.payload.thread === openThread.id) call('sms_messages', { peer: textsPeer.id, thread: openThread.id });
+  else if (!openThread) call('sms_threads', { peer: textsPeer.id });
+});
+$('replySend').onclick = async () => {
+  const body = $('replyInput').value;
+  if (!openThread || !body.trim()) return;
+  await call('sms_send', { peer: textsPeer.id, address: openThread.address, body });
+  $('replyInput').value = '';
+  $('conv').append(el('li', { className: 'out', textContent: body }));
+};
+$('replyInput').onkeydown = (e) => { if (e.key === 'Enter') $('replySend').onclick(); };
 
 // --- transfers ---
 function drawTransfers(rows) {

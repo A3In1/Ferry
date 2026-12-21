@@ -213,7 +213,7 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | 1 GB Mac with Android and no shared Wi-Fi, measured speed | ⏳ device test |
 | Not yet: Android with Android over Wi-Fi Aware (Wi-Fi Direct is used, the spec's fallback); the Mac can't drop the joined network's default route without admin rights, so it has no internet while joined (the phone's network has none) | |
 
-## P6 status (Windows and Linux app, first part)
+## P6 status (Windows and Linux app)
 
 `desktop/` is a Tauri 2 app on the core with its own Cargo workspace (the GUI stack stays out of
 the core's builds). `cd desktop && cargo run` on Linux needs WebKitGTK 4.1, GTK 3, librsvg and
@@ -229,7 +229,10 @@ Ayatana AppIndicator (see the CI job for the package names); on Windows, WebView
 | P6.6 Linux direct link through NetworkManager: hosts an access point when the adapter can, joins with no default route or DNS after asking; profiles left by a crash are removed at start | ✅ code; ⏳ [D6] |
 | P6.7 USB to Android through adb (PATH or ANDROID_HOME) | ✅ the core's watcher |
 | P6.8 Linux: phone notifications as desktop notifications; Windows: off by default (Phone Link) | ✅ |
-| Not yet (second P6 pull request): Bluetooth (Windows GATT pipe, BlueZ L2CAP), the Windows direct link (Wi-Fi Direct access point, WlanConnect), texts on Linux, the browser extension, installers signed for release | |
+| P6.5 Linux Bluetooth: BLE peripheral like the Mac (rotating presence UUID, the Ferry GATT service with the L2CAP PSM, unencrypted LE channel), bridged into the core as `ble:` (paired devices only), so Android needs no change | ✅ code, PSM and UUIDs pinned to Android's by a test; ⏳ with a phone |
+| P6.6 Windows direct link: hosts a Wi-Fi Direct legacy access point (WinRT), joins with a temporary manual WLAN profile through `netsh wlan` after asking; profiles left by a crash are removed at start | ✅ builds for Windows (CI and a cross-check here); ⏳ [D6] |
+| P6.8 Texts from an Android phone in the window (conversations, a conversation, reply), new texts as notifications | ✅ |
+| Not yet: Windows Bluetooth (needs a GATT pipe on Windows and in the Android app; Windows has no public LE L2CAP), inverted-role advertising for iPhones (P7), the browser extension shared with the Mac, signed installers | |
 
 ## Shared test vectors and wire pins
 

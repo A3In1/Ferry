@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use ferry_core::file::FileEvent;
 use ferry_core::node::{LocalLink, Node, NodeConfig, Notice};
-use ferry_core::proto::{Clipboard, Event, Link, event::Kind};
+use ferry_core::proto::{
+    Clipboard, Event, Link, SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest,
+    event::Kind,
+};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -50,6 +53,8 @@ pub struct PeerView {
     name: String,
     connected: bool,
     platform: String,
+    /// Texts and phone notifications come from Android phones.
+    phone: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -135,6 +140,40 @@ impl App {
                 if let Err(e) = self.handle.opener().open_url(&l.url, None::<&str>) {
                     tracing::warn!("open link: {e}");
                 }
+            }
+            Some(Kind::SmsThreads(t)) => {
+                let threads: Vec<_> = t.threads.iter().map(logic::thread_view).collect();
+                let _ = self.handle.emit(
+                    "sms-threads",
+                    serde_json::json!({ "peer": peer, "threads": threads }),
+                );
+            }
+            Some(Kind::SmsMessages(m)) => {
+                let texts: Vec<_> = m.messages.iter().map(logic::text_view).collect();
+                let _ = self.handle.emit(
+                    "sms-messages",
+                    serde_json::json!({ "peer": peer, "thread": m.thread_id, "texts": texts }),
+                );
+            }
+            Some(Kind::SmsNew(m)) => {
+                if s.phone_notifications && !m.outgoing {
+                    let who = if m.name.is_empty() {
+                        m.address.clone()
+                    } else {
+                        m.name.clone()
+                    };
+                    self.notify(&who, &m.body);
+                }
+                let _ = self.handle.emit(
+                    "sms-new",
+                    serde_json::json!({ "peer": peer, "thread": m.thread_id }),
+                );
+            }
+            Some(Kind::SmsRead(r)) => {
+                let _ = self.handle.emit(
+                    "sms-read",
+                    serde_json::json!({ "peer": peer, "thread": r.thread_id }),
+                );
             }
             Some(Kind::Notification(n)) if s.phone_notifications => {
                 if let Some((summary, body)) =
@@ -226,9 +265,11 @@ fn peers(app: State<'_, Arc<App>>) -> CmdResult<Vec<PeerView>> {
         .into_iter()
         .map(|p| {
             let s = node.peer_session(&p.id);
+            let platform = s.as_ref().map(|s| s.platform.clone()).unwrap_or_default();
             PeerView {
                 connected: s.is_some(),
-                platform: s.map(|s| s.platform).unwrap_or_default(),
+                phone: platform == "android",
+                platform,
                 id: p.id,
                 name: p.name,
             }
@@ -383,6 +424,58 @@ fn download_dir(app: State<'_, Arc<App>>) -> String {
     download_folder(&app.settings()).display().to_string()
 }
 
+/// Texts (P6.8): asks the phone for its conversations; they arrive as "sms-threads".
+#[tauri::command]
+async fn sms_threads(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let ev = Event {
+        kind: Some(Kind::SmsThreadsRequest(SmsThreadsRequest { limit: 0 })),
+    };
+    app.node()?
+        .send_event(&peer, &ev)
+        .await
+        .map_err(|e| format!("Couldn't reach the phone: {e:#}"))
+}
+
+/// Asks for one conversation (arrives as "sms-messages") and marks it read.
+#[tauri::command]
+async fn sms_messages(app: State<'_, Arc<App>>, peer: String, thread: i64) -> CmdResult<()> {
+    let node = app.node()?;
+    let ask = Event {
+        kind: Some(Kind::SmsMessagesRequest(SmsMessagesRequest {
+            thread_id: thread,
+            limit: 0,
+        })),
+    };
+    node.send_event(&peer, &ask)
+        .await
+        .map_err(|e| format!("Couldn't reach the phone: {e:#}"))?;
+    let read = Event {
+        kind: Some(Kind::SmsMarkRead(SmsMarkRead { thread_id: thread })),
+    };
+    let _ = node.send_event(&peer, &read).await;
+    Ok(())
+}
+
+/// The person pressed Send: the phone sends the text from its own number.
+#[tauri::command]
+async fn sms_send(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    address: String,
+    body: String,
+) -> CmdResult<()> {
+    if !logic::reply_ok(&body) {
+        return Err("Type a message first.".into());
+    }
+    let ev = Event {
+        kind: Some(Kind::SmsSend(SmsSend { address, body })),
+    };
+    app.node()?
+        .send_event(&peer, &ev)
+        .await
+        .map_err(|e| format!("The text wasn't sent: {e:#}"))
+}
+
 /// "Continue on": the link on the clipboard opens on `peer`, other text lands on its clipboard.
 #[tauri::command]
 async fn continue_on(app: State<'_, Arc<App>>, peer: String) -> CmdResult<String> {
@@ -462,6 +555,9 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     if let Err(e) = node.usb_watch(None) {
         tracing::info!("USB to Android unavailable: {e:#}");
     }
+    // P6.5: Bluetooth peripheral with an L2CAP channel (Linux; Windows in a later part)
+    #[cfg(target_os = "linux")]
+    tauri::async_runtime::spawn(crate::bluetooth::run(node.clone()));
     let _ = app.node.set(node.clone());
     *app.status.lock().unwrap() = String::new();
     let _ = app.handle.emit("ready", ());
@@ -481,8 +577,43 @@ async fn start_direct_link(app: &Arc<App>, node: &Arc<Node>) {
     if !can_join {
         return; // no NetworkManager or no Wi-Fi: don't offer the link
     }
+    node.set_direct_link(Some(crate::direct::NmDirect::new(asker(app))));
+    node.set_link(LocalLink {
+        can_host,
+        can_join,
+        ..Default::default()
+    });
+}
+
+#[cfg(windows)]
+async fn start_direct_link(app: &Arc<App>, node: &Arc<Node>) {
+    let (can_host, can_join) = tokio::task::spawn_blocking(|| {
+        crate::direct_windows::clean_up_after_crash();
+        crate::direct_windows::abilities()
+    })
+    .await
+    .unwrap_or((false, false));
+    if !can_join {
+        return;
+    }
+    node.set_direct_link(Some(crate::direct_windows::WinDirect::new(asker(app))));
+    node.set_link(LocalLink {
+        can_host,
+        can_join,
+        ..Default::default()
+    });
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+async fn start_direct_link(_app: &Arc<App>, _node: &Arc<Node>) {
+    let _ = LocalLink::default;
+}
+
+/// The question before this computer leaves its Wi-Fi for a direct link.
+#[cfg(any(target_os = "linux", windows))]
+fn asker(app: &Arc<App>) -> logic::AskFn {
     let a = app.clone();
-    let ask: crate::direct::AskFn = Arc::new(move |peer_id, name, bytes, purpose| {
+    Arc::new(move |peer_id, name, bytes, purpose| {
         let a = a.clone();
         Box::pin(async move {
             if a.settings().direct_always.contains(&peer_id) {
@@ -501,19 +632,7 @@ async fn start_direct_link(app: &Arc<App>, node: &Arc<Node>) {
             )
             .await
         })
-    });
-    node.set_direct_link(Some(crate::direct::NmDirect::new(ask)));
-    node.set_link(LocalLink {
-        can_host,
-        can_join,
-        ..Default::default()
-    });
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn start_direct_link(_app: &Arc<App>, _node: &Arc<Node>) {
-    // Windows hosts and joins arrive with the Wi-Fi Direct work (P6.6, second part)
-    let _ = LocalLink::default;
+    })
 }
 
 /// Calls `network_changed` when this computer's addresses change (T6), checked every 5 s.
@@ -703,6 +822,9 @@ pub fn run() {
             set_settings,
             download_dir,
             continue_on,
+            sms_threads,
+            sms_messages,
+            sms_send,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

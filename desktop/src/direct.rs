@@ -19,7 +19,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
-const PROFILE: &str = "Ferry direct link";
+const PROFILE: &str = crate::logic::DIRECT_PROFILE;
 /// NM_DEVICE_TYPE_WIFI
 const WIFI: u32 = 2;
 /// NM_WIFI_DEVICE_CAP_AP

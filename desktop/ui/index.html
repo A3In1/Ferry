@@ -20,6 +20,24 @@
     <p id="nopeers" class="muted" hidden>No paired devices yet. Pair one below.</p>
   </section>
 
+  <section id="texts" hidden>
+    <h2 id="textsTitle">Texts</h2>
+    <div id="threadsBox">
+      <ul id="threads" class="list"></ul>
+      <p id="nothreads" class="muted" hidden>Asking the phone…</p>
+    </div>
+    <div id="convBox" hidden>
+      <button id="backThreads" class="quiet">‹ All conversations</button>
+      <h3 id="convTitle"></h3>
+      <ul id="conv" class="conv"></ul>
+      <div class="row">
+        <input id="replyInput" placeholder="Text message">
+        <button id="replySend">Send</button>
+      </div>
+    </div>
+    <button id="closeTexts" class="quiet">Close</button>
+  </section>
+
   <section>
     <h2>Pair a device</h2>
     <div class="row">

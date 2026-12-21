@@ -6,6 +6,50 @@ use std::path::{Path, PathBuf};
 use ferry_core::file::FileEvent;
 use serde::{Deserialize, Serialize};
 
+/// Asks the person whether to leave Wi-Fi for a direct link: (peer id, peer name, bytes,
+/// purpose) → allowed.
+pub type AskFn = std::sync::Arc<
+    dyn Fn(
+            String,
+            String,
+            u64,
+            ferry_core::upgrade::Purpose,
+        ) -> ferry_core::upgrade::BoxFuture<'static, bool>
+        + Send
+        + Sync,
+>;
+
+/// The temporary Wi-Fi profile a joiner makes (Windows `netsh wlan`, WLAN profile XML).
+pub fn wlan_profile(ssid: &str, passphrase: &str) -> String {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
+    }
+    format!(
+        r#"<?xml version="1.0"?>
+<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
+  <name>{name}</name>
+  <SSIDConfig><SSID><name>{ssid}</name></SSID></SSIDConfig>
+  <connectionType>ESS</connectionType>
+  <connectionMode>manual</connectionMode>
+  <MSM><security>
+    <authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
+    <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{pass}</keyMaterial></sharedKey>
+  </security></MSM>
+</WLANProfile>
+"#,
+        name = esc(DIRECT_PROFILE),
+        ssid = esc(ssid),
+        pass = esc(passphrase),
+    )
+}
+
+/// The name of the temporary Wi-Fi profile on every desktop.
+pub const DIRECT_PROFILE: &str = "Ferry direct link";
+
 /// What the person chose in Settings; saved as `settings.json` in the data folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -281,6 +325,56 @@ pub fn notification_text(app: &str, title: &str, text: &str) -> Option<(String, 
     Some((summary, text.trim().to_string()))
 }
 
+/// A conversation in the Texts panel.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ThreadView {
+    pub id: i64,
+    /// Contact name, else the number.
+    pub who: String,
+    pub address: String,
+    pub snippet: String,
+    pub date_ms: i64,
+    pub unread: i32,
+}
+
+/// One text in a conversation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TextView {
+    pub id: i64,
+    pub body: String,
+    pub date_ms: i64,
+    pub outgoing: bool,
+}
+
+pub fn thread_view(t: &ferry_core::proto::SmsThread) -> ThreadView {
+    ThreadView {
+        id: t.thread_id,
+        who: if t.name.trim().is_empty() {
+            t.address.clone()
+        } else {
+            t.name.clone()
+        },
+        address: t.address.clone(),
+        snippet: t.snippet.clone(),
+        date_ms: t.date_ms,
+        unread: t.unread,
+    }
+}
+
+pub fn text_view(m: &ferry_core::proto::SmsMessage) -> TextView {
+    TextView {
+        id: m.id,
+        body: m.body.clone(),
+        date_ms: m.date_ms,
+        outgoing: m.outgoing,
+    }
+}
+
+/// A reply must have text and fit one event; the phone splits long texts itself.
+pub fn reply_ok(body: &str) -> bool {
+    !body.trim().is_empty() && body.len() <= 16 << 10
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +478,35 @@ mod tests {
             });
         }
         assert_eq!(t.rows().len(), KEEP_ROWS);
+    }
+
+    #[test]
+    fn texts() {
+        let t = ferry_core::proto::SmsThread {
+            thread_id: 4,
+            address: "+15550100".into(),
+            name: "".into(),
+            snippet: "hi".into(),
+            date_ms: 1,
+            unread: 2,
+        };
+        assert_eq!(thread_view(&t).who, "+15550100");
+        let named = ferry_core::proto::SmsThread {
+            name: "Ana".into(),
+            ..t
+        };
+        assert_eq!(thread_view(&named).who, "Ana");
+        assert!(reply_ok("on my way"));
+        assert!(!reply_ok("  "));
+        assert!(!reply_ok(&"x".repeat(17 << 10)));
+    }
+
+    #[test]
+    fn wlan_profile_is_escaped() {
+        let x = wlan_profile("DIRECT-Fy-a1b2c3", "ab<c&d");
+        assert!(x.contains("<name>DIRECT-Fy-a1b2c3</name>"));
+        assert!(x.contains("<keyMaterial>ab&lt;c&amp;d</keyMaterial>"));
+        assert!(x.contains("<connectionMode>manual</connectionMode>"));
     }
 
     #[test]

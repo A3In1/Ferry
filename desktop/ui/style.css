@@ -23,3 +23,8 @@ label { display: block; margin: 6px 0; }
 progress { width: 100%; }
 li.selected { outline: 2px solid #1e6ee6; border-radius: 6px; }
 dialog { border-radius: 10px; border: 1px solid #8886; max-width: 380px; }
+
+.conv { list-style: none; padding: 0; margin: 8px 0; max-height: 320px; overflow-y: auto; }
+.conv li { margin: 4px 0; padding: 6px 10px; border-radius: 12px; max-width: 80%; width: fit-content; background: #8882; }
+.conv li.out { margin-left: auto; background: #1e6ee6; color: #fff; }
+.unread { font-weight: 600; }
