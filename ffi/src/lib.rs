@@ -773,6 +773,71 @@ impl From<FileEvent> for FfiFileEvent {
     }
 }
 
+/// This device's links, from the app's network-change callback (P1, T6).
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct FfiLinkInfo {
+    /// "wifi_2g", "wifi_5g", "wifi_6g", "bt_le", "usb", "ethernet"; unknown strings are ignored.
+    pub radios: Vec<String>,
+    /// Current Wi-Fi BSSID ("aa:bb:cc:dd:ee:ff"), if the OS gives it; only a keyed hash leaves.
+    pub bssid: Option<String>,
+    pub channels_mhz: Vec<u32>,
+    pub can_host: bool,
+    pub can_join: bool,
+}
+
+impl From<FfiLinkInfo> for ferry_core::node::LocalLink {
+    fn from(l: FfiLinkInfo) -> Self {
+        use ferry_core::proto::Radio;
+        let radios = (l.radios.iter())
+            .filter_map(|r| match r.as_str() {
+                "wifi_2g" => Some(Radio::Wifi2g),
+                "wifi_5g" => Some(Radio::Wifi5g),
+                "wifi_6g" => Some(Radio::Wifi6g),
+                "bt_le" => Some(Radio::BtLe),
+                "usb" => Some(Radio::Usb),
+                "ethernet" => Some(Radio::Ethernet),
+                _ => None,
+            })
+            .collect();
+        let bssid = l.bssid.and_then(|b| {
+            let bytes: Vec<u8> = (b.split([':', '-']))
+                .filter_map(|x| u8::from_str_radix(x, 16).ok())
+                .collect();
+            // 02:00:00:00:00:00 is what Android reports without location access
+            (bytes.len() == 6 && bytes != [2, 0, 0, 0, 0, 0] && bytes != [0; 6]).then_some(bytes)
+        });
+        Self {
+            radios,
+            bssid,
+            channels_mhz: l.channels_mhz,
+            can_host: l.can_host,
+            can_join: l.can_join,
+        }
+    }
+}
+
+/// One row of the capability table with a peer (what the UI may offer).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCapability {
+    pub id: String,
+    pub label: String,
+    pub available: bool,
+    pub reason: String,
+}
+
+/// What the live session says about a peer.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPeerSession {
+    pub platform: String,
+    pub os_version: String,
+    pub features: Vec<String>,
+    pub same_network: bool,
+    pub peer_can_host: bool,
+    pub auto_accept_files: bool,
+    pub allow_input: bool,
+    pub allow_camera: bool,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiPeer {
     pub id: String,
@@ -926,6 +991,7 @@ impl FerryNode {
                     }
                 })
             },
+            device: Default::default(),
         })
         .await?;
         Ok(Arc::new(Self { node, delegate }))
@@ -1071,6 +1137,44 @@ impl FerryNode {
     }
 
     /// Re-announce our addresses to a paired peer after a network change (fresh session).
+    /// Call on every OS network-change signal (T6). Updates peers in place where they speak
+    /// control.v2/1, re-handshakes with the others, and probes the subnet 30 s later for peers
+    /// nothing has seen.
+    pub async fn network_changed(&self, link: Option<FfiLinkInfo>) {
+        self.node.network_changed(link.map(Into::into)).await;
+    }
+
+    /// `ios` or `ipados` on Apple mobile; the OS version is shown to peers. From the next session on.
+    pub fn set_platform(&self, platform: String, os_version: String) {
+        self.node.set_platform(&platform, &os_version);
+    }
+
+    /// What this device and `peer_id` can do together; offer only rows with `available`.
+    pub fn capabilities(&self, peer_id: String) -> Vec<FfiCapability> {
+        (self.node.capabilities(&peer_id).into_iter())
+            .map(|c| FfiCapability {
+                id: c.id.into(),
+                label: c.label.into(),
+                available: c.available,
+                reason: c.reason,
+            })
+            .collect()
+    }
+
+    /// The live session's view of `peer_id`; none while not connected.
+    pub fn peer_session(&self, peer_id: String) -> Option<FfiPeerSession> {
+        self.node.peer_session(&peer_id).map(|p| FfiPeerSession {
+            platform: p.platform,
+            os_version: p.os_version,
+            features: p.features,
+            same_network: p.same_network,
+            peer_can_host: p.link.can_host,
+            auto_accept_files: p.settings.auto_accept_files,
+            allow_input: p.settings.allow_input,
+            allow_camera: p.settings.allow_camera,
+        })
+    }
+
     pub async fn check_in(&self, peer_id: String) -> Result<()> {
         Ok(self.node.check_in(&peer_id).await?)
     }

@@ -130,6 +130,24 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | Do Not Disturb both ways (Mac side through the Ferry Focus On / Off Shortcuts) | ✅ |
 | Listing paging, Mac Focus changes reaching the phone, WPA3 and enterprise networks | ⏳ not built |
 
+## P1 status (protocol groundwork, spec phase P1)
+
+| Item | Result |
+|---|---|
+| Hello fields 5 to 8 (features, platform, OS version, LinkInfo); feature intersection | ✅ `core/src/capabilities.rs`, tested both ways |
+| Capability table (T2, T50): per peer in the apps (`capabilities()`), published in `docs/capabilities.md` | ✅ `ferry capabilities` regenerates it |
+| Service registry (T37): file, events and screen channels registered, not hard-wired | ✅ `core/src/services.rs` |
+| Control messages on channel 0 (`control.v2/1`): settings and LinkInfo updates on the open session | ✅ |
+| network_tag: keyed per session, equal only on the same access point; the BSSID never leaves | ✅ |
+| Transport: UDP 47101 then random (T4), keep-alive 15 s, idle 45 s (T3), QUIC datagrams on | ✅ |
+| `network_changed()` (T6) in the core; called by the Android service and the Mac's NWPathMonitor | ✅ core; ⏳ apps not yet run on a device |
+| Subnet probe 30 s after a network change for peers nothing has seen (T40) | ✅ found a peer across a /24 in a test |
+| `events.ordered/1`: one ordered events stream per direction, priority over file data | ✅ |
+| Close codes 0x01 to 0x10 as tabled (0x08 and 0x09 used from P2 and P3) | ✅ `core/src/node.rs` |
+| A peer built before P1 still pairs, sends files and events both ways | ✅ CLI from d2741c3 against this build, both directions |
+| 1,000 events in order during a 1 GB transfer, none later than 100 ms (loopback) | ✅ worst 4.3 ms, all 1,000 sent while the 1 GB moved (release, `--ignored`) |
+| Path switch time Mac with vivo, cable pulled mid-transfer [D5] | ⏳ device test |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

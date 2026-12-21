@@ -33,6 +33,7 @@ final class AppModel {
     var transfersPanel: TransfersPanel?
     private var startTask: Task<Void, Never>?
     private var bluetooth: Bluetooth?
+    private var networkWatch: NetworkWatch?
     /// "Bluetooth off" etc. while Bluetooth should run but can't.
     private(set) var bluetoothNote: String?
     // UNUserNotificationCenter traps outside an app bundle (`swift run`).
@@ -95,6 +96,7 @@ final class AppModel {
             )
             self.node = node
             status = ""
+            networkWatch = NetworkWatch(node: node)
             do { try await node.usbWatch(adbPath: nil) } catch {
                 logger.notice("USB unavailable: \(error, privacy: .public)")
                 usbUnavailable = true

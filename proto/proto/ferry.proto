@@ -10,7 +10,87 @@ message Hello {
   // Sender's current LAN addresses ("ip:port"). Learned over any path (e.g. USB) so the
   // other side can reach us over Wi-Fi later without mDNS. Dial hints only; TLS authenticates.
   repeated string addrs = 4;
+  // P1. Optional behaviour is on only when both sides list its feature string ("events.ordered/1",
+  // "file.manifest/1", ...); absent = none, so PROTOCOL_VERSION stays 1.
+  repeated string features = 5;
+  string platform = 6;   // android | ios | ipados | macos | windows | linux
+  string os_version = 7; // shown in the device list; never used to decide behaviour
+  LinkInfo link = 8;
 }
+
+enum Radio {
+  RADIO_UNKNOWN = 0;
+  WIFI_2G = 1;
+  WIFI_5G = 2;
+  WIFI_6G = 3;
+  BT_LE = 4;
+  USB = 5;
+  ETHERNET = 6;
+}
+
+// What the sender's links look like right now (in Hello, then Control.link_update on each change).
+message LinkInfo {
+  repeated Radio radios = 1;
+  // First 8 bytes of BLAKE3-keyed(TLS exporter "ferry net", current BSSID); empty = no Wi-Fi.
+  // Equal tags = same access point, and nobody outside the session learns the BSSID.
+  bytes network_tag = 2;
+  repeated uint32 channels_mhz = 3; // channels this device can use for a direct link
+  bool can_host = 4;
+  bool can_join = 5;
+}
+
+// --- Control channel after Hello (feature "control.v2/1"): one Control per message ---
+message Control {
+  oneof kind {
+    LinkInfo link_update = 1; // sent on every network change
+    UpgradeRequest upgrade_request = 2;
+    UpgradeOffer upgrade_offer = 3;
+    UpgradeResult upgrade_result = 4;
+    UpgradeClose upgrade_close = 5;
+    PeerSettings settings = 6;
+  }
+}
+
+// What this device allows the peer to do; sent after Hello and on every change.
+message PeerSettings {
+  bool auto_accept_files = 1; // offers from the peer are accepted without asking
+  bool allow_input = 2;       // the peer may control this device's cursor and keyboard
+  bool allow_camera = 3;      // the peer may start this device's camera
+}
+
+// Direct Wi-Fi upgrade (feature "link.upgrade/1", behaviour in P5).
+message UpgradeRequest {
+  enum Purpose {
+    FILES = 0;
+    SCREEN = 1;
+    CAMERA = 2;
+  }
+  uint64 pending_bytes = 1;
+  Purpose purpose = 2;
+}
+message UpgradeOffer {
+  string ssid = 1;         // DIRECT-Fy-<6 hex of BLAKE3(pairing id)>, fixed per pairing
+  string passphrase = 2;   // 32 random characters, fresh each time; only ever sent in the session
+  uint32 channel_mhz = 3;
+  repeated string host_addrs = 4;
+  uint32 idle_close_s = 5; // 60
+}
+message UpgradeResult {
+  enum Reason {
+    OK = 0;
+    SAME_NETWORK = 1;
+    USER_DECLINED = 2;
+    NOT_SUPPORTED = 3;
+    PERMISSION = 4;
+    HOST_FAILED = 5;
+    JOIN_FAILED = 6;
+    BUSY = 7;
+  }
+  bool ok = 1;
+  Reason reason = 2;
+  string detail = 3;
+}
+message UpgradeClose {}
 
 // --- Pairing (ALPN "ferry/pair/1") ---
 message PairHello {

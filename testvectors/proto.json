@@ -80,6 +80,86 @@
       "message": "Clipboard"
     },
     {
+      "case": "link_update",
+      "hex": "0a120a0206061204020202021a02676720012801",
+      "json": {
+        "linkUpdate": {
+          "canHost": true,
+          "canJoin": true,
+          "channelsMhz": [
+            103,
+            103
+          ],
+          "networkTag": "AgICAg==",
+          "radios": [
+            "ETHERNET",
+            "ETHERNET"
+          ]
+        }
+      },
+      "message": "Control"
+    },
+    {
+      "case": "upgrade_request",
+      "hex": "12090881a094a58d1d1002",
+      "json": {
+        "upgradeRequest": {
+          "pendingBytes": "1000000000001",
+          "purpose": "CAMERA"
+        }
+      },
+      "message": "Control"
+    },
+    {
+      "case": "upgrade_offer",
+      "hex": "1a3a0a0773736964c2b731120d70617373706872617365c2b7321867220d686f73745f6164647273c2b734220d686f73745f6164647273c2b7342869",
+      "json": {
+        "upgradeOffer": {
+          "channelMhz": 103,
+          "hostAddrs": [
+            "host_addrs·4",
+            "host_addrs·4"
+          ],
+          "idleCloseS": 105,
+          "passphrase": "passphrase·2",
+          "ssid": "ssid·1"
+        }
+      },
+      "message": "Control"
+    },
+    {
+      "case": "upgrade_result",
+      "hex": "220f080110071a0964657461696cc2b733",
+      "json": {
+        "upgradeResult": {
+          "detail": "detail·3",
+          "ok": true,
+          "reason": "BUSY"
+        }
+      },
+      "message": "Control"
+    },
+    {
+      "case": "upgrade_close",
+      "hex": "2a00",
+      "json": {
+        "upgradeClose": {}
+      },
+      "message": "Control"
+    },
+    {
+      "case": "settings",
+      "hex": "3206080110011801",
+      "json": {
+        "settings": {
+          "allowCamera": true,
+          "allowInput": true,
+          "autoAcceptFiles": true
+        }
+      },
+      "message": "Control"
+    },
+    {
       "hex": "0a040101010110661883a094a58d1d",
       "json": {
         "index": 102,
@@ -540,7 +620,7 @@
       "message": "FsListRequest"
     },
     {
-      "hex": "0865120e6465766963655f6e616d65c2b7321a02676722086164647273c2b73422086164647273c2b734",
+      "hex": "0865120e6465766963655f6e616d65c2b7321a02676722086164647273c2b73422086164647273c2b7342a0b6665617475726573c2b7352a0b6665617475726573c2b735320b706c6174666f726dc2b7363a0d6f735f76657273696f6ec2b73742120a0206061204020202021a02676720012801",
       "json": {
         "addrs": [
           "addrs·4",
@@ -551,6 +631,25 @@
           103
         ],
         "deviceName": "device_name·2",
+        "features": [
+          "features·5",
+          "features·5"
+        ],
+        "link": {
+          "canHost": true,
+          "canJoin": true,
+          "channelsMhz": [
+            103,
+            103
+          ],
+          "networkTag": "AgICAg==",
+          "radios": [
+            "ETHERNET",
+            "ETHERNET"
+          ]
+        },
+        "osVersion": "os_version·7",
+        "platform": "platform·6",
         "protocolVersion": 101
       },
       "message": "Hello"
@@ -587,6 +686,23 @@
         "url": "url·1"
       },
       "message": "Link"
+    },
+    {
+      "hex": "0a0206061204020202021a02676720012801",
+      "json": {
+        "canHost": true,
+        "canJoin": true,
+        "channelsMhz": [
+          103,
+          103
+        ],
+        "networkTag": "AgICAg==",
+        "radios": [
+          "ETHERNET",
+          "ETHERNET"
+        ]
+      },
+      "message": "LinkInfo"
     },
     {
       "hex": "0802",
@@ -707,6 +823,15 @@
         "proof": "AgICAg=="
       },
       "message": "PairHello"
+    },
+    {
+      "hex": "080110011801",
+      "json": {
+        "allowCamera": true,
+        "allowInput": true,
+        "autoAcceptFiles": true
+      },
+      "message": "PeerSettings"
     },
     {
       "hex": "0801",
@@ -834,6 +959,42 @@
         "limit": -1
       },
       "message": "SmsThreadsRequest"
+    },
+    {
+      "hex": "",
+      "json": {},
+      "message": "UpgradeClose"
+    },
+    {
+      "hex": "0a0773736964c2b731120d70617373706872617365c2b7321867220d686f73745f6164647273c2b734220d686f73745f6164647273c2b7342869",
+      "json": {
+        "channelMhz": 103,
+        "hostAddrs": [
+          "host_addrs·4",
+          "host_addrs·4"
+        ],
+        "idleCloseS": 105,
+        "passphrase": "passphrase·2",
+        "ssid": "ssid·1"
+      },
+      "message": "UpgradeOffer"
+    },
+    {
+      "hex": "0881a094a58d1d1002",
+      "json": {
+        "pendingBytes": "1000000000001",
+        "purpose": "CAMERA"
+      },
+      "message": "UpgradeRequest"
+    },
+    {
+      "hex": "080110071a0964657461696cc2b733",
+      "json": {
+        "detail": "detail·3",
+        "ok": true,
+        "reason": "BUSY"
+      },
+      "message": "UpgradeResult"
     },
     {
       "hex": "0a0773736964c2b731120b70617373776f7264c2b732",

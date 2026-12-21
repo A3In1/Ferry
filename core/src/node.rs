@@ -16,18 +16,22 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use iroh::address_lookup::memory::MemoryLookup;
-use iroh::endpoint::{Connection, Incoming, IncomingAddr, PortmapperConfig, presets};
+use iroh::endpoint::{
+    Connection, Incoming, IncomingAddr, PortmapperConfig, QuicTransportConfig, presets,
+};
 pub use iroh::endpoint::{RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, TransportAddr};
 use tokio::time::timeout;
 use tracing::{debug, info, warn};
 
+use crate::capabilities::{self, CONTROL_V2, Capability, EVENTS_ORDERED, Side};
 use crate::channel::{
-    CH_CONTROL, CH_EVENTS, CH_FILE, CH_SCREEN, read_msg, read_prefix, write_msg, write_prefix,
+    CH_CONTROL, CH_EVENTS, CH_SCREEN, read_msg, read_prefix, write_msg, write_prefix,
 };
 use crate::file::{self, AcceptFn, EventSink, Receiver, SendReport};
 use crate::pairing::{self, Me, PairedPeer, TICKET_TTL, Ticket};
-use crate::proto::{Event, Hello};
+use crate::proto::{Control, Event, Hello, LinkInfo, PeerSettings, control};
+use crate::services::{EventService, FileService, ScreenService, Services};
 use crate::trust::{TrustStore, TrustedPeer};
 use crate::{ALPN_PAIR, ALPN_SESSION, PROTOCOL_VERSION, discovery, identity};
 
@@ -54,6 +58,62 @@ pub struct NodeConfig {
     pub on_event: EventFn,
     /// A paired peer opened a screen stream (phone side): (peer id, stream).
     pub on_screen: ScreenFn,
+    /// Platform, OS version and the features this side offers (sent in Hello).
+    pub device: DeviceInfo,
+}
+
+/// What this device says about itself in Hello.
+#[derive(Debug, Clone)]
+pub struct DeviceInfo {
+    /// `android | ios | ipados | macos | windows | linux`; detected when empty.
+    pub platform: String,
+    pub os_version: String,
+    /// Optional behaviours offered to peers; `None` = everything this build speaks
+    /// ([`capabilities::SUPPORTED`]). `Some(vec![])` behaves like a peer from before negotiation.
+    pub features: Option<Vec<String>>,
+    /// UDP port to listen on when no port was saved; taken → random (T4).
+    pub port: u16,
+    /// Port the subnet probe knocks on (other devices' default port).
+    pub probe_port: u16,
+}
+
+impl Default for DeviceInfo {
+    fn default() -> Self {
+        Self {
+            platform: String::new(),
+            os_version: String::new(),
+            features: None,
+            port: DEFAULT_PORT,
+            probe_port: DEFAULT_PORT,
+        }
+    }
+}
+
+/// Ferry's UDP port (T4): fixed so devices on networks without mDNS can still find each other.
+pub const DEFAULT_PORT: u16 = 47101;
+
+/// This device's links, as the app sees them (sent in Hello and in Control link updates).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalLink {
+    pub radios: Vec<crate::proto::Radio>,
+    /// BSSID of the current Wi-Fi access point (6 bytes), if known; never sent as such.
+    pub bssid: Option<Vec<u8>>,
+    pub channels_mhz: Vec<u32>,
+    pub can_host: bool,
+    pub can_join: bool,
+}
+
+/// What we know about a peer from its live session.
+#[derive(Debug, Clone, Default)]
+pub struct PeerSession {
+    pub platform: String,
+    pub os_version: String,
+    /// Features both sides speak on this session.
+    pub features: Vec<String>,
+    pub link: LinkInfo,
+    pub settings: PeerSettings,
+    /// Both devices are on the same Wi-Fi access point (equal, non-empty network tags).
+    pub same_network: bool,
 }
 
 pub type EventFn = Arc<dyn Fn(String, Event) + Send + Sync>;
@@ -70,7 +130,7 @@ pub struct Screen {
 pub struct ScreenLive(Arc<AtomicUsize>);
 
 impl ScreenLive {
-    fn new(count: &Arc<AtomicUsize>) -> Self {
+    pub(crate) fn new(count: &Arc<AtomicUsize>) -> Self {
         count.fetch_add(1, Ordering::Relaxed);
         Self(count.clone())
     }
@@ -84,14 +144,33 @@ impl Drop for ScreenLive {
 
 const NET_TIMEOUT: Duration = Duration::from_secs(10);
 const EVENT_ACK_TIMEOUT: Duration = Duration::from_secs(3);
-/// Connection close codes (application level).
-const ERR_NOT_PAIRED: u32 = 0x01;
-const ERR_HELLO: u32 = 0x02;
-/// Stream stop/reset code for a channel we don't speak.
-const ERR_UNKNOWN_CHANNEL: u32 = 0x03;
-const ERR_REPLACED: u32 = 0x04;
-const ERR_FORGOTTEN: u32 = 0x05;
-const ERR_IDLE: u32 = 0x06;
+/// QUIC keep-alive and idle timeout, one value for every session (T3).
+pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+/// The ordered events stream goes ahead of file data (default priority 0).
+const EVENTS_PRIORITY: i32 = 10;
+/// After a network change, peers not seen by any discovery this long get a subnet probe (T40).
+pub const PROBE_AFTER: Duration = Duration::from_secs(30);
+
+// Connection and stream close codes (application level). 0x10 is pairing::ERR_PAIR_REJECTED.
+/// Not paired: closed before any stream is read.
+pub const ERR_NOT_PAIRED: u32 = 0x01;
+/// Bad Hello or protocol version mismatch.
+pub const ERR_HELLO: u32 = 0x02;
+/// A stream on a channel we don't speak (refused per stream).
+pub const ERR_UNKNOWN_CHANNEL: u32 = 0x03;
+/// Replaced: new session, lost a dial race, network change.
+pub const ERR_REPLACED: u32 = 0x04;
+/// Forgotten by the peer.
+pub const ERR_FORGOTTEN: u32 = 0x05;
+/// Idle.
+pub const ERR_IDLE: u32 = 0x06;
+/// Cancelled (stream reset code for a transfer); same value as `file::ERR_CANCELLED`.
+pub const ERR_CANCELLED: u32 = 0x07;
+/// A limit was exceeded (per-device caps, too many unauthenticated connections). Used from P2.
+pub const ERR_LIMIT: u32 = 0x08;
+/// Pairing proof or PAKE failed. Used from P3.
+pub const ERR_PAIR_PROOF: u32 = 0x09;
 const MAX_LAST_ADDRS: usize = 8;
 /// Two sessions with a peer starting this close together count as a simultaneous dial.
 const DIAL_RACE: Duration = Duration::from_secs(3);
@@ -102,6 +181,32 @@ struct Session {
     conn: Connection,
     dialed: bool, // by us
     since: Instant,
+    shared: Arc<Shared>,
+}
+
+/// Per-session state beyond the connection.
+struct Shared {
+    /// What the peer said in Hello, plus Control updates.
+    peer: Mutex<PeerSession>,
+    /// Our side of the control stream when both speak control.v2/1.
+    control: Option<tokio::sync::Mutex<SendStream>>,
+    /// The ordered events stream (events.ordered/1), opened on first use.
+    events: tokio::sync::Mutex<Option<SendStream>>,
+    /// Without control.v2/1: the control stream, held open for the session's life.
+    _hold: Mutex<Option<(SendStream, RecvStream)>>,
+    /// Key for network tags on this session (TLS exporter "ferry net").
+    net_key: [u8; 32],
+}
+
+impl Shared {
+    fn has(&self, feature: &str) -> bool {
+        self.peer
+            .lock()
+            .unwrap()
+            .features
+            .iter()
+            .any(|f| f == feature)
+    }
 }
 
 pub struct Node {
@@ -125,10 +230,17 @@ pub struct Node {
     /// Per-peer dial locks, so concurrent sends to one peer share a single new session while
     /// a slow dial to one peer never holds up the others. Entries go when their last user does.
     dials: DialLocks,
-    on_event: EventFn,
-    on_screen: ScreenFn,
     /// Open screen streams (see [`Screen`]).
     screens: Arc<AtomicUsize>,
+    services: Services,
+    device: DeviceInfo,
+    /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
+    os: Mutex<(String, String)>,
+    link: Mutex<LocalLink>,
+    settings: Mutex<PeerSettings>,
+    /// When the network last changed, and when each peer was last seen by any discovery.
+    net_changed: Mutex<Instant>,
+    seen: Mutex<HashMap<EndpointId, Instant>>,
     #[cfg(feature = "mdns")]
     mdns: Mutex<Option<discovery::Mdns>>,
 }
@@ -148,8 +260,15 @@ impl Node {
         }
         // Minimal = crypto provider only: no n0 DNS/pkarr lookup; relays and UPnP off.
         // Default IP transports bind 0.0.0.0 and [::] (v6 may fail harmlessly).
+        let transport = QuicTransportConfig::builder()
+            .keep_alive_interval(KEEP_ALIVE)
+            .max_idle_timeout(Some(IDLE_TIMEOUT.try_into()?))
+            // QUIC datagrams on (screen control, P9); 1 MiB of unread datagrams at most.
+            .datagram_receive_buffer_size(Some(1 << 20))
+            .build();
         let builder = |port: u16| -> Result<iroh::endpoint::Builder> {
             Ok(Endpoint::builder(presets::Minimal)
+                .transport_config(transport.clone())
                 .secret_key(ident.secret_key.clone())
                 .alpns(vec![ALPN_SESSION.to_vec(), ALPN_PAIR.to_vec()])
                 .relay_mode(RelayMode::Disabled)
@@ -165,16 +284,37 @@ impl Node {
             .ok()
             .and_then(|s| s.trim().parse::<u16>().ok())
             .filter(|&p| p != 0);
-        let endpoint = match saved {
-            Some(p) => match builder(p)?.bind().await {
-                Ok(e) => e,
-                Err(e) => {
-                    warn!("port {p} unavailable ({e}), using a new one");
-                    builder(0)?.bind().await.context("bind endpoint")?
+        // Saved port first (peers remember it), else Ferry's port, else any (T4).
+        let mut endpoint = None;
+        for p in [saved, Some(cfg.device.port).filter(|&p| p != 0)]
+            .into_iter()
+            .flatten()
+        {
+            match builder(p)?.bind().await {
+                Ok(e) => {
+                    endpoint = Some(e);
+                    break;
                 }
-            },
+                Err(e) => warn!("port {p} unavailable ({e})"),
+            }
+        }
+        let endpoint = match endpoint {
+            Some(e) => e,
             None => builder(0)?.bind().await.context("bind endpoint")?,
         };
+        let screens: Arc<AtomicUsize> = Arc::default();
+        let receiver = Receiver::new(cfg.download_dir, cfg.accept, cfg.events.clone());
+        let mut services = Services::default();
+        services.register(Arc::new(FileService(receiver.clone())));
+        services.register(Arc::new(EventService(cfg.on_event)));
+        services.register(Arc::new(ScreenService {
+            on_screen: cfg.on_screen,
+            live: screens.clone(),
+        }));
+        let mut device = cfg.device;
+        if device.platform.is_empty() {
+            device.platform = capabilities::this_platform().into();
+        }
         let node = Arc::new(Node {
             endpoint,
             lookup,
@@ -186,13 +326,18 @@ impl Node {
             trust: Mutex::new(trust),
             ticket: Mutex::new(None),
             confirm: cfg.confirm_pairing,
-            receiver: Receiver::new(cfg.download_dir, cfg.accept, cfg.events.clone()),
+            receiver,
             events: cfg.events,
             sessions: Mutex::default(),
             dials: Mutex::default(),
-            on_event: cfg.on_event,
-            on_screen: cfg.on_screen,
-            screens: Arc::default(),
+            screens,
+            services,
+            os: Mutex::new((device.platform.clone(), device.os_version.clone())),
+            device,
+            link: Mutex::default(),
+            settings: Mutex::default(),
+            net_changed: Mutex::new(Instant::now()),
+            seen: Mutex::default(),
             #[cfg(feature = "mdns")]
             mdns: Mutex::new(None),
         });
@@ -290,8 +435,37 @@ impl Node {
     /// Addresses found by native discovery (Bonjour / NsdManager) for a paired peer.
     pub fn add_peer_addrs(&self, peer_id: &str, addrs: Vec<SocketAddr>) -> Result<()> {
         let id = self.trusted(peer_id)?;
+        self.saw(id);
         self.remember_addrs(id, &addrs);
         Ok(())
+    }
+
+    /// Drops every remembered address of a peer (tests: a network that blocks mDNS).
+    #[doc(hidden)]
+    pub fn forget_addrs(&self, peer_id: &str) -> Result<()> {
+        let id = self.trusted(peer_id)?;
+        let mut trust = self.trust.lock().unwrap();
+        if let Some(mut p) = trust.get(&id.to_z32()).cloned() {
+            p.last_addrs.clear();
+            trust.upsert(p)?;
+        }
+        self.lookup.remove_endpoint_info(id);
+        Ok(())
+    }
+
+    /// A discovery (mDNS, Bonjour, NsdManager, Bluetooth) just saw this peer: no subnet probe
+    /// needed for it until the next network change.
+    fn saw(&self, id: EndpointId) {
+        self.seen.lock().unwrap().insert(id, Instant::now());
+    }
+
+    fn saw_str(&self, peer: &Option<String>) {
+        if let Some(id) = peer
+            .as_deref()
+            .and_then(|p| identity::parse_device_id(p).ok())
+        {
+            self.saw(id);
+        }
     }
 
     /// Our Bluetooth presence UUID (advertised by the Mac app); rotates like [`Node::presence_txt`].
@@ -301,7 +475,9 @@ impl Node {
 
     /// Which paired peer advertised this Bluetooth service UUID (phone-side scan results).
     pub fn match_presence_ble(&self, uuid: &str) -> Option<String> {
-        discovery::match_ble_uuid(self.trust.lock().unwrap().list(), uuid)
+        let peer = discovery::match_ble_uuid(self.trust.lock().unwrap().list(), uuid);
+        self.saw_str(&peer);
+        peer
     }
 
     /// Which paired peer (if any) a natively discovered `_ferry._udp` TXT record belongs to.
@@ -311,7 +487,9 @@ impl Node {
                 .find(|(key, _)| key == k)
                 .map(|(_, v)| v.as_str())
         };
-        discovery::match_txt(self.trust.lock().unwrap().list(), get)
+        let peer = discovery::match_txt(self.trust.lock().unwrap().list(), get);
+        self.saw_str(&peer);
+        peer
     }
 
     /// Our current presence tag for native mDNS/BLE adverts: (txt key, value) pairs.
@@ -412,13 +590,204 @@ impl Node {
     pub async fn send_event(self: &Arc<Self>, peer_id: &str, ev: &Event) -> Result<()> {
         let id = self.trusted(peer_id)?;
         let conn = self.session(id).await?;
-        match send_event_on(&conn, ev).await {
+        match self.send_event_once(id, &conn, ev).await {
             // no ack: the session is dead (e.g. the peer restarted) even if QUIC hasn't noticed
             Err(_) => {
                 conn.close(ERR_REPLACED.into(), b"no ack");
-                send_event_on(&self.session(id).await?, ev).await
+                let conn = self.session(id).await?;
+                self.send_event_once(id, &conn, ev).await
             }
             r => r,
+        }
+    }
+
+    /// The ordered stream when both speak events.ordered/1, else one stream per event.
+    async fn send_event_once(&self, id: EndpointId, conn: &Connection, ev: &Event) -> Result<()> {
+        match self.shared(id, conn) {
+            Some(sh) if sh.has(EVENTS_ORDERED) => send_event_ordered(conn, &sh, ev).await,
+            _ => send_event_on(conn, ev).await,
+        }
+    }
+
+    /// The per-session state of `conn`, if it is still `id`'s session.
+    fn shared(&self, id: EndpointId, conn: &Connection) -> Option<Arc<Shared>> {
+        let sessions = self.sessions.lock().unwrap();
+        sessions
+            .get(&id)
+            .filter(|s| s.conn.stable_id() == conn.stable_id())
+            .map(|s| s.shared.clone())
+    }
+
+    /// What the live session with `peer_id` says about the peer; `None` without a session.
+    pub fn peer_session(&self, peer_id: &str) -> Option<PeerSession> {
+        let id = identity::parse_device_id(peer_id).ok()?;
+        let sessions = self.sessions.lock().unwrap();
+        let s = sessions
+            .get(&id)
+            .filter(|s| s.conn.close_reason().is_none())?;
+        let mut p = s.shared.peer.lock().unwrap().clone();
+        let ours = network_tag(
+            &s.shared.net_key,
+            self.link.lock().unwrap().bssid.as_deref(),
+        );
+        p.same_network = !ours.is_empty() && ours == p.link.network_tag;
+        Some(p)
+    }
+
+    /// The capability table with `peer_id` (T2, T50): from the live session's agreed features
+    /// and platforms, or, without a session, as if the peer spoke only what it spoke before
+    /// negotiation (the safe answer until it connects).
+    pub fn capabilities(&self, peer_id: &str) -> Vec<Capability> {
+        let ours = Side {
+            platform: self.os.lock().unwrap().0.clone(),
+            features: self.features(),
+        };
+        let theirs = match self.peer_session(peer_id) {
+            Some(p) => Side {
+                platform: p.platform,
+                features: p.features,
+            },
+            None => Side::default(),
+        };
+        capabilities::table(&ours, &theirs)
+    }
+
+    /// Platform (`ios`, `ipados`, ...) and OS version sent in Hello from the next session on.
+    pub fn set_platform(&self, platform: &str, os_version: &str) {
+        let mut os = self.os.lock().unwrap();
+        if !platform.is_empty() {
+            os.0 = platform.into();
+        }
+        os.1 = os_version.into();
+    }
+
+    /// Features we offer in Hello.
+    pub fn features(&self) -> Vec<String> {
+        match &self.device.features {
+            Some(f) => f.clone(),
+            None => capabilities::SUPPORTED
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        }
+    }
+
+    /// What this device lets its peers do; sent to every live session and each new one.
+    pub async fn set_settings(self: &Arc<Self>, settings: PeerSettings) {
+        *self.settings.lock().unwrap() = settings;
+        let msg = Control {
+            kind: Some(control::Kind::Settings(settings)),
+        };
+        self.broadcast_control(&msg).await;
+    }
+
+    /// Call on every OS network-change signal (T6), with the current links if known.
+    ///
+    /// Tells iroh (which may rebind and migrate paths without reconnecting), then each paired
+    /// peer: a live control.v2/1 session gets a LinkInfo update on the same connection; any other
+    /// peer gets a fresh session ([`Node::check_in`]), whose Hello carries our new addresses.
+    /// Thirty seconds later, peers that no discovery has seen get a subnet probe (T40).
+    pub async fn network_changed(self: &Arc<Self>, link: Option<LocalLink>) {
+        if let Some(l) = link {
+            *self.link.lock().unwrap() = l;
+        }
+        let at = Instant::now();
+        *self.net_changed.lock().unwrap() = at;
+        self.endpoint.network_change().await;
+        let peers: Vec<String> = self.peers().into_iter().map(|p| p.id).collect();
+        let tasks = peers.into_iter().map(|p| {
+            let node = self.clone();
+            async move {
+                let Ok(id) = identity::parse_device_id(&p) else {
+                    return;
+                };
+                let live = node
+                    .live_session(id)
+                    .and_then(|c| node.shared(id, &c).map(|s| (c, s)));
+                let r = match live {
+                    Some((_, sh)) if sh.control.is_some() => node.send_link_update(&sh).await,
+                    _ => node.check_in(&p).await,
+                };
+                if let Err(e) = r {
+                    debug!(peer = %p, "after network change: {e:#}");
+                }
+            }
+        });
+        let mut set = tokio::task::JoinSet::new();
+        for t in tasks {
+            set.spawn(t);
+        }
+        set.join_all().await;
+        let node = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(PROBE_AFTER).await;
+            let Some(node) = node.upgrade() else { return };
+            if *node.net_changed.lock().unwrap() != at {
+                return; // a newer change has its own timer
+            }
+            node.probe_unseen(at).await;
+        });
+    }
+
+    /// Subnet probe for every paired peer with no live session that no discovery saw since `since`.
+    async fn probe_unseen(self: &Arc<Self>, since: Instant) {
+        let ids: Vec<EndpointId> = (self.peers().iter())
+            .filter_map(|p| identity::parse_device_id(&p.id).ok())
+            .filter(|id| self.live_session(*id).is_none())
+            .filter(|id| self.seen.lock().unwrap().get(id).is_none_or(|t| *t < since))
+            .collect();
+        for id in ids {
+            if let Err(e) = self.subnet_probe(&id.to_z32()).await {
+                debug!(peer = %id.fmt_short(), "subnet probe: {e:#}");
+            }
+        }
+    }
+
+    /// Looks for `peer_id` on every host of each local IPv4 /24 at Ferry's port (at most 254
+    /// QUIC Initials per network), for networks that block mDNS and Bluetooth (T40).
+    pub async fn subnet_probe(self: &Arc<Self>, peer_id: &str) -> Result<()> {
+        let id = self.trusted(peer_id)?;
+        let ours: Vec<SocketAddr> = self.endpoint.addr().ip_addrs().copied().collect();
+        let candidates = probe_candidates(&ours, self.device.probe_port);
+        ensure!(!candidates.is_empty(), "no IPv4 network to probe");
+        let slot = DialSlot::new(&self.dials, id);
+        let _lock = slot.lock.lock().await;
+        if self.live_session(id).is_some() {
+            return Ok(());
+        }
+        self.dial_addrs(id, candidates).await.map(drop)
+    }
+
+    async fn send_link_update(&self, sh: &Shared) -> Result<()> {
+        let msg = Control {
+            kind: Some(control::Kind::LinkUpdate(self.link_info(&sh.net_key))),
+        };
+        send_control(sh, &msg).await
+    }
+
+    async fn broadcast_control(&self, msg: &Control) {
+        let shared: Vec<Arc<Shared>> = (self.sessions.lock().unwrap().values())
+            .filter(|s| s.conn.close_reason().is_none())
+            .map(|s| s.shared.clone())
+            .collect();
+        for sh in shared {
+            if sh.control.is_some()
+                && let Err(e) = send_control(&sh, msg).await
+            {
+                debug!("control message: {e:#}");
+            }
+        }
+    }
+
+    /// Our LinkInfo for a session keyed by `net_key`.
+    fn link_info(&self, net_key: &[u8; 32]) -> LinkInfo {
+        let l = self.link.lock().unwrap().clone();
+        LinkInfo {
+            radios: l.radios.iter().map(|r| *r as i32).collect(),
+            network_tag: network_tag(net_key, l.bssid.as_deref()),
+            channels_mhz: l.channels_mhz,
+            can_host: l.can_host,
+            can_join: l.can_join,
         }
     }
 
@@ -460,16 +829,25 @@ impl Node {
 
     /// Dials `id` and runs the new session (call with its dial lock held).
     async fn dial(self: &Arc<Self>, id: EndpointId) -> Result<Connection> {
+        // iroh skips the lookup when it already has a path; name the USB one explicitly
+        self.dial_addrs(id, self.usb_addr(id).into_iter().collect())
+            .await
+    }
+
+    /// [`Node::dial`] with extra candidate addresses (USB bridge, subnet probe).
+    async fn dial_addrs(
+        self: &Arc<Self>,
+        id: EndpointId,
+        extra: Vec<SocketAddr>,
+    ) -> Result<Connection> {
         let conn = timeout(
             NET_TIMEOUT,
-            // iroh skips the lookup when it already has a path; name the USB one explicitly
-            self.endpoint
-                .connect(addr_of(id, self.usb_addr(id).as_slice()), ALPN_SESSION),
+            self.endpoint.connect(addr_of(id, &extra), ALPN_SESSION),
         )
         .await
         .context("connecting timed out (is the other device on this network?)")?
         .context("connect")?;
-        let (control, theirs) = match hello_initiate(&conn, self.hello()).await {
+        let (control, theirs) = match hello_initiate(&conn, self.hello(&conn)).await {
             Ok(h) => h,
             // the peer dialed us at the same moment and kept its own connection: use that one
             Err(_) if let Some(c) = self.live_session(id) => return Ok(c),
@@ -481,17 +859,66 @@ impl Node {
             }
         };
         self.learn_addrs(id, &theirs);
-        if let Err(winner) = self.adopt(id, &conn, true) {
+        let shared = self.session_state(&conn, control, theirs);
+        if let Err(winner) = self.adopt(id, &conn, true, shared.clone()) {
             return Ok(winner);
         }
+        self.session_started(&shared).await;
         let node = self.clone();
         let c = conn.clone();
         tokio::spawn(async move {
-            let _control = control; // keep the control stream open for the session's life
             node.serve_streams(&c).await;
             node.drop_session(id, &c);
         });
         Ok(conn)
+    }
+
+    /// Per-session state from the peer's Hello. With control.v2/1 on both sides, the control
+    /// stream carries Control messages from here on; otherwise it is only held open.
+    fn session_state(
+        &self,
+        conn: &Connection,
+        (send, recv): (SendStream, RecvStream),
+        theirs: Hello,
+    ) -> Arc<Shared> {
+        let features = capabilities::intersect(&self.features(), &theirs.features);
+        let v2 = features.iter().any(|f| f == CONTROL_V2);
+        let (control, reader, hold) = if v2 {
+            (Some(tokio::sync::Mutex::new(send)), Some(recv), None)
+        } else {
+            (None, None, Some((send, recv)))
+        };
+        let shared = Arc::new(Shared {
+            peer: Mutex::new(PeerSession {
+                platform: theirs.platform,
+                os_version: theirs.os_version,
+                features,
+                link: theirs.link.unwrap_or_default(),
+                settings: PeerSettings::default(),
+                same_network: false,
+            }),
+            control,
+            events: tokio::sync::Mutex::new(None),
+            net_key: exporter(conn, NET_LABEL),
+            _hold: Mutex::new(hold),
+        });
+        if let Some(recv) = reader {
+            tokio::spawn(read_control(Arc::downgrade(&shared), recv));
+        }
+        shared
+    }
+
+    /// Right after a session is adopted: tell a control.v2/1 peer our settings.
+    async fn session_started(&self, sh: &Shared) {
+        let settings = *self.settings.lock().unwrap();
+        if sh.control.is_some() && settings != PeerSettings::default() {
+            let msg = Control {
+                kind: Some(control::Kind::Settings(settings)),
+            };
+            if let Err(e) = send_control(sh, &msg).await {
+                debug!("send settings: {e:#}");
+            }
+        }
     }
 
     fn live_session(&self, id: EndpointId) -> Option<Connection> {
@@ -507,7 +934,13 @@ impl Node {
     /// close its own, which is the one the other kept: both die. So within [`DIAL_RACE`] of
     /// the older one starting, both sides keep the connection dialed by the larger id. Err:
     /// `conn` lost that race and is closed; use the returned winner instead.
-    fn adopt(&self, id: EndpointId, conn: &Connection, dialed: bool) -> Result<(), Connection> {
+    fn adopt(
+        &self,
+        id: EndpointId,
+        conn: &Connection,
+        dialed: bool,
+        shared: Arc<Shared>,
+    ) -> Result<(), Connection> {
         let mut sessions = self.sessions.lock().unwrap();
         if let Some(old) = sessions.get(&id)
             && old.conn.stable_id() != conn.stable_id()
@@ -523,6 +956,7 @@ impl Node {
             conn: conn.clone(),
             dialed,
             since: Instant::now(),
+            shared,
         };
         if let Some(old) = sessions.insert(id, new)
             && old.conn.stable_id() != conn.stable_id()
@@ -559,17 +993,20 @@ impl Node {
         }
     }
 
-    fn hello(&self) -> Hello {
+    fn hello(&self, conn: &Connection) -> Hello {
+        let (platform, os_version) = self.os.lock().unwrap().clone();
         Hello {
             protocol_version: PROTOCOL_VERSION,
             device_name: self.name.clone(),
-            channels: vec![
-                CH_CONTROL.into(),
-                CH_FILE.into(),
-                CH_EVENTS.into(),
-                CH_SCREEN.into(),
-            ],
+            channels: std::iter::once(CH_CONTROL)
+                .chain(self.services.channels())
+                .map(u32::from)
+                .collect(),
             addrs: self.lan_addrs().iter().map(ToString::to_string).collect(),
+            features: self.features(),
+            platform,
+            os_version,
+            link: Some(self.link_info(&exporter(conn, NET_LABEL))),
         }
     }
 
@@ -688,19 +1125,20 @@ impl Node {
         if let Some(a) = from.filter(|a| !self.is_usb_addr(*a)) {
             self.remember_addrs(id, &[a]);
         }
-        let _control = match hello_respond(&conn, self.hello()).await {
+        let shared = match hello_respond(&conn, self.hello(&conn)).await {
             Ok((c, theirs)) => {
                 self.learn_addrs(id, &theirs);
-                c
+                self.session_state(&conn, c, theirs)
             }
             Err(e) => {
                 conn.close(ERR_HELLO.into(), b"bad hello");
                 return Err(e.context("session hello"));
             }
         };
-        if self.adopt(id, &conn, false).is_err() {
+        if self.adopt(id, &conn, false, shared.clone()).is_err() {
             return Ok(());
         }
+        self.session_started(&shared).await;
         self.serve_streams(&conn).await;
         self.drop_session(id, &conn);
         Ok(())
@@ -714,12 +1152,15 @@ impl Node {
             tokio::select! {
                 bi = conn.accept_bi() => {
                     let Ok((send, recv)) = bi else { break };
-                    let screen = (self.on_screen.clone(), peer.clone(), self.screens.clone());
-                    tokio::spawn(route_bi(self.receiver.clone(), screen, send, recv));
+                    let services = self.services.clone();
+                    let peer = peer.clone();
+                    tokio::spawn(async move { services.route_bi(peer, send, recv).await });
                 }
                 uni = conn.accept_uni() => {
                     let Ok(recv) = uni else { break };
-                    tokio::spawn(route_uni(self.receiver.clone(), self.on_event.clone(), peer.clone(), recv));
+                    let services = self.services.clone();
+                    let peer = peer.clone();
+                    tokio::spawn(async move { services.route_uni(peer, recv).await });
                 }
             }
         }
@@ -822,53 +1263,117 @@ async fn send_event_on(conn: &Connection, ev: &Event) -> Result<()> {
     Ok(())
 }
 
-/// Unknown channels are refused per stream, never per connection, so newer peers keep working.
-async fn route_bi(
-    rx: Arc<Receiver>,
-    (on_screen, peer, screens): (ScreenFn, String, Arc<AtomicUsize>),
-    mut send: SendStream,
-    mut recv: RecvStream,
-) {
-    match timeout(NET_TIMEOUT, read_prefix(&mut recv)).await {
-        Ok(Ok(CH_SCREEN)) => on_screen(
-            peer,
-            Screen {
-                send,
-                recv,
-                live: ScreenLive::new(&screens),
-            },
-        ),
-        Ok(Ok(CH_FILE)) => {
-            if let Err(e) = rx.handle_control(send, recv).await {
-                warn!("file control stream: {e:#}");
-            }
+/// One event on the ordered stream (events.ordered/1), opening it first if needed. The stream
+/// keeps its order; liveness is the peer acknowledging our packets (any packet from it).
+async fn send_event_ordered(conn: &Connection, sh: &Shared, ev: &Event) -> Result<()> {
+    let heard = conn.stats().udp_rx.datagrams;
+    {
+        let mut slot = sh.events.lock().await;
+        if slot.is_none() {
+            let mut s = timeout(NET_TIMEOUT, conn.open_uni()).await??;
+            s.set_priority(EVENTS_PRIORITY)?;
+            write_prefix(&mut s, CH_EVENTS).await?;
+            *slot = Some(s);
         }
-        other => {
-            debug!("refusing bi stream: {other:?}");
-            let _ = recv.stop(ERR_UNKNOWN_CHANNEL.into());
-            let _ = send.reset(ERR_UNKNOWN_CHANNEL.into());
+        let s = slot.as_mut().expect("just opened");
+        if let Err(e) = write_msg(s, ev).await {
+            *slot = None;
+            return Err(e);
+        }
+    }
+    // A live peer acknowledges within a round trip (during a transfer, its ACKs for file data
+    // arrive all the time); a restarted one never will. Poll finely: this wait is per event.
+    let deadline = Instant::now() + EVENT_ACK_TIMEOUT;
+    let mut spins = 0;
+    while conn.stats().udp_rx.datagrams == heard {
+        ensure!(conn.close_reason().is_none(), "session closed");
+        ensure!(Instant::now() < deadline, "event not acknowledged");
+        if spins < 50 {
+            spins += 1;
+            tokio::task::yield_now().await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+    Ok(())
+}
+
+async fn send_control(sh: &Shared, msg: &Control) -> Result<()> {
+    let ctl = sh
+        .control
+        .as_ref()
+        .context("peer doesn't speak control.v2/1")?;
+    let mut s = ctl.lock().await;
+    timeout(NET_TIMEOUT, write_msg(&mut *s, msg))
+        .await
+        .context("control stream timed out")?
+}
+
+/// Reads the peer's Control messages until the session ends.
+async fn read_control(shared: std::sync::Weak<Shared>, mut recv: RecvStream) {
+    loop {
+        let msg = match read_msg::<_, Control>(&mut recv).await {
+            Ok(m) => m,
+            Err(e) => {
+                debug!("control stream ended: {e:#}");
+                return;
+            }
+        };
+        let Some(sh) = shared.upgrade() else { return };
+        match msg.kind {
+            Some(control::Kind::LinkUpdate(l)) => sh.peer.lock().unwrap().link = l,
+            Some(control::Kind::Settings(s)) => sh.peer.lock().unwrap().settings = s,
+            // Direct-link upgrades are P5 (link.upgrade/1); a peer only sends them once both list it.
+            Some(other) => debug!("control message not handled yet: {other:?}"),
+            None => {} // a kind this version doesn't know
         }
     }
 }
 
-async fn route_uni(rx: Arc<Receiver>, on_event: EventFn, peer: String, mut recv: RecvStream) {
-    match timeout(NET_TIMEOUT, read_prefix(&mut recv)).await {
-        Ok(Ok(CH_FILE)) => {
-            if let Err(e) = rx.handle_data(recv).await {
-                warn!("file data stream: {e:#}");
+const NET_LABEL: &[u8] = b"ferry net";
+
+/// 32 bytes of this connection's TLS exporter under `label` (same on both sides).
+fn exporter(conn: &Connection, label: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    if let Err(e) = conn.export_keying_material(&mut out, label, b"") {
+        warn!("TLS exporter: {e:?}"); // never happens on an established TLS 1.3 connection
+    }
+    out
+}
+
+/// First 8 bytes of BLAKE3-keyed(net key, BSSID); empty without a BSSID.
+pub(crate) fn network_tag(net_key: &[u8; 32], bssid: Option<&[u8]>) -> Vec<u8> {
+    match bssid {
+        Some(b) if !b.is_empty() => blake3::keyed_hash(net_key, b).as_bytes()[..8].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every host of each private IPv4 /24 we're on, at `port` (our own socket excluded); at most 254
+/// per network.
+pub(crate) fn probe_candidates(ours: &[SocketAddr], port: u16) -> Vec<SocketAddr> {
+    let mut nets: Vec<[u8; 3]> = Vec::new();
+    for a in ours {
+        if let std::net::IpAddr::V4(v4) = a.ip()
+            && (v4.is_private() || v4.is_link_local())
+        {
+            let o = v4.octets();
+            let net = [o[0], o[1], o[2]];
+            if !nets.contains(&net) {
+                nets.push(net);
             }
         }
-        Ok(Ok(CH_EVENTS)) => match timeout(NET_TIMEOUT, read_msg::<_, Event>(&mut recv)).await {
-            // an Event without a kind is a variant this version doesn't know: ignore it
-            Ok(Ok(ev)) if ev.kind.is_some() => on_event(peer, ev),
-            Ok(Ok(_)) => {}
-            other => warn!("event stream: {other:?}"),
-        },
-        other => {
-            debug!("refusing uni stream: {other:?}");
-            let _ = recv.stop(ERR_UNKNOWN_CHANNEL.into());
+    }
+    let mut out = Vec::new();
+    for n in nets {
+        for host in 1..=254u8 {
+            let a = SocketAddr::from(([n[0], n[1], n[2], host], port));
+            if !ours.contains(&a) {
+                out.push(a);
+            }
         }
     }
+    out
 }
 
 /// Initiator opens the long-lived control stream. Keep the returned streams alive for
@@ -919,6 +1424,44 @@ pub(crate) fn is_link_local_v6(ip: std::net::IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_candidates_cover_each_private_24_once() {
+        let ours: Vec<SocketAddr> = vec![
+            "192.168.1.20:47101".parse().unwrap(),
+            "192.168.1.20:5000".parse().unwrap(), // same network, another socket
+            "10.0.5.7:47101".parse().unwrap(),
+            "8.8.8.8:47101".parse().unwrap(), // public: never probed
+            "127.0.0.1:47101".parse().unwrap(), // loopback: never probed
+            "[fd00::1]:47101".parse().unwrap(), // v6: never probed
+        ];
+        let c = probe_candidates(&ours, 47101);
+        assert_eq!(c.len(), 2 * 253, "both /24s, our own sockets left out");
+        assert!(!c.contains(&"192.168.1.20:47101".parse().unwrap()));
+        assert!(c.contains(&"192.168.1.1:47101".parse().unwrap()));
+        assert!(c.contains(&"10.0.5.254:47101".parse().unwrap()));
+        assert!(!c.iter().any(|a| a.ip().to_string().ends_with(".0") || a.ip().to_string().ends_with(".255")));
+        assert!(probe_candidates(&["8.8.8.8:1".parse().unwrap()], 47101).is_empty());
+    }
+
+    #[test]
+    fn network_tags() {
+        let (k1, k2) = ([1u8; 32], [2u8; 32]);
+        let ap = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+        assert_eq!(network_tag(&k1, Some(&ap)).len(), 8);
+        assert_eq!(network_tag(&k1, Some(&ap)), network_tag(&k1, Some(&ap)));
+        assert_ne!(
+            network_tag(&k1, Some(&ap)),
+            network_tag(&k2, Some(&ap)),
+            "keyed per session"
+        );
+        assert_ne!(
+            network_tag(&k1, Some(&ap)),
+            network_tag(&k1, Some(&[0x02; 6]))
+        );
+        assert!(network_tag(&k1, None).is_empty());
+        assert!(network_tag(&k1, Some(&[])).is_empty());
+    }
 
     #[tokio::test]
     async fn dial_slots_clean_up() {

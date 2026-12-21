@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferry_core::node::{Node, NodeConfig};
+use ferry_core::node::{DeviceInfo, Node, NodeConfig};
 use ferry_core::pairing::Ticket;
 use ferry_core::proto::{Clipboard, Event, event::Kind};
 
@@ -21,6 +21,11 @@ pub fn config(root: &Path, name: &str) -> NodeConfig {
         confirm_pairing: Arc::new(|_| Box::pin(async { true })),
         on_screen: Arc::new(|_, _| {}),
         on_event: Arc::new(|_, _| {}),
+        // Any free port: tests run in parallel, and only one node at a time can have 47101.
+        device: DeviceInfo {
+            port: 0,
+            ..Default::default()
+        },
     }
 }
 

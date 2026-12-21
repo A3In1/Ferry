@@ -2,6 +2,7 @@
 
 #[cfg(not(target_os = "android"))]
 pub mod adb;
+pub mod capabilities;
 pub mod channel;
 pub mod discovery;
 pub mod file;
@@ -9,6 +10,7 @@ pub mod identity;
 pub mod node;
 pub mod pairing;
 pub mod sanitize;
+pub mod services;
 pub mod trust;
 pub mod usb;
 #[cfg(test)]

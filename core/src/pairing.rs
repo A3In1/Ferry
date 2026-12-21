@@ -397,6 +397,7 @@ mod tests {
             confirm_pairing: confirm_fn(answer, codes.clone()),
             on_screen: Arc::new(|_, _| {}),
             on_event: Arc::new(|_, _| {}),
+            device: Default::default(),
         })
         .await
         .unwrap();

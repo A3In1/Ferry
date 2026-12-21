@@ -89,9 +89,12 @@ class FerryService : Service() {
             val node = Ferry.node.value ?: return@launch
             val cm = getSystemService(ConnectivityManager::class.java)
             val onWifi = cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            // The core updates each Mac in place where it can (same connection, new LinkInfo) and
+            // re-handshakes with the rest, so every Mac learns our new addresses (T6).
+            catching { node.networkChanged(Net.linkInfo(this@FerryService)) }.onFailure { Log.w(TAG, "network change: ${it.message}") }
             Ferry.peers.value.forEach { p ->
                 if (onWifi && Ferry.ble.value == p.id) return@forEach Ble.tryWifi(this@FerryService, node, p.id)
-                catching { node.checkIn(p.id); node.sendEvent(p.id, FfiEvent.PhoneRunning(true)) }.onFailure { Log.w(TAG, "check-in with ${p.name}: ${it.message}") }
+                catching { node.sendEvent(p.id, FfiEvent.PhoneRunning(true)) }.onFailure { Log.w(TAG, "check-in with ${p.name}: ${it.message}") }
             }
         }
     }
