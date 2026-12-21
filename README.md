@@ -317,6 +317,20 @@ a Mac uses Apple's Continuity Camera; the Mac menu explains it.
 | P11.2 Mac camera extension and Windows media source (MFCreateVirtualCamera), so Zoom, Meet and Teams can pick the phone there; PipeWire camera node on Linux | ❌ not built yet |
 | P11.3 USB webcam mode and Continuity Camera guidance | ✅ text in the camera windows and Mac menu |
 
+## P12 status (new-phone mode)
+
+Photos, videos, contacts and calendars from an old phone to a new one after setup, iPhone to
+Android and back. On both phones: **Moving to a new phone…**, then pick which is which. During
+setup the official tools come first (Transfer to Android, Google's cable route, Move to iOS);
+only they move messages, call history and app data, and the report says so.
+
+| Item | Result |
+|---|---|
+| P12.1 MIGRATE batches over file.manifest/1 (`core/src/migrate.rs`, `migrate/1`): the new phone accepts them only from the phone it picked, skips content it already imported (duplicates by hash), and hands each file to the app's importer; the old phone's ledger makes a stopped run resume; MigrateReport (event 34) lists what moved and what can't, with the official route | ✅ `cli/tests/migrate.rs` and unit tests |
+| P12.2 Contacts as vCard 3.0 and calendars as iCalendar, written and read in the core (`migrate/cards.rs`) so both apps only map their own stores; dates kept | ✅ unit tests (round trips, an iPhone export, all-day dates) |
+| P12.2 Android: MediaStore, ContactsContract and CalendarContract export and import; iPhone: PhotoKit (iCloud-only items downloaded first or counted), Contacts and EventKit | ✅ builds and unit tests; ⏳ one iPhone and one Android phone, both directions |
+| P12.3 The official tools named first on both screens | ✅ |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

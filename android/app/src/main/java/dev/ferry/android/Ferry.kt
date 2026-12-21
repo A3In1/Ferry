@@ -333,6 +333,8 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             is FfiEvent.Notification, is FfiEvent.NotificationRemoved, is FfiEvent.NowPlaying, is FfiEvent.Battery,
             is FfiEvent.SmsThreads, is FfiEvent.SmsMessages, is FfiEvent.SmsNew, is FfiEvent.SmsRead, is FfiEvent.Call, is FfiEvent.CallLog, is FfiEvent.FsList, is FfiEvent.PhoneRunning,
             is FfiEvent.Code -> {}
+            // P12: the old phone's report, shown on the new-phone screen
+            is FfiEvent.MigrateReport -> NewPhoneReport.last.value = e
         }
     }
 

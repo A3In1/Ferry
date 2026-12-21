@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var pairing = false
     @State private var sendTo: FfiPeer?
+    @State private var newPhone = false
 
     var body: some View {
         @Bindable var model = model
@@ -34,6 +35,9 @@ struct ContentView: View {
                 } footer: {
                     Text("Only while Ferry is open on screen. With a Mac, Continuity Camera works on its own, without Ferry.")
                 }
+                if model.peers.contains(where: { ["android", "ios", "ipados"].contains($0.platform) }) {
+                    Button("Moving to a new phone…") { newPhone = true }
+                }
                 if !model.lines.isEmpty {
                     Section("Recent") {
                         ForEach(model.lines) { l in
@@ -51,6 +55,7 @@ struct ContentView: View {
             }
             .refreshable { model.refresh() }
             .sheet(isPresented: $pairing) { PairView() }
+            .sheet(isPresented: $newPhone) { NewPhoneView() }
             .fileImporter(isPresented: Binding(get: { sendTo != nil }, set: { if !$0 { sendTo = nil } }),
                           allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 guard let peer = sendTo, case let .success(urls) = result else { return }

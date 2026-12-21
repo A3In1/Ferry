@@ -48,6 +48,18 @@ final class AppModel {
         }
     }
     private let camera = PhoneCamera()
+    /// P12: the last new-phone report from the old phone.
+    var migrateReport: FfiEvent?
+
+    /// P12: new-phone mode on this phone for `peer` (nil ends it).
+    func migrateFrom(_ peer: FfiPeer?) {
+        guard let node else { return }
+        do {
+            try node.setMigrateFrom(from: peer?.id, importer: peer.map { Migrate.Importer(from: $0.name) })
+        } catch {
+            put("migrate", "Couldn't start new-phone mode: \(error)")
+        }
+    }
     private var onScreen = true
 
     init() {
@@ -308,6 +320,9 @@ final class AppModel {
 
     func handle(_ e: FfiEvent, from peer: String) {
         switch e {
+        case .migrateReport:
+            // P12: the old phone's report, shown on the new-phone screen
+            migrateReport = e
         case let .clipboard(text):
             // Universal Clipboard covers Apple devices; this is text from Android or a PC
             UIPasteboard.general.string = text

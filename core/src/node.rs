@@ -88,6 +88,16 @@ pub enum Notice {
 
 pub type NoticeFn = Arc<dyn Fn(Notice) + Send + Sync>;
 
+/// P12: what one [`Node::send_migrate`] chunk did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MigrateSent {
+    /// Item ids that arrived (now in the ledger).
+    pub arrived: Vec<String>,
+    /// Item ids the new phone couldn't place, with its reason.
+    pub failed: Vec<(String, String)>,
+    pub bytes: u64,
+}
+
 /// What this device says about itself in Hello.
 #[derive(Debug, Clone)]
 pub struct DeviceInfo {
@@ -303,6 +313,8 @@ pub struct Node {
     /// P11: the phone's camera settings, and the desktop's open camera sessions.
     camera: crate::camera::SharedCamera,
     camera_sinks: crate::camera::Sinks,
+    /// P12: new-phone ledgers (`<data dir>/migrate`).
+    migrate_dir: PathBuf,
     services: Services,
     device: DeviceInfo,
     /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
@@ -404,6 +416,7 @@ impl Node {
             notices: cfg.notices.clone(),
             open: Mutex::default(),
         }));
+        let migrate_dir = cfg.data_dir.join("migrate");
         let camera = crate::camera::SharedCamera::default();
         let camera_sinks = crate::camera::Sinks::default();
         let camera_node = Arc::new(std::sync::OnceLock::new());
@@ -447,6 +460,7 @@ impl Node {
                 tunnel,
                 camera,
                 camera_sinks,
+                migrate_dir,
                 services,
                 os: Mutex::new((device.platform.clone(), device.os_version.clone())),
                 device,
@@ -904,6 +918,18 @@ impl Node {
         files: &[(PathBuf, Option<String>)],
         tid: [u8; 16],
     ) -> Result<SendReport> {
+        self.send_on_as(id, conn, files, tid, crate::proto::manifest::Origin::User)
+            .await
+    }
+
+    async fn send_on_as(
+        &self,
+        id: EndpointId,
+        conn: &Connection,
+        files: &[(PathBuf, Option<String>)],
+        tid: [u8; 16],
+        origin: crate::proto::manifest::Origin,
+    ) -> Result<SendReport> {
         let cancels = self.receiver.cancels();
         if self.shared(id, conn).is_some_and(|s| s.has(FILE_MANIFEST)) {
             let pause = self
@@ -917,7 +943,7 @@ impl Node {
                 conn,
                 files,
                 tid,
-                crate::proto::manifest::Origin::User,
+                origin,
                 self.events.clone(),
                 cancels,
                 Some(pause),
@@ -925,9 +951,104 @@ impl Node {
             .await;
             self.pauses.lock().unwrap().remove(&tid);
             r
+        } else if origin == crate::proto::manifest::Origin::Migrate {
+            bail!("the other phone needs a newer Ferry for new-phone mode")
         } else {
             file::send_named(conn, files, tid, self.events.clone(), cancels).await
         }
+    }
+
+    /// P12, new phone: accept and import the old phone `from`'s MIGRATE batches (`None` ends
+    /// new-phone mode). `import` gets each placed file with its category and date.
+    pub fn set_migrate_from(
+        &self,
+        from: Option<&str>,
+        import: crate::migrate::ImportFn,
+    ) -> Result<()> {
+        let target = match from {
+            Some(peer) => {
+                self.trusted(peer)?;
+                Some(crate::migrate::MigrateTarget {
+                    from: peer.to_string(),
+                    import,
+                    imported: Arc::new(crate::migrate::imported_ledger(&self.migrate_dir)?),
+                })
+            }
+            None => None,
+        };
+        *self.receiver.policy.migrate.lock().unwrap() = target;
+        Ok(())
+    }
+
+    /// P12, old phone: the ids among `ids` not yet moved to `peer` (a stopped run resumes).
+    pub fn migrate_pending(&self, peer: &str, ids: &[String]) -> Result<Vec<String>> {
+        let l = crate::migrate::sent_ledger(&self.migrate_dir, peer)?;
+        Ok(ids.iter().filter(|i| !l.contains(i)).cloned().collect())
+    }
+
+    /// P12, old phone: start over with `peer` (forget what was moved).
+    pub fn migrate_reset(&self, peer: &str) -> Result<()> {
+        crate::migrate::sent_ledger(&self.migrate_dir, peer)?.clear()
+    }
+
+    /// P12, old phone: one chunk of exported items as a MIGRATE batch. Items already moved are
+    /// left out; the ones that arrive are remembered. Returns the ids that arrived.
+    pub async fn send_migrate(
+        self: &Arc<Self>,
+        peer_id: &str,
+        items: &[crate::migrate::MigrateItem],
+    ) -> Result<MigrateSent> {
+        let ledger = crate::migrate::sent_ledger(&self.migrate_dir, peer_id)?;
+        let todo: Vec<&crate::migrate::MigrateItem> =
+            items.iter().filter(|i| !ledger.contains(&i.id)).collect();
+        if todo.is_empty() {
+            return Ok(MigrateSent::default());
+        }
+        let files: Vec<(PathBuf, Option<String>)> = todo
+            .iter()
+            .map(|i| (i.path.clone(), Some(i.shown_as())))
+            .collect();
+        let id = self.trusted(peer_id)?;
+        let conn = self.session(id).await?;
+        self.maybe_upgrade(id, &conn, &files);
+        let report = self
+            .send_on_as(
+                id,
+                &conn,
+                &files,
+                rand::random(),
+                crate::proto::manifest::Origin::Migrate,
+            )
+            .await?;
+        let failed: HashMap<&str, &str> = report
+            .failed
+            .iter()
+            .map(|(n, r)| (n.as_str(), r.as_str()))
+            .collect();
+        let mut out = MigrateSent::default();
+        for i in todo {
+            match failed.get(i.shown_as().as_str()) {
+                Some(why) => out.failed.push((i.id.clone(), why.to_string())),
+                None => {
+                    out.bytes += std::fs::metadata(&i.path).map_or(0, |m| m.len());
+                    out.arrived.push(i.id.clone());
+                }
+            }
+        }
+        ledger.add(out.arrived.iter().cloned())?;
+        Ok(out)
+    }
+
+    /// P12, old phone: the end of a run (or a stop), shown on the new phone.
+    pub async fn send_migrate_report(
+        self: &Arc<Self>,
+        peer_id: &str,
+        report: crate::proto::MigrateReport,
+    ) -> Result<()> {
+        let ev = Event {
+            kind: Some(crate::proto::event::Kind::MigrateReport(report)),
+        };
+        self.send_event(peer_id, &ev).await
     }
 
     /// Pauses or continues a file.manifest/1 send: paused, no new file starts and partials stay

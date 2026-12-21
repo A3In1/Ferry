@@ -48,6 +48,10 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: Ferry scans the pairing QR code shown on your other device, and lets you use this camera on your computers when you turn that on.
+        NSPhotoLibraryUsageDescription: Moving to a new phone, Ferry copies your photos and videos to it, or adds the ones arriving from your old phone.
+        NSPhotoLibraryAddUsageDescription: Ferry adds the photos and videos arriving from your old phone.
+        NSContactsUsageDescription: Moving to a new phone, Ferry copies your contacts to it, or adds the ones arriving from your old phone.
+        NSCalendarsFullAccessUsageDescription: Moving to a new phone, Ferry copies your calendars to it, or adds the ones arriving from your old phone.
         NSBluetoothAlwaysUsageDescription: Ferry finds your paired devices nearby and carries files over Bluetooth when there's no Wi-Fi.
         NSLocalNetworkUsageDescription: Ferry finds your paired devices on this Wi-Fi network.
         NSBonjourServices: [_ferry._udp]

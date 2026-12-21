@@ -16,6 +16,7 @@ pub mod keymap;
 pub mod keystore;
 pub mod marks;
 pub mod media;
+pub mod migrate;
 pub mod node;
 pub mod pairing;
 pub mod remote;
