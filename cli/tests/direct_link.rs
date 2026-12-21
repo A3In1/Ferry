@@ -34,9 +34,17 @@ impl Fake {
 }
 
 impl DirectLink for Fake {
-    fn host<'a>(&'a self, ssid: &'a str, passphrase: &'a str) -> BoxFuture<'a, Result<Hosted>> {
+    fn host<'a>(
+        &'a self,
+        ssid: &'a str,
+        passphrase: &'a str,
+        peer_platform: &'a str,
+    ) -> BoxFuture<'a, Result<Hosted>> {
         Box::pin(async move {
-            self.calls.lock().unwrap().push(format!("host {ssid}"));
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("host {ssid} for {peer_platform}"));
             *self.creds.lock().unwrap() = Some((ssid.into(), passphrase.into()));
             anyhow::ensure!(!self.fail_host.load(Ordering::Relaxed), "no hotspot");
             let mut ips = self.ips.lock().unwrap().clone();
@@ -167,6 +175,7 @@ async fn upgrade_up_then_idle_close() {
     })
     .await;
     assert_eq!(fh.count("host DIRECT-Fy-"), 1, "{:?}", fh.calls());
+    assert!(fh.calls()[0].ends_with(" for linux"), "{:?}", fh.calls());
     assert_eq!(fj.count("join DIRECT-Fy-"), 1, "{:?}", fj.calls());
     // the joiner's user was asked with the size the joiner asked for
     assert!(

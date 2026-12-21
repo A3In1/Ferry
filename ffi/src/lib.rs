@@ -234,8 +234,14 @@ pub struct FfiHosted {
 #[uniffi::export(foreign)]
 #[async_trait::async_trait]
 pub trait FfiDirectLink: Send + Sync {
-    /// Start a network named `ssid` with `passphrase`.
-    async fn host(&self, ssid: String, passphrase: String) -> Result<FfiHosted>;
+    /// Start a network named `ssid` with `passphrase` for a peer on `peer_platform`
+    /// (`android`: a Wi-Fi Direct group it joins without leaving its Wi-Fi; else a hotspot).
+    async fn host(
+        &self,
+        ssid: String,
+        passphrase: String,
+        peer_platform: String,
+    ) -> Result<FfiHosted>;
     /// Stop the hosted network (idempotent).
     fn stop_host(&self);
     /// Ask the user (Allow once, Always for this device, Decline) whether to leave the
@@ -261,11 +267,12 @@ impl ferry_core::upgrade::DirectLink for AppDirect {
         &'a self,
         ssid: &'a str,
         passphrase: &'a str,
+        peer_platform: &'a str,
     ) -> ferry_core::upgrade::BoxFuture<'a, anyhow::Result<ferry_core::upgrade::Hosted>> {
         Box::pin(async move {
             let h = self
                 .0
-                .host(ssid.into(), passphrase.into())
+                .host(ssid.into(), passphrase.into(), peer_platform.into())
                 .await
                 .map_err(|e| anyhow::anyhow!("host: {e}"))?;
             Ok(ferry_core::upgrade::Hosted {
@@ -1475,6 +1482,11 @@ impl FerryNode {
     /// nothing has seen.
     pub async fn network_changed(&self, link: Option<FfiLinkInfo>) {
         self.node.network_changed(link.map(Into::into)).await;
+    }
+
+    /// This device's links at start, before any session (later: `network_changed`).
+    pub fn set_link(&self, link: FfiLinkInfo) {
+        self.node.set_link(link.into());
     }
 
     /// Give the core this device's radios for the direct Wi-Fi link (P5). Call right after

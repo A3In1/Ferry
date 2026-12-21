@@ -30,9 +30,11 @@ object Lan {
 
     fun allowed(ctx: Context) = !needed || ctx.granted(PERMISSION)
 
-    /** One Nearby devices request: Bluetooth (31+) and local network (37+). */
+    /** One Nearby devices request: Bluetooth (31+), Nearby Wi-Fi for the direct link (33+) and local network (37+). */
     fun nearbyPermissions(): Array<String> =
-        ((if (Ble.supported) Ble.PERMISSIONS.toList() else emptyList()) + (if (needed) listOf(PERMISSION) else emptyList())).toTypedArray()
+        ((if (Ble.supported) Ble.PERMISSIONS.toList() else emptyList()) +
+            (if (Build.VERSION.SDK_INT >= 33) listOf(Direct.PERMISSION) else emptyList()) +
+            (if (needed) listOf(PERMISSION) else emptyList())).toTypedArray()
 
     /**
      * Shows Android's device picker for Ferry devices on this Wi-Fi. [onPicked] gets the TXT

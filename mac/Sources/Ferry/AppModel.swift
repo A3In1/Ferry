@@ -99,6 +99,11 @@ final class AppModel {
                 // Keys in the Keychain (S3); the first start moves the old key files there.
                 keyStore: AppKeys()
             )
+            // P5: before any session starts, so every session offers the direct Wi-Fi link
+            let direct = MacDirectLink(dataDir: dataDir)
+            direct.restoreAfterCrash()
+            node.setDirectLink(link: direct)
+            node.setLink(link: NetworkWatch.link())
             self.node = node
             status = ""
             networkWatch = NetworkWatch(node: node)

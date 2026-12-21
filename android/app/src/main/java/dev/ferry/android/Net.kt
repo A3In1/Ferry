@@ -35,6 +35,7 @@ object Net {
         } catch (e: SecurityException) {
             // a radio we may not look at is simply not listed
         }
-        return FfiLinkInfo(radios = radios, bssid = null, channelsMhz = emptyList(), canHost = false, canJoin = false)
+        // P5: Wi-Fi Direct (and the 16+ hotspot) for the direct link
+        return FfiLinkInfo(radios = radios, bssid = null, channelsMhz = emptyList(), canHost = Direct.canHost(ctx), canJoin = Direct.canJoin(ctx))
     }
 }

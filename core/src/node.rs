@@ -1002,6 +1002,12 @@ impl Node {
         self.broadcast_control(&msg).await;
     }
 
+    /// Sets this device's links without telling anyone (at start, before any session; later
+    /// changes go through [`Node::network_changed`]).
+    pub fn set_link(&self, link: LocalLink) {
+        *self.link.lock().unwrap() = link;
+    }
+
     /// Call on every OS network-change signal (T6), with the current links if known.
     ///
     /// Tells iroh (which may rebind and migrate paths without reconnecting), then each paired

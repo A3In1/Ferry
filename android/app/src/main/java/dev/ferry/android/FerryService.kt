@@ -190,6 +190,9 @@ class FerryService : Service() {
             Ferry.status.value = FAILED + "Close Ferry and open it again. If it keeps happening, restart the phone. (${e.text().removePrefix("reason=")})"
             return
         }
+        // P5: before any session starts, so every session offers the direct Wi-Fi link
+        node.setDirectLink(DirectRadios(applicationContext))
+        node.setLink(Net.linkInfo(applicationContext))
         Ferry.node.value = node
         Ferry.status.value = RUNNING
         Ferry.refreshPeers()

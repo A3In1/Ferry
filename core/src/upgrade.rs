@@ -60,8 +60,15 @@ pub struct Hosted {
 
 /// The app's radios. Every method may take seconds; none runs on the main thread.
 pub trait DirectLink: Send + Sync {
-    /// Starts a network named `ssid` with `passphrase` that admits only Ferry's UDP port.
-    fn host<'a>(&'a self, ssid: &'a str, passphrase: &'a str) -> BoxFuture<'a, Result<Hosted>>;
+    /// Starts a network named `ssid` with `passphrase` that admits only Ferry's UDP port, for
+    /// a peer on `peer_platform` (an Android host uses Wi-Fi Direct for another phone, which
+    /// joins without leaving its Wi-Fi, and a hotspot for a computer).
+    fn host<'a>(
+        &'a self,
+        ssid: &'a str,
+        passphrase: &'a str,
+        peer_platform: &'a str,
+    ) -> BoxFuture<'a, Result<Hosted>>;
     /// Stops the hosted network (idempotent).
     fn stop_host(&self);
     /// Whether this device may leave its Wi-Fi to join `peer_name`'s network for `bytes`
@@ -574,7 +581,8 @@ impl Node {
     ) -> Result<(), Reason> {
         let ssid = ssid(&self.endpoint.id(), &sh.id);
         let pass = passphrase();
-        let hosted = match link.host(&ssid, &pass).await {
+        let platform = sh.peer.lock().unwrap().platform.clone();
+        let hosted = match link.host(&ssid, &pass, &platform).await {
             Ok(h) => h,
             Err(e) => {
                 warn!("direct link: hosting failed: {e:#}");

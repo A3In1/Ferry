@@ -16,6 +16,8 @@ import dev.ferry.core.FfiEvent
 import dev.ferry.core.FfiFileEvent
 import dev.ferry.core.FfiNotice
 import dev.ferry.core.FfiPeer
+import dev.ferry.core.FfiPurpose
+import dev.ferry.core.FfiUpgradeOutcome
 import dev.ferry.core.FfiSource
 import dev.ferry.core.ScreenStream
 import kotlinx.coroutines.CancellationException
@@ -222,6 +224,7 @@ object Ferry {
 
     /** From the file picker or share sheet: opens [uris] (while the caller holds their grant), sends, and says so. */
     suspend fun sendPicked(ctx: Context, peer: FfiPeer, uris: List<Uri>) {
+        if (!fastLinkOrFallback(ctx, peer, uris)) return
         val files = open(ctx, uris)
         send(ctx, peer, files)
         if (files.isEmpty()) return
@@ -252,6 +255,27 @@ object Ferry {
 
     /** Reached only through the Bluetooth bridge (no Wi-Fi presence). */
     fun bluetoothOnly(peerId: String) = ble.value == peerId && peerId !in nearby.value
+
+    /**
+     * P5: a big send over Bluetooth alone first asks for a direct Wi-Fi link (this phone hosts,
+     * the Mac asks its user and joins). If none opens, P5.4: offer to send over Bluetooth anyway
+     * or share another way (the system share sheet, e.g. Quick Share). False = don't send here.
+     */
+    private suspend fun fastLinkOrFallback(ctx: Context, peer: FfiPeer, uris: List<Uri>): Boolean {
+        if (!bluetoothOnly(peer.id)) return true
+        val size = Direct.totalSize(ctx, uris)
+        if (size < Direct.MIN_BYTES) return true
+        val node = awaitNode() ?: return true
+        toast(ctx, "Opening a fast link with ${peer.name}…")
+        val outcome = catching { node.requestDirectLink(peer.id, FfiPurpose.FILES, size.toULong()) }.getOrNull()
+        if (outcome == FfiUpgradeOutcome.UP) return true
+        val activity = ctx as? android.app.Activity ?: return true
+        return when (Direct.askFallback(activity, peer.name, Formatter.formatShortFileSize(ctx, size), outcome)) {
+            Direct.Fallback.BLUETOOTH -> true
+            Direct.Fallback.SHARE -> { Direct.shareElsewhere(activity, uris); false }
+            Direct.Fallback.CANCEL -> false
+        }
+    }
 
     const val NOT_RUNNING = "Ferry isn't running. Open the app and try again."
 
