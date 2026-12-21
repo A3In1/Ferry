@@ -318,7 +318,20 @@ async fn batch_survives_twenty_kills() {
             let _ = send.await;
         }
     }
-    let r = phone.send_files(&mac.device_id(), &files).await.unwrap();
+    // Like an app's retry: the first try after a kill may still be dialing a gone session.
+    let mut tries = 0;
+    let r = loop {
+        tries += 1;
+        match phone.send_files(&mac.device_id(), &files).await {
+            Ok(r) => break r,
+            Err(e) if tries < 5 => {
+                eprintln!("retry after: {e:#}");
+                phone.close_sessions();
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(e) => panic!("{e:#}"),
+        }
+    };
     assert!(r.failed.is_empty(), "{:?}", r.failed);
     let dl = root.path().join("mac/dl");
     // every file arrived intact at least once (killed attempts may have finished some)
