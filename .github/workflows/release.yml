@@ -1,0 +1,215 @@
+# P8.6: builds every app for a version tag (v1.0.0) and puts them on a draft GitHub release.
+# Nothing is published: the draft, the store uploads (App Store, Play) and Flathub stay manual.
+# Signing happens only when its secrets are set; without them the builds come out unsigned.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Same version everywhere
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-version.sh ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
+  android:
+    name: Android (Play and full)
+    needs: versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: gradle/actions/setup-gradle@v4
+      - run: scripts/build-android.sh
+      - name: Upload key (only when the secret is set)
+        env:
+          KEYSTORE_B64: ${{ secrets.FERRY_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "FERRY_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          fi
+      - working-directory: android
+        env:
+          FERRY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.FERRY_UPLOAD_KEYSTORE_PASSWORD }}
+          FERRY_UPLOAD_KEY_ALIAS: ${{ secrets.FERRY_UPLOAD_KEY_ALIAS }}
+          FERRY_UPLOAD_KEY_PASSWORD: ${{ secrets.FERRY_UPLOAD_KEY_PASSWORD }}
+        run: >-
+          ./gradlew --no-daemon
+          -Dorg.gradle.internal.repository.max.retries=6
+          -Dorg.gradle.internal.repository.initial.backoff=2000
+          :app:bundlePlayRelease :app:assemblePlayRelease :app:assembleFullRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: |
+            android/app/build/outputs/bundle/playRelease/*.aab
+            android/app/build/outputs/apk/*/release/*.apk
+
+  desktop-linux:
+    name: Linux (.deb and AppImage)
+    needs: versions
+    # the oldest supported runner, so the binaries run on older distributions too
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libdbus-1-dev libxdo-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
+      - working-directory: desktop
+        run: cargo tauri build --bundles deb,appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            desktop/target/release/bundle/deb/*.deb
+            desktop/target/release/bundle/appimage/*.AppImage
+
+  flatpak:
+    name: Linux (Flatpak)
+    needs: versions
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Ferry.flatpak
+          manifest-path: packaging/flatpak/dev.ferry.desktop.yml
+          cache-key: flatpak-${{ github.sha }}
+          upload-artifact: true
+
+  desktop-windows:
+    name: Windows (MSI and installer)
+    needs: versions
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
+      - working-directory: desktop
+        run: cargo tauri build --bundles msi,nsis
+      - name: Sign (only when the certificate secret is set)
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.FERRY_WINDOWS_CERT_PFX_B64 }}
+          CERT_PASSWORD: ${{ secrets.FERRY_WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_B64) { Write-Host "No certificate: unsigned build"; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
+          $files = Get-ChildItem desktop/target/release/bundle -Recurse -Include *.msi,*.exe
+          foreach ($f in $files) {
+            & $signtool.FullName sign /f $pfx /p $env:CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $f.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            desktop/target/release/bundle/msi/*.msi
+            desktop/target/release/bundle/nsis/*.exe
+
+  mac:
+    name: Mac (notarised when the secrets are set)
+    needs: versions
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: FERRY_MAC_ONLY=1 scripts/build-apple.sh
+      - name: Developer ID certificate (only when the secret is set)
+        env:
+          CERT_B64: ${{ secrets.FERRY_MAC_CERT_P12_B64 }}
+          CERT_PASSWORD: ${{ secrets.FERRY_MAC_CERT_PASSWORD }}
+          IDENTITY: ${{ secrets.FERRY_MAC_SIGN_IDENTITY }}
+        run: |
+          [ -n "$CERT_B64" ] || { echo "No certificate: ad-hoc signed build"; exit 0; }
+          KC="$RUNNER_TEMP/ferry.keychain-db"
+          security create-keychain -p ferry "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p ferry "$KC"
+          echo "$CERT_B64" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ferry "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          echo "FERRY_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - run: scripts/bundle-mac.sh
+      - name: Zip and notarise
+        env:
+          APPLE_ID: ${{ secrets.FERRY_APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.FERRY_APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.FERRY_APPLE_APP_PASSWORD }}
+        run: |
+          VERSION="$(tr -d '[:space:]' < mac/VERSION)"
+          ditto -c -k --keepParent mac/build/Ferry.app "Ferry-$VERSION.zip"
+          if [ -n "$APPLE_ID" ] && [ -n "${FERRY_SIGN_IDENTITY:-}" ]; then
+            xcrun notarytool submit "Ferry-$VERSION.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple mac/build/Ferry.app
+            rm "Ferry-$VERSION.zip"
+            ditto -c -k --keepParent mac/build/Ferry.app "Ferry-$VERSION.zip"
+          else
+            echo "No notarisation secrets: the zip is not notarised"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: Ferry-*.zip
+
+  draft:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [android, desktop-linux, flatpak, desktop-windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - run: find out -type f | sort
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: out/**/*

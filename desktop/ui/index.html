@@ -14,6 +14,25 @@
   <p id="status" class="status"></p>
   <p id="notice" class="notice" hidden></p>
 
+  <section id="callBox" class="panel" hidden>
+    <h2 id="callTitle"></h2>
+    <p id="callSub" class="muted"></p>
+    <div class="row" id="callRing">
+      <button id="callAnswer">Answer</button>
+      <button id="callDecline" class="quiet">Decline</button>
+    </div>
+    <div class="row" id="callReplyRow">
+      <input id="callReply" placeholder="Reply by text">
+      <button id="callReplySend" class="quiet">Decline and send</button>
+    </div>
+    <button id="callHang" class="quiet" hidden>End call</button>
+  </section>
+
+  <section id="codes" hidden>
+    <h2>Codes</h2>
+    <ul id="codeList" class="list"></ul>
+  </section>
+
   <section>
     <h2>Devices</h2>
     <ul id="peers" class="list"></ul>

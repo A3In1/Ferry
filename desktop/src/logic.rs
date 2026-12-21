@@ -64,6 +64,8 @@ pub struct Settings {
     pub open_links: bool,
     /// Devices whose direct Wi-Fi link may start without asking ("Always for this device").
     pub direct_always: Vec<String>,
+    /// P8.4 (Windows): the answer to "Do you use Phone Link with this phone?", per phone.
+    pub phone_link: HashMap<String, bool>,
 }
 
 impl Default for Settings {
@@ -74,6 +76,7 @@ impl Default for Settings {
             phone_notifications: !cfg!(windows),
             open_links: true,
             direct_always: Vec::new(),
+            phone_link: HashMap::new(),
         }
     }
 }
@@ -375,6 +378,75 @@ pub fn reply_ok(body: &str) -> bool {
     !body.trim().is_empty() && body.len() <= 16 << 10
 }
 
+/// Seconds a code or other sensitive item stays on the clipboard (P8.2, P8.3).
+pub const SENSITIVE_EXPIRY_S: u32 = 60;
+
+/// P8.3: the text form of a copied item, if it has one.
+pub fn item_text(item: &ferry_core::proto::ClipboardItem) -> Option<String> {
+    (item.reps.iter())
+        .find(|r| r.mime.starts_with("text/plain"))
+        .and_then(|r| String::from_utf8(r.data.clone()).ok())
+}
+
+/// P8.3: what this computer sends for copied text; sensitive items expire on the other side.
+pub fn clipboard_item(text: String, sensitive: bool) -> ferry_core::proto::ClipboardItem {
+    ferry_core::proto::ClipboardItem {
+        id: rand::random::<[u8; 16]>().to_vec(),
+        reps: vec![ferry_core::proto::Representation {
+            mime: "text/plain;charset=utf-8".into(),
+            data: text.into_bytes(),
+        }],
+        sensitive,
+        expire_s: if sensitive { SENSITIVE_EXPIRY_S } else { 0 },
+    }
+}
+
+/// P8.2: the notification for a code from the phone (the code itself is never logged).
+pub fn code_notification(code: &str, sender: &str) -> (String, String) {
+    let from = if sender.trim().is_empty() {
+        "From a text on your phone".to_string()
+    } else {
+        format!("From {}", sender.trim())
+    };
+    (format!("Code {code}"), from)
+}
+
+/// P8.1: how a ringing call reads (Windows without Phone Link, and Linux).
+pub fn caller(name: &str, number: &str) -> String {
+    match (name.trim(), number.trim()) {
+        ("", "") => "Unknown caller".into(),
+        ("", n) => n.into(),
+        (n, _) => n.into(),
+    }
+}
+
+/// P8.4: Phone Link is installed for this Windows user (best effort, D18): its app package folder.
+pub fn phone_link_installed(local_app_data: &Path) -> bool {
+    local_app_data
+        .join("Packages")
+        .join("Microsoft.YourPhone_8wekyb3d8bbwe")
+        .is_dir()
+}
+
+/// P8.4: what to do when an Android phone connects to a Windows computer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PhoneLinkStep {
+    /// Ask "Do you use Phone Link with this phone?" once.
+    Ask,
+    /// Tell the phone the saved answer.
+    Tell(bool),
+    /// Phone Link isn't here and was never chosen: nothing to say.
+    Nothing,
+}
+
+pub fn phone_link_step(installed: bool, answered: Option<bool>) -> PhoneLinkStep {
+    match (installed, answered) {
+        (_, Some(a)) => PhoneLinkStep::Tell(a),
+        (true, None) => PhoneLinkStep::Ask,
+        (false, None) => PhoneLinkStep::Nothing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,5 +595,57 @@ mod tests {
             Some(("Ana (Messages)".into(), "On my way".into()))
         );
         assert_eq!(notification_text(" ", "", "x"), None);
+    }
+
+    #[test]
+    fn clipboard_items() {
+        let i = clipboard_item("pw".into(), true);
+        assert_eq!((i.id.len(), i.sensitive, i.expire_s), (16, true, 60));
+        assert_eq!(item_text(&i).as_deref(), Some("pw"));
+        let plain = clipboard_item("hi".into(), false);
+        assert_eq!(plain.expire_s, 0);
+        assert_ne!(plain.id, i.id);
+        let image_only = ferry_core::proto::ClipboardItem {
+            reps: vec![ferry_core::proto::Representation {
+                mime: "image/png".into(),
+                data: vec![1, 2],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(item_text(&image_only), None);
+    }
+
+    #[test]
+    fn code_and_call_text() {
+        assert_eq!(
+            code_notification("482913", " HDFC Bank "),
+            ("Code 482913".into(), "From HDFC Bank".into())
+        );
+        assert_eq!(code_notification("1234", "").1, "From a text on your phone");
+        assert_eq!(caller("Ana", "+1555"), "Ana");
+        assert_eq!(caller("", "+1555"), "+1555");
+        assert_eq!(caller(" ", ""), "Unknown caller");
+    }
+
+    #[test]
+    fn phone_link_rule() {
+        let dir = std::env::temp_dir().join(format!("ferry-pl-{}", std::process::id()));
+        assert!(!phone_link_installed(&dir));
+        std::fs::create_dir_all(dir.join("Packages/Microsoft.YourPhone_8wekyb3d8bbwe")).unwrap();
+        assert!(phone_link_installed(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(phone_link_step(true, None), PhoneLinkStep::Ask);
+        assert_eq!(
+            phone_link_step(true, Some(false)),
+            PhoneLinkStep::Tell(false)
+        );
+        assert_eq!(
+            phone_link_step(false, Some(true)),
+            PhoneLinkStep::Tell(true)
+        );
+        assert_eq!(phone_link_step(false, None), PhoneLinkStep::Nothing);
+        // old settings files load with no answers
+        let s: Settings = serde_json::from_str(r#"{"clipboard_sync":false}"#).unwrap();
+        assert!(s.phone_link.is_empty() && !s.clipboard_sync);
     }
 }

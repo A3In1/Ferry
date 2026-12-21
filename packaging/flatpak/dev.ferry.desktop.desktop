@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ferry
+Comment=Files, clipboard and links between your devices
+Exec=ferry-desktop
+Icon=dev.ferry.desktop
+Categories=Utility;Network;FileTransfer;
+StartupNotify=true

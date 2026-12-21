@@ -62,6 +62,12 @@ async function refreshPeers() {
     const row = el('li', {}, el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: state })), send);
     if (p.phone && p.connected) row.append(texts);
     row.append(cont, forget);
+    // P8.4 (Windows): Phone Link shows this phone's notifications, texts and calls instead of Ferry
+    if (p.phone_link !== null && p.phone_link !== undefined) {
+      const box = el('input', { type: 'checkbox', checked: p.phone_link });
+      box.onchange = () => call('set_phone_link', { peer: p.id, linked: box.checked });
+      row.append(el('label', { className: 'sub', title: 'Phone Link shows its notifications, texts and calls' }, box, ' Phone Link'));
+    }
     ul.append(row);
   }
 }
@@ -174,6 +180,40 @@ $('replySend').onclick = async () => {
   $('conv').append(el('li', { className: 'out', textContent: body }));
 };
 $('replyInput').onkeydown = (e) => { if (e.key === 'Enter') $('replySend').onclick(); };
+
+// --- codes from texts (P8.2): never stored; gone after expire_s ---
+listen('code', (e) => {
+  const { code, sender, expire_s } = e.payload;
+  const copy = el('button', { textContent: 'Copy' });
+  const li = el('li', {}, el('span', { className: 'grow' }, code, el('span', { className: 'sub', textContent: sender ? `From ${sender}` : 'From a text' })), copy);
+  copy.onclick = async () => { await call('copy_code', { code }); copy.textContent = 'Copied'; };
+  $('codeList').prepend(li);
+  show($('codes'), true);
+  setTimeout(() => { li.remove(); show($('codes'), $('codeList').children.length > 0); }, expire_s * 1000);
+});
+
+// --- calls (P8.1): Windows without Phone Link, and Linux ---
+let ringing = null;
+listen('call', (e) => {
+  const c = e.payload;
+  if (c.state === 'idle') { if (ringing?.peer === c.peer) { ringing = null; show($('callBox'), false); } return; }
+  ringing = c;
+  $('callTitle').textContent = c.state === 'ringing' ? `${c.who} is calling` : `On a call with ${c.who}`;
+  $('callSub').textContent = c.state === 'ringing' ? 'The call stays on your phone; answer to talk there.' : 'Talk on your phone.';
+  show($('callRing'), c.state === 'ringing');
+  show($('callReplyRow'), c.state === 'ringing' && !!c.number);
+  show($('callHang'), c.state === 'active');
+  show($('callBox'), true);
+});
+$('callAnswer').onclick = () => ringing && call('call_command', { peer: ringing.peer, answer: true });
+$('callDecline').onclick = () => ringing && call('call_command', { peer: ringing.peer, answer: false });
+$('callHang').onclick = $('callDecline').onclick;
+$('callReplySend').onclick = async () => {
+  const body = $('callReply').value;
+  if (!ringing || !body.trim()) return;
+  await call('call_reply', { peer: ringing.peer, number: ringing.number, body });
+  $('callReply').value = '';
+};
 
 // --- transfers ---
 function drawTransfers(rows) {

@@ -29,6 +29,7 @@ object Outbox {
     fun broadcast(event: FfiEvent) = Ferry.peers.value.forEach { send(it.id, event) }
 
     fun send(peerId: String, event: FfiEvent) {
+        if (PhoneLink.handles(peerId, event)) return
         val lane = lanes.computeIfAbsent(peerId) { Lane().also { drain(peerId, it) } }
         if (SystemClock.elapsedRealtime() < lane.downUntil) return
         synchronized(lane.q) { pushBounded(lane.q, event, CAP) { it is FfiEvent.Notification } }

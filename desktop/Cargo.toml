@@ -1,6 +1,6 @@
 [package]
 name = "ferry-desktop"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -48,7 +48,7 @@ bluer = { version = "0.17", features = ["bluetoothd", "l2cap"] }
 
 [target.'cfg(windows)'.dependencies]
 # Wi-Fi Direct legacy access point for the direct link (P6.6)
-windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation"] }
+windows = { version = "0.62", features = ["Devices_WiFiDirect", "Security_Credentials", "Foundation", "Win32_System_DataExchange"] }
 
 [dev-dependencies]
 tempfile = "3"

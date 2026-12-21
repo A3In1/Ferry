@@ -1,0 +1,40 @@
+# P8.6: Ferry for Linux as a Flatpak. Built by .github/workflows/release.yml into a .flatpak bundle.
+# The build downloads crates (network allowed during build), which is fine for our own bundle;
+# a Flathub submission needs vendored crate sources (flatpak-cargo-generator) instead.
+app-id: dev.ferry.desktop
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ferry-desktop
+finish-args:
+  - --share=network          # peers on the LAN and relays
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --allow=bluetooth        # BlueZ L2CAP sockets (P6.5)
+  - --system-talk-name=org.bluez
+  - --system-talk-name=org.freedesktop.NetworkManager # direct Wi-Fi link (P5)
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher         # tray icon
+  - --filesystem=xdg-download/Ferry:create            # received files
+modules:
+  - name: ferry-desktop
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/ferry-desktop/cargo
+    build-commands:
+      - cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - install -Dm755 desktop/target/release/ferry-desktop /app/bin/ferry-desktop
+      - install -Dm644 desktop/icons/icon.png /app/share/icons/hicolor/256x256/apps/dev.ferry.desktop.png
+      - install -Dm644 packaging/flatpak/dev.ferry.desktop.desktop /app/share/applications/dev.ferry.desktop.desktop
+      - install -Dm644 packaging/flatpak/dev.ferry.desktop.metainfo.xml /app/share/metainfo/dev.ferry.desktop.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

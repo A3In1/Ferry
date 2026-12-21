@@ -190,6 +190,10 @@ message Event {
     SmsRead sms_read = 26;
     PhoneRunning phone_running = 27;
     CallDial call_dial = 28;
+    ClipboardItem clipboard_item = 29; // P8.3: replaces Clipboard; receivers still take both
+    Code code = 30;                    // P8.2: phone → computer, a one-time code from a text
+    // 31 is kept for ContinueOn (spec); Link carries Continue on today
+    PhoneLinkState phone_link = 32;    // P8.4: Windows → phone, Phone Link handles this computer
   }
 }
 message NotifButton {
@@ -215,8 +219,33 @@ message NotificationAction { // Mac → phone
   string reply_text = 3;
   bool dismiss = 4;
 }
-message Clipboard { // both ways
+message Clipboard { // both ways; P1 to P7 peers. Newer senders use ClipboardItem.
   string text = 1;
+}
+// P8.3: one copy, in one or more forms (text/plain, image/png), each at most 1 MiB.
+message ClipboardItem {
+  bytes id = 1;                    // 16 random bytes; echo suppression
+  repeated Representation reps = 2;
+  // a password or code: the receiver keeps it out of clipboard history and managers
+  bool sensitive = 3;
+  uint32 expire_s = 4;             // 60 when sensitive: clear it then if it is still there
+}
+message Representation {
+  string mime = 1;
+  bytes data = 2;
+}
+// P8.2: a one-time code the phone found in an incoming text; the computer offers Copy and
+// clears the clipboard expire_s later if it still holds the code. Never stored or logged.
+message Code {
+  string code = 1;
+  string sender = 2;               // the sender's name or number, as the phone shows it
+  int64 received_ms = 3;
+  uint32 expire_s = 4;             // 60
+}
+// P8.4: while linked, the phone doesn't forward notifications, texts, codes or calls to this
+// computer (Phone Link does); files, clipboard, links and Continue on stay Ferry's.
+message PhoneLinkState {
+  bool linked = 1;
 }
 message NowPlaying { // phone → Mac; active = false clears it
   bool active = 1;

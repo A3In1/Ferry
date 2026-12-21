@@ -4,6 +4,7 @@
 pub mod adb;
 pub mod capabilities;
 pub mod channel;
+pub mod codes;
 pub mod discovery;
 pub mod file;
 #[cfg(feature = "fuzzing")]

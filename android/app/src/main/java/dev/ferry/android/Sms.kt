@@ -288,6 +288,8 @@ class SmsReceiver : BroadcastReceiver() {
                 val ms = Sms.received(ctx.applicationContext, parts)
                 Log.w(PHONE_TAG, "sms received, ${ms.size} sender(s), ${Ferry.peers.value.size} Mac(s)")
                 ms.forEach { Outbox.broadcast(FfiEvent.SmsNew(it)) }
+                // P8.2: a one-time code goes as its own event, so the computer offers Copy. Never logged.
+                ms.forEach { m -> Codes.of(m)?.let { Outbox.broadcast(it) } }
             } catch (e: Exception) {
                 Log.w(PHONE_TAG, "incoming sms", e)
             } finally {

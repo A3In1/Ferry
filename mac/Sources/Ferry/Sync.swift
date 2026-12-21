@@ -1,5 +1,6 @@
 import AppKit
 import FerryCore
+import Security
 import FerryLogic
 import UserNotifications
 
@@ -37,10 +38,14 @@ extension AppModel {
             guard canNotify else { return }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [phoneID(peer, key)])
         case let .clipboard(text):
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            seenClipboardChange = pb.changeCount // our own write: don't send it back
+            putClipboard(text: text, png: nil, sensitive: false, expireS: 0)
+        case let .clipboardItem(_, reps, sensitive, expireS):
+            let text = reps.first { $0.mime.hasPrefix("text/plain") }.flatMap { String(data: $0.data, encoding: .utf8) }
+            let png = reps.first { $0.mime == "image/png" }?.data
+            guard text != nil || png != nil else { return }
+            putClipboard(text: text, png: png, sensitive: sensitive, expireS: expireS)
+        case let .code(code, sender, _, expireS):
+            offerCode(code, sender: sender, expireS: expireS, peer: peer) // Messages.swift
         case let .nowPlaying(active, appName, title, artist, playing):
             nowPlaying[peer] = active ? NowPlaying(title: title, artist: artist, app: appName, playing: playing) : nil
             onChange()
@@ -70,8 +75,8 @@ extension AppModel {
             }
             onChange()
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
-             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial:
-            break // Mac → phone only
+             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState:
+            break // computer → phone only
         }
     }
 
@@ -118,18 +123,47 @@ extension AppModel {
 
     /// Services "Send link to phone" and the menu's "Send Clipboard": a lone web URL goes as a
     /// link (the phone opens it), anything else as clipboard text. `peers` nil = every paired phone.
-    func sendText(_ text: String?, to peers: [String]? = nil) {
+    func sendText(_ text: String?, to peers: [String]? = nil, sensitive: Bool = false) {
         guard let text, !text.isEmpty else { showAlert("Nothing to send", "Select or copy some text first."); return }
         if let url = webURL(text) { return broadcast(.link(url: url.absoluteString), to: peers, failure: "The link wasn't sent.") }
         guard text.utf8.count <= clipboardLimit else {
             showAlert("The text is too long", "Ferry can send up to 1 MB of text at a time.")
             return
         }
-        broadcast(.clipboard(text: text), to: peers, failure: "The text wasn't sent.")
+        broadcast(clipboardItem(text, sensitive: sensitive), to: peers, failure: "The text wasn't sent.")
     }
 
+    /// The user's own Send Clipboard: a password manager's item goes too, marked sensitive (the phone
+    /// hides it from its clipboard preview and clears it after 60 s). Automatic sync never sends those.
     func sendClipboard(to peer: String) {
-        sendText(NSPasteboard.general.string(forType: .string), to: [peer])
+        let pb = NSPasteboard.general
+        let secret = !Set((pb.types ?? []).map(\.rawValue)).isDisjoint(with: secretPasteboardTypes)
+        sendText(pb.string(forType: .string), to: [peer], sensitive: secret)
+    }
+
+    /// P8.3: one copy as text; sensitive ones expire on the other side after 60 s.
+    func clipboardItem(_ text: String, sensitive: Bool) -> FfiEvent {
+        var id = Data(count: 16)
+        id.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        return .clipboardItem(id: id, reps: [FfiClipRep(mime: "text/plain;charset=utf-8", data: Data(text.utf8))],
+                              sensitive: sensitive, expireS: sensitive ? sensitiveExpiry : 0)
+    }
+
+    /// Puts what a device sent on the clipboard. Sensitive items carry the concealed type, so clipboard
+    /// managers skip them, and both kinds clear after `expireS` if nothing was copied since.
+    func putClipboard(text: String?, png: Data?, sensitive: Bool, expireS: UInt32) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if let text { pb.setString(text, forType: .string) }
+        if let png { pb.setData(png, forType: .png) }
+        if sensitive { pb.setData(Data(), forType: NSPasteboard.PasteboardType(concealedPasteboardType)) }
+        let change = pb.changeCount
+        seenClipboardChange = change // our own write: don't send it back
+        guard expireS > 0 else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(Int(expireS)))
+            if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
+        }
     }
 
     /// The clipboard has text (checks types only, so it never triggers the paste-privacy prompt).
@@ -161,7 +195,7 @@ extension AppModel {
         Task {
             await ready()
             if let node {
-                let event = FfiEvent.clipboard(text: text)
+                let event = self.clipboardItem(text, sensitive: false)
                 do { try await Task.detached { try await node.sendEvent(peerId: peer, event: event) }.value } catch {
                     logger.error("clipboard sync to \(self.peerName(peer) ?? "phone") failed: \(error, privacy: .public)")
                 }

@@ -27,6 +27,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       # Includes the wire pins and shared test vectors (proto/tests/wire.rs, core/src/vectors.rs).
+      - run: scripts/check-version.sh
       - run: cargo fmt --all --check
       - run: cargo test --workspace --release --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

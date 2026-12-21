@@ -45,7 +45,7 @@ class ShareActivity : ComponentActivity() {
     private fun shareText(text: String?) {
         if (intent.action != Intent.ACTION_SEND || text.isNullOrBlank()) return Ferry.toast(this, "There's nothing to send")
         val url = Links.sharedUrl(text)
-        val (grant, event) = if (url != null) Grant.LINKS to FfiEvent.Link(url) else Grant.CLIPBOARD to FfiEvent.Clipboard(text)
+        val (grant, event) = if (url != null) Grant.LINKS to FfiEvent.Link(url) else Grant.CLIPBOARD to Clip.item(text, sensitive = false)
         if (grant !in Grants) return Ferry.toast(this, "Turn on ${grant.label} in Ferry to send this")
         Ferry.sendEvent(this, event, if (url != null) "Link sent to your Mac" else "Text sent to your Mac's clipboard")
     }

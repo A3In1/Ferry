@@ -166,6 +166,7 @@ extension AppModel {
     private func notifyText(_ m: FfiSmsMessage, peer: String) {
         let sender = displayName(m.name, m.address)
         let code = oneTimeCode(in: m.body)
+        offeredCode[peer] = code
         let phone = peers.count > 1 ? peerName(peer) : nil
         notify(sender, m.body, id: "\(Notifications.smsPrefix)\(peer)|\(m.id)") {
             $0.subtitle = [code.map { "Code \($0)" }, phone].compactMap(\.self).joined(separator: " · ")
@@ -173,6 +174,19 @@ extension AppModel {
             $0.categoryIdentifier = code == nil ? Notifications.sms : Notifications.smsCode
             $0.userInfo = [Notifications.peerKey: peer, Notifications.addressKey: m.address,
                            Notifications.threadKey: m.threadId, Notifications.codeKey: code ?? ""]
+        }
+    }
+
+    /// P8.2: the phone found a code in a text. The text's own notification already offers it when
+    /// Ferry here found the same code; otherwise this posts one with Copy Code.
+    func offerCode(_ code: String, sender: String, expireS: UInt32, peer: String) {
+        if offeredCode[peer] == code { return }
+        offeredCode[peer] = code
+        let phone = peers.count > 1 ? peerName(peer) : nil
+        notify("Code \(code)", sender.isEmpty ? "From a text" : "From \(sender)", id: "\(Notifications.smsPrefix)\(peer)|code|\(code)") {
+            $0.subtitle = phone ?? ""
+            $0.categoryIdentifier = Notifications.codeOnly
+            $0.userInfo = [Notifications.peerKey: peer, Notifications.codeKey: code]
         }
     }
 
@@ -209,6 +223,7 @@ extension AppModel {
         return [
             UNNotificationCategory(identifier: Notifications.sms, actions: [reply], intentIdentifiers: []),
             UNNotificationCategory(identifier: Notifications.smsCode, actions: [copy, reply], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Notifications.codeOnly, actions: [copy], intentIdentifiers: []),
             UNNotificationCategory(identifier: Notifications.call, actions: [answer, decline], intentIdentifiers: []),
             UNNotificationCategory(identifier: Notifications.callMac, actions: [
                 UNNotificationAction(identifier: Notifications.answerMacAction, title: "Answer on Mac"),
@@ -226,10 +241,8 @@ extension AppModel {
         case Notifications.declineAction: callCommand(.decline, peer: peer)
         case Notifications.replyAction: sendSms(reply, to: address, peer: peer)
         case Notifications.copyAction:
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(code, forType: .string)
-            seenClipboardChange = pb.changeCount // don't sync the code back to the phone
+            // concealed (kept out of clipboard managers) and cleared after 60 s; never synced back
+            putClipboard(text: code, png: nil, sensitive: true, expireS: sensitiveExpiry)
         case UNNotificationDefaultActionIdentifier:
             guard let thread, let p = self.peer(peer) else { return }
             texts(peer).composeTo = nil

@@ -88,6 +88,35 @@
       "message": "Clipboard"
     },
     {
+      "hex": "0a0401010101120f0a076d696d65c2b731120402020202120f0a076d696d65c2b73112040202020218012068",
+      "json": {
+        "expireS": 104,
+        "id": "AQEBAQ==",
+        "reps": [
+          {
+            "data": "AgICAg==",
+            "mime": "mime·1"
+          },
+          {
+            "data": "AgICAg==",
+            "mime": "mime·1"
+          }
+        ],
+        "sensitive": true
+      },
+      "message": "ClipboardItem"
+    },
+    {
+      "hex": "0a07636f6465c2b731120973656e646572c2b7321883d095ffbc312068",
+      "json": {
+        "code": "code·1",
+        "expireS": 104,
+        "receivedMs": "1700000000003",
+        "sender": "sender·2"
+      },
+      "message": "Code"
+    },
+    {
       "case": "link_update",
       "hex": "0a120a0206061204020202021a02676720012801",
       "json": {
@@ -611,6 +640,51 @@
       "message": "Event"
     },
     {
+      "case": "clipboard_item",
+      "hex": "ea012c0a0401010101120f0a076d696d65c2b731120402020202120f0a076d696d65c2b73112040202020218012068",
+      "json": {
+        "clipboardItem": {
+          "expireS": 104,
+          "id": "AQEBAQ==",
+          "reps": [
+            {
+              "data": "AgICAg==",
+              "mime": "mime·1"
+            },
+            {
+              "data": "AgICAg==",
+              "mime": "mime·1"
+            }
+          ],
+          "sensitive": true
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "code",
+      "hex": "f2011d0a07636f6465c2b731120973656e646572c2b7321883d095ffbc312068",
+      "json": {
+        "code": {
+          "code": "code·1",
+          "expireS": 104,
+          "receivedMs": "1700000000003",
+          "sender": "sender·2"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "phone_link",
+      "hex": "8202020801",
+      "json": {
+        "phoneLink": {
+          "linked": true
+        }
+      },
+      "message": "Event"
+    },
+    {
       "hex": "0a076e616d65c2b7311082a094a58d1d1883d095ffbc312209666f6c646572c2b734",
       "json": {
         "folder": "folder·4",
@@ -951,9 +1025,24 @@
     {
       "hex": "0801",
       "json": {
+        "linked": true
+      },
+      "message": "PhoneLinkState"
+    },
+    {
+      "hex": "0801",
+      "json": {
         "running": true
       },
       "message": "PhoneRunning"
+    },
+    {
+      "hex": "0a076d696d65c2b731120402020202",
+      "json": {
+        "data": "AgICAg==",
+        "mime": "mime·1"
+      },
+      "message": "Representation"
     },
     {
       "hex": "0801",

@@ -307,6 +307,8 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             is FfiEvent.NotificationAction -> if (Grant.NOTIFICATIONS in Grants) FerryListener.instance?.act(e)
             is FfiEvent.MediaCommand -> if (Grant.MEDIA in Grants) FerryListener.instance?.media(e.cmd)
             is FfiEvent.Clipboard -> if (Grant.CLIPBOARD in Grants) Clip.fromMac(ctx, e.text)
+            is FfiEvent.ClipboardItem -> if (Grant.CLIPBOARD in Grants) Clip.fromComputer(ctx, e)
+            is FfiEvent.PhoneLinkState -> PhoneLink.set(ctx, peerId, e.linked)
             is FfiEvent.Ring -> if (Grant.RING in Grants) { if (e.start) Ringer.start(ctx, from) else Ringer.stop(ctx) }
             is FfiEvent.Link -> if (Grant.LINKS in Grants && Links.isWebUrl(e.url)) Notifs.link(ctx, from, e.url)
             is FfiEvent.SmsThreadsRequest -> reply(peerId, Grant.MESSAGES) { Sms.threads(ctx, e.limit) }
@@ -326,7 +328,8 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             is FfiEvent.Dnd -> if (Grant.DND in Grants) Dnd.fromMac(ctx, from, e.on)
             // Phone → Mac kinds; a Mac shouldn't send them.
             is FfiEvent.Notification, is FfiEvent.NotificationRemoved, is FfiEvent.NowPlaying, is FfiEvent.Battery,
-            is FfiEvent.SmsThreads, is FfiEvent.SmsMessages, is FfiEvent.SmsNew, is FfiEvent.SmsRead, is FfiEvent.Call, is FfiEvent.CallLog, is FfiEvent.FsList, is FfiEvent.PhoneRunning -> {}
+            is FfiEvent.SmsThreads, is FfiEvent.SmsMessages, is FfiEvent.SmsNew, is FfiEvent.SmsRead, is FfiEvent.Call, is FfiEvent.CallLog, is FfiEvent.FsList, is FfiEvent.PhoneRunning,
+            is FfiEvent.Code -> {}
         }
     }
 
