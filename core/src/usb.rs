@@ -526,6 +526,20 @@ mod tests {
         r.restart().await
     }
 
+    /// With mDNS on (any build where the `mdns` feature is unified in, e.g. `cargo test
+    /// --workspace`), the nodes can also find each other's LAN addresses and iroh may move the
+    /// transfer to that direct path. CI runs `cargo test -p ferry-core` too, without mDNS, where
+    /// the bridge must carry everything.
+    fn bridge_carried(carried: u64, len: usize) {
+        if cfg!(feature = "mdns") {
+            if carried < len as u64 {
+                eprintln!("bridge carried {carried} of {len} bytes (direct path found by mDNS)");
+            }
+        } else {
+            assert!(carried >= len as u64, "bridge carried only {carried} bytes");
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn pair_and_send_over_bridge() {
         let r = rig().await;
@@ -538,10 +552,7 @@ mod tests {
             .carried(r.phone.send_files(&r.mac.device_id(), files))
             .await;
         assert_eq!(sent.unwrap().bytes_sent, big.len() as u64);
-        assert!(
-            carried >= big.len() as u64,
-            "bridge carried only {carried} bytes"
-        );
+        bridge_carried(carried, big.len());
         let dl = r.root.path().join("mac/dl/big.bin");
         assert_eq!(std::fs::read(dl).unwrap(), big);
 
@@ -550,10 +561,7 @@ mod tests {
             .carried(r.mac.send_files(&r.phone.device_id(), files))
             .await;
         assert_eq!(sent.unwrap().bytes_sent, big.len() as u64);
-        assert!(
-            carried >= big.len() as u64,
-            "bridge carried only {carried} bytes"
-        );
+        bridge_carried(carried, big.len());
         let dl = r.root.path().join("phone/dl/big.bin");
         assert_eq!(std::fs::read(dl).unwrap(), big);
 
