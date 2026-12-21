@@ -86,7 +86,9 @@ final class RemoteView: NSView {
 
     var onInput: (Input) -> Void = { _ in }
     let display = AVSampleBufferDisplayLayer()
-    lazy var sink = VideoSink(layer: display) { [weak self] in self?.onInput(.keyframe) }
+    lazy var sink = VideoSink(layer: display) { [weak self] in
+        Task { @MainActor in self?.onInput(.keyframe) }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
