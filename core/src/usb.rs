@@ -46,7 +46,7 @@ use crate::node::{Node, addr_of};
 pub const USB_PORT: u16 = 47100;
 
 const MAGIC: &[u8; 4] = b"FRY1";
-const HELLO_LEN: usize = 4 + 32;
+pub(crate) const HELLO_LEN: usize = 4 + 32;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Largest IPv4 UDP payload.
 const MAX_DATAGRAM: usize = 65_507;
@@ -294,9 +294,7 @@ async fn hello<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     ours: EndpointId,
 ) -> Result<EndpointId> {
-    let mut out = [0u8; HELLO_LEN];
-    out[..4].copy_from_slice(MAGIC);
-    out[4..].copy_from_slice(ours.as_bytes());
+    let out = hello_bytes(ours);
     let mut got = [0u8; HELLO_LEN];
     timeout(HELLO_TIMEOUT, async {
         s.write_all(&out).await?;
@@ -308,7 +306,15 @@ async fn hello<S: AsyncRead + AsyncWrite + Unpin>(
     parse_hello(&got, ours)
 }
 
-fn parse_hello(b: &[u8; HELLO_LEN], ours: EndpointId) -> Result<EndpointId> {
+/// Our bridge hello: `FRY1` + our 32-byte endpoint key.
+pub(crate) fn hello_bytes(ours: EndpointId) -> [u8; HELLO_LEN] {
+    let mut out = [0u8; HELLO_LEN];
+    out[..4].copy_from_slice(MAGIC);
+    out[4..].copy_from_slice(ours.as_bytes());
+    out
+}
+
+pub(crate) fn parse_hello(b: &[u8; HELLO_LEN], ours: EndpointId) -> Result<EndpointId> {
     ensure!(&b[..4] == MAGIC, "not a Ferry USB bridge");
     let id = EndpointId::from_bytes(b[4..].try_into().unwrap())
         .context("bad device id in USB bridge hello")?;
@@ -520,6 +526,21 @@ mod tests {
         r.restart().await
     }
 
+    /// The nodes also learn each other's LAN addresses (Hello, mDNS) and iroh may move a transfer
+    /// to that direct path once it finds it, which a busy CI runner often does mid-transfer. So
+    /// by default the bridge must have carried part of it; `FERRY_BRIDGE_ONLY=1` (a quiet Mac,
+    /// where the bridge answers first and stays) asks for every byte.
+    fn bridge_carried(carried: u64, len: usize) {
+        if std::env::var_os("FERRY_BRIDGE_ONLY").is_some() {
+            assert!(carried >= len as u64, "bridge carried only {carried} bytes");
+        } else {
+            assert!(carried > 0, "the bridge carried nothing");
+            if carried < len as u64 {
+                eprintln!("bridge carried {carried} of {len} bytes (rest on a direct path)");
+            }
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn pair_and_send_over_bridge() {
         let r = rig().await;
@@ -532,10 +553,7 @@ mod tests {
             .carried(r.phone.send_files(&r.mac.device_id(), files))
             .await;
         assert_eq!(sent.unwrap().bytes_sent, big.len() as u64);
-        assert!(
-            carried >= big.len() as u64,
-            "bridge carried only {carried} bytes"
-        );
+        bridge_carried(carried, big.len());
         let dl = r.root.path().join("mac/dl/big.bin");
         assert_eq!(std::fs::read(dl).unwrap(), big);
 
@@ -544,10 +562,7 @@ mod tests {
             .carried(r.mac.send_files(&r.phone.device_id(), files))
             .await;
         assert_eq!(sent.unwrap().bytes_sent, big.len() as u64);
-        assert!(
-            carried >= big.len() as u64,
-            "bridge carried only {carried} bytes"
-        );
+        bridge_carried(carried, big.len());
         let dl = r.root.path().join("phone/dl/big.bin");
         assert_eq!(std::fs::read(dl).unwrap(), big);
 

@@ -1,7 +1,10 @@
 # Ferry
 
-Android ↔ Mac continuity: our own protocol, our own apps. Design and decisions live in
-`../MarkdownFiles/AndroidContinuity/` (`plans/Build_Plan.md`, `DECISIONS.md`).
+Android ↔ Mac continuity: our own protocol, our own apps, growing to iPhone, iPad, Windows and Linux.
+
+**Spec and plan:** [Ferry: spec and build phases](https://claude.ai/artifact/13p5cB47puGtu6bCdfztvC) is what
+gets built, in phases P0 to P13; decisions behind it are in its *Source of truth* section. The phase tables
+below (Phase 0 to Phase 6) record the first build plan, which the spec's "Built" column starts from.
 
 ```
 proto/   wire schema (ferry.proto, protobuf via prost + protox, no system protoc)
@@ -15,9 +18,13 @@ scripts/ build-apple.sh, build-android.sh, bundle-mac.sh, release-mac.sh, udp-ba
 
 ## Build and test
 
+CI (`.github/workflows/ci.yml`) runs on every pull request: Rust tests and clippy, `cargo audit` and
+`cargo deny` (`deny.toml`), the Android unit tests and the FerryLogic Swift tests.
+
 ```sh
 cargo test --workspace --release        # unit + integration tests (incl. a real SIGKILL crash/resume test)
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check && cargo audit         # licences, sources, advisories
 cargo build --release -p ferry-cli      # → target/release/ferry
 scripts/build-apple.sh && scripts/bundle-mac.sh && open mac/build/Ferry.app
 ```
@@ -100,3 +107,44 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | Cursor crossing at a Mac screen edge, overlay cursor on the phone, Esc / move back to return | ✅ |
 | Locked phone | ends the session; unlock on the phone, then push at the edge again |
 | Known limit | Mac Accessibility grant must be re-added after each ad-hoc rebuild |
+
+## Phase 5 status (messages and calls, phone is the source of truth)
+
+| Feature | Result |
+|---|---|
+| Conversations and texts on the Mac (newest 50 threads, last 100 texts, unread dots, search) | ✅ |
+| Send and reply from the Mac; incoming texts as Mac notifications with Reply | ✅ |
+| One-time codes in texts: code first in the notification, **Copy code** | ✅ |
+| Calls: ringing notification with Answer / Decline, hang up, dial from the Mac, recent calls | ✅ (audio stays on the phone) |
+| Talk on the Mac over Bluetooth hands-free | ⚠️ trial only (`mac/README.md`, Trial: talk on the Mac) |
+| Read state back to the phone, MMS and group chats, paging | ⏳ not built |
+| Play release with SMS and call-log permissions | ⏳ needs Google's permissions declaration |
+
+## Phase 6 status (phone files, Wi-Fi sharing, Do Not Disturb)
+
+| Feature | Result |
+|---|---|
+| Browse the phone's shared storage from the Mac (full build only; Play can't) | ✅ |
+| Download files and folders from the phone (adb pull over USB, Ferry otherwise); upload by drop | ✅ |
+| Share the Mac's Wi-Fi with the phone (Android's own Save network dialog is the consent) | ✅ |
+| Do Not Disturb both ways (Mac side through the Ferry Focus On / Off Shortcuts) | ✅ |
+| Listing paging, Mac Focus changes reaching the phone, WPA3 and enterprise networks | ⏳ not built |
+
+## Shared test vectors and wire pins
+
+`testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge
+hello, links the apps open, and one example of every protobuf message (bytes plus proto3 JSON). The Rust core
+generates and checks them (`core/src/vectors.rs`, `proto/tests/wire.rs`); the Android (`VectorsTest.kt`) and
+Mac (`VectorsTests.swift`) unit tests check what each app does natively against the same files. Every field and
+enum value number is pinned in `proto/tests/field_numbers.txt`, so a renumbered or retyped field fails CI.
+
+After an intended change, regenerate and review the diff:
+
+```sh
+FERRY_UPDATE_VECTORS=1 cargo test -p ferry-core vectors
+FERRY_UPDATE_VECTORS=1 cargo test -p ferry-proto --test wire
+```
+
+## License
+
+MIT, see `LICENSE`.

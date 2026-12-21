@@ -3,9 +3,17 @@ name = "ferry-proto"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false # path dependencies; never published to crates.io
 
 [dependencies]
 prost.workspace = true
+
+[dev-dependencies]
+# Field-number pins and shared test vectors read the schema itself (tests/wire.rs).
+protox = "0.10"
+prost-reflect = { version = "0.16", features = ["serde"] }
+serde_json.workspace = true
+hex = "0.4"
 
 [build-dependencies]
 prost-build = "0.14"

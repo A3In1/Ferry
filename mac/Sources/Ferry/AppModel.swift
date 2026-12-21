@@ -2,7 +2,7 @@ import AppKit
 import FerryCore
 import FerryLogic
 import os
-import UserNotifications
+@preconcurrency import UserNotifications
 
 let logger = Logger(subsystem: "dev.ferry.mac", category: "app")
 

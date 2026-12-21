@@ -23,16 +23,16 @@ public enum Fsp {
     public static let scrollContinuous: UInt8 = 1, scrollEnd: UInt8 = 2
 
     public static func scroll(_ x: Float, _ y: Float, dx: Float, dy: Float, flags: UInt8 = 0) -> Data {
-        message(0x11, be(x) + be(y) + be(dx) + be(dy) + [flags])
+        message(0x11, be(x) + be(y) + be(dx) + be(dy) + Data([flags]))
     }
     /// KEY meta bits: shift extends the selection, option works by word.
     public static let keyShift: UInt8 = 1, keyOption: UInt8 = 2
 
-    public static func key(_ code: UInt32, meta: UInt8 = 0) -> Data { message(0x12, be(code) + [meta]) }
+    public static func key(_ code: UInt32, meta: UInt8 = 0) -> Data { message(0x12, be(code) + Data([meta])) }
     public static func text(_ s: String) -> Data { message(0x13, Data(s.utf8)) }
     /// KEEPALIVE (0x18): empty; keeps an idle control stream's link from timing out. Ignored by the phone.
     public static let keepalive = message(0x18, Data())
-    public static func cursor(_ a: Pointer, _ x: Float, _ y: Float) -> Data { message(0x16, [a.rawValue] + be(x) + be(y)) }
+    public static func cursor(_ a: Pointer, _ x: Float, _ y: Float) -> Data { message(0x16, Data([a.rawValue]) + be(x) + be(y)) }
 
     /// A Mac key press as KEY (editing and caret keys, as Android keycodes) or TEXT; nil for keys with
     /// nothing to send (tab, F-keys). `command` turns ←/→ into Home/End; callers drop other ⌘/⌃ combinations.

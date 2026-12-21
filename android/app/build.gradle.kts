@@ -64,4 +64,6 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for reading testvectors/ in JVM unit tests (android.jar only has stubs).
+    testImplementation("org.json:json:20250517")
 }

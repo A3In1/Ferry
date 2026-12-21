@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust tests and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      # Includes the wire pins and shared test vectors (proto/tests/wire.rs, core/src/vectors.rs).
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --release --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  supply-chain:
+    name: cargo audit and cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+      # Fails on known vulnerabilities; unmaintained and yanked crates are reported by cargo deny.
+      - run: cargo audit
+      - run: cargo deny --locked check
+
+  android:
+    name: Android unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          # the default also asks for "tools", which current command-line tools no longer have
+          packages: platform-tools
+      - name: Android SDK packages (same versions as android/app/build.gradle.kts)
+        run: |
+          # The API 37 platform is published as "android-37.0"; channel 3 includes every channel.
+          pkgs=("platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370")
+          if ! sdkmanager --channel=3 "${pkgs[@]}"; then
+            echo "Not found. Matching packages on this sdkmanager:"
+            sdkmanager --list --channel=3 | grep -E "platforms;android-3[67]|build-tools;3[67]|ndk;30" || true
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      # The app's sources import the generated UniFFI bindings, so build them first.
+      - run: scripts/build-android.sh
+      - working-directory: android
+        run: ./gradlew --no-daemon :app:testFullDebugUnitTest :app:testPlayDebugUnitTest
+
+  mac:
+    name: Swift tests (FerryLogic)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # mac/Package.swift links the generated FerryCoreFFI.xcframework, so build it first.
+      - run: scripts/build-apple.sh
+      - working-directory: mac
+        run: swift test --filter FerryLogicTests
