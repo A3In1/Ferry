@@ -25,8 +25,8 @@ import android.util.Range
 import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import uniffi.ferry_ffi.CameraFeed
-import uniffi.ferry_ffi.FfiCameraSource
+import dev.ferry.core.CameraFeed
+import dev.ferry.core.FfiCameraSource
 
 /**
  * P11.1, phone: this phone's camera on a paired computer (Camera, off by default per the grant).
