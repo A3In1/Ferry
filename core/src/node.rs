@@ -80,6 +80,8 @@ pub enum Notice {
     CodeBurnt,
     /// Our presence key changed (after forgetting a device, S6): re-advertise now.
     PresenceChanged,
+    /// P10, phone: a computer is (or no longer is) using this phone remotely: show the indicator.
+    RemotePhone { peer: String, active: bool },
 }
 
 pub type NoticeFn = Arc<dyn Fn(Notice) + Send + Sync>;
@@ -294,6 +296,8 @@ pub struct Node {
     /// Open screen streams (see [`Screen`]).
     screens: Arc<AtomicUsize>,
     motion_sinks: MotionSinks,
+    /// P10.1: the phone's adbd tunnel settings.
+    tunnel: crate::tunnel::SharedTunnel,
     services: Services,
     device: DeviceInfo,
     /// Platform and OS version for Hello; apps may set them after start ([`Node::set_platform`]).
@@ -380,6 +384,7 @@ impl Node {
         };
         let screens: Arc<AtomicUsize> = Arc::default();
         let motion_sinks = MotionSinks::default();
+        let tunnel = crate::tunnel::SharedTunnel::default();
         let receiver = Receiver::new(cfg.download_dir, cfg.accept, cfg.events.clone());
         let mut services = Services::default();
         services.register(Arc::new(FileService(receiver.clone())));
@@ -388,6 +393,11 @@ impl Node {
             on_screen: cfg.on_screen,
             live: screens.clone(),
             motion: motion_sinks.clone(),
+        }));
+        services.register(Arc::new(crate::tunnel::TunnelService {
+            config: tunnel.clone(),
+            notices: cfg.notices.clone(),
+            open: Mutex::default(),
         }));
         let mut device = cfg.device;
         if device.platform.is_empty() {
@@ -418,6 +428,7 @@ impl Node {
             dials: Mutex::default(),
             screens,
             motion_sinks,
+            tunnel,
             services,
             os: Mutex::new((device.platform.clone(), device.os_version.clone())),
             device,
@@ -1161,6 +1172,27 @@ impl Node {
             version: crate::channel::CHANNEL_VERSION,
             motion: None,
         })
+    }
+
+    /// P10.1, phone side: where this phone's adb daemon listens (`None` turns the tunnel off).
+    pub fn set_adb_target(&self, target: Option<SocketAddr>) {
+        self.tunnel.lock().unwrap().target = target;
+    }
+
+    /// P10.1, phone side: the computers with Remote phone turned on (off by default, S7).
+    pub fn set_remote_phone_peers(&self, peers: Vec<String>) {
+        self.tunnel.lock().unwrap().allowed = peers.into_iter().collect();
+    }
+
+    /// A bi stream to a paired peer on `channel` (the caller writes the prefix).
+    pub async fn open_bi_on(
+        self: &Arc<Self>,
+        peer_id: &str,
+        _channel: u8,
+    ) -> Result<(SendStream, RecvStream)> {
+        let id = self.trusted(peer_id)?;
+        let conn = self.session(id).await?;
+        Ok(timeout(NET_TIMEOUT, conn.open_bi()).await??)
     }
 
     /// FSP2 source side (P9): a CH_SCREEN version 2 stream to a paired computer, plus the

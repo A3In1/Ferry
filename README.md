@@ -283,6 +283,24 @@ device list; Mac: Share Cursor and Cursor Crosses At) and push the pointer past 
 | P9.4 File drag across the edge | not yet (DROP_FILE is in the protocol) |
 | Exit: latency at p99 on a timing rig, a 1 h soak with 5% loss | ⏳ needs the rig [D5] |
 
+## P10 status (remote phone)
+
+Use an Android phone, even locked and far away, from a computer (developer mode). On the phone:
+Developer options and Wireless debugging on, this computer's adb key allowed once, and Remote
+phone turned on in Ferry (off by default, and never switched on by "Turn on all sharing"). Then
+**Use phone** in the Windows and Linux window, or **Use Phone Remotely…** in the Mac menu.
+
+| Item | Result |
+|---|---|
+| P10.1 adb carried inside the Ferry session (`core/src/tunnel.rs`, channel 0x05): the phone connects each stream to its own wireless debugging port, only for computers it allows; the fallback straight to that port on the same Wi-Fi is `RemotePhone::start_direct` | ✅ `cli/tests/tunnel.rs`; ⏳ [D15] |
+| P10.2 Server inside the app (`remote/Server.kt`), started over adb as the shell user: the screen mirrored into H.264 media frames (`core/src/media.rs`, shared with P11), touch, keys, wheel, text, Back, Home, Recents, Power, phone screen off | ✅ builds; ⏳ on a phone |
+| P10.3 Viewers: Windows and Linux (WebCodecs), Mac (AVSampleBufferDisplayLayer); the laptop's own login first each session (Windows Hello, polkit, Touch ID or password); an ongoing notification on the phone while a computer is connected; ending the session stops the server and turns wireless debugging off | ✅ builds and unit tests; ⏳ [D15] |
+| P10.4 iPhone Mirroring item on the Mac for iPhones; Extend Unlock guidance | ✅ link; guidance text not yet |
+
+Open decision (yours): starting a session while the phone is far away needs wireless debugging
+turned back on. For now you turn it on at the phone; the alternative is a one-time
+WRITE_SECURE_SETTINGS grant over USB so Ferry can turn it on itself.
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge

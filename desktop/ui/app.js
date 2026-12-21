@@ -47,6 +47,8 @@ async function refreshPeers() {
       const paths = Array.isArray(picked) ? picked : [picked];
       await call('send_files', { peer: p.id, paths });
     };
+    const remote = el('button', { textContent: 'Use phone', className: 'quiet', title: 'Show and use this phone here (developer mode: wireless debugging on, Remote phone on in Ferry on the phone)' });
+    remote.onclick = () => call('open_remote', { peer: p.id });
     const texts = el('button', { textContent: 'Texts', className: 'quiet' });
     texts.onclick = () => openTexts(p);
     const cont = el('button', { textContent: 'Continue on', className: 'quiet', title: 'Send the link or text on the clipboard' });
@@ -60,7 +62,7 @@ async function refreshPeers() {
     };
     const state = p.connected ? 'Connected' : 'Not connected';
     const row = el('li', {}, el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: state })), send);
-    if (p.phone && p.connected) row.append(texts);
+    if (p.phone && p.connected) row.append(texts, remote);
     row.append(cont, forget);
     // P9: a computer beside this one shares the mouse and keyboard
     if (p.computer) {

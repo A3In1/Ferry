@@ -85,6 +85,8 @@ object Ferry {
 
     fun refreshPeers() {
         peers.value = node.value?.peers() ?: emptyList()
+        // P10: newly paired computers get Remote phone only while it is on
+        if (Grant.REMOTE in Grants) node.value?.setRemotePhonePeers(peers.value.map { it.id })
     }
 
     fun put(id: String, text: String, progress: Float? = null) = recent.update { list ->
@@ -355,6 +357,10 @@ class Bridge(private val ctx: Context) : FerryDelegate {
         when (notice) {
             // After forgetting a Mac: advertise the new presence tag now, not at the next 15-min round.
             is FfiNotice.PresenceChanged -> Ferry.scope.launch(Dispatchers.Main) { FerryService.instance?.readvertise() }
+            // P10: the indicator while a computer uses this phone remotely
+            is FfiNotice.RemotePhone -> Ferry.scope.launch(Dispatchers.Main) {
+                RemoteAccess.indicator(ctx, Ferry.peerName(notice.peerId), notice.active)
+            }
             // The phone scans and types; it doesn't show tickets or codes.
             is FfiNotice.TicketReplaced, is FfiNotice.WrongCode, is FfiNotice.CodeBurnt -> {}
         }

@@ -291,7 +291,7 @@ fn print_notice(n: Notice) {
             "three wrong pairing codes were typed: the code no longer works. If that wasn't you, \
              someone nearby tried to pair"
         ),
-        Notice::PresenceChanged => {}
+        Notice::PresenceChanged | Notice::RemotePhone { .. } => {}
     }
 }
 
