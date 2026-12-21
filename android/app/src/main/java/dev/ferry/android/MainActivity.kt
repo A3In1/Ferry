@@ -476,6 +476,10 @@ private fun Home(ui: HomeUi) {
                             TextButton(onClick = { forgetting = p }, modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" }) { Text("Forget") }
                         }
                     }
+                    // P12: phone to phone, after setup
+                    if (peers.any { it.platform in setOf("android", "ios", "ipados") }) {
+                        TextButton(onClick = { ctx.startActivity(Intent(ctx, NewPhoneActivity::class.java)) }) { Text("Moving to a new phone…") }
+                    }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = ui.onSend, enabled = running) { Text("Send files") }
