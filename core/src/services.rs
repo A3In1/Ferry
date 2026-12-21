@@ -17,7 +17,7 @@ use iroh::endpoint::{RecvStream, SendStream};
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
-use crate::channel::{CH_EVENTS, CH_FILE, CH_SCREEN, read_msg, read_prefix};
+use crate::channel::{CH_EVENTS, CH_FILE, CH_SCREEN, CHANNEL_VERSION, read_msg, read_prefix_any};
 use crate::file::Receiver;
 use crate::node::{ERR_UNKNOWN_CHANNEL, EventFn, Screen, ScreenFn, ScreenLive};
 use crate::proto::Event;
@@ -29,14 +29,24 @@ const PREFIX_TIMEOUT: Duration = Duration::from_secs(10);
 /// A channel's handler. Streams arrive with their prefix already read.
 pub trait Service: Send + Sync {
     fn channel(&self) -> u8;
-    /// A bi stream the peer opened on this channel.
-    fn on_bi(self: Arc<Self>, peer: String, send: SendStream, recv: RecvStream) -> BoxFuture {
-        let _ = peer;
+    /// Channel versions this service reads; streams with any other version are refused.
+    fn versions(&self) -> &'static [u8] {
+        &[CHANNEL_VERSION]
+    }
+    /// A bi stream the peer opened on this channel, at `version`.
+    fn on_bi(
+        self: Arc<Self>,
+        peer: String,
+        version: u8,
+        send: SendStream,
+        recv: RecvStream,
+    ) -> BoxFuture {
+        let _ = (peer, version);
         Box::pin(refuse_bi(send, recv))
     }
-    /// A uni stream the peer opened on this channel.
-    fn on_uni(self: Arc<Self>, peer: String, recv: RecvStream) -> BoxFuture {
-        let _ = peer;
+    /// A uni stream the peer opened on this channel, at `version`.
+    fn on_uni(self: Arc<Self>, peer: String, version: u8, recv: RecvStream) -> BoxFuture {
+        let _ = (peer, version);
         Box::pin(async move {
             refuse_uni(recv);
         })
@@ -69,9 +79,16 @@ impl Services {
         self.0.keys().copied()
     }
 
+    fn get(&self, ch: u8, version: u8) -> Option<Arc<dyn Service>> {
+        self.0
+            .get(&ch)
+            .filter(|s| s.versions().contains(&version))
+            .cloned()
+    }
+
     pub(crate) async fn route_bi(&self, peer: String, send: SendStream, mut recv: RecvStream) {
-        match timeout(PREFIX_TIMEOUT, read_prefix(&mut recv)).await {
-            Ok(Ok(ch)) if let Some(s) = self.0.get(&ch) => s.clone().on_bi(peer, send, recv).await,
+        match timeout(PREFIX_TIMEOUT, read_prefix_any(&mut recv)).await {
+            Ok(Ok((ch, v))) if let Some(s) = self.get(ch, v) => s.on_bi(peer, v, send, recv).await,
             other => {
                 debug!("refusing bi stream: {other:?}");
                 refuse_bi(send, recv).await;
@@ -80,8 +97,8 @@ impl Services {
     }
 
     pub(crate) async fn route_uni(&self, peer: String, mut recv: RecvStream) {
-        match timeout(PREFIX_TIMEOUT, read_prefix(&mut recv)).await {
-            Ok(Ok(ch)) if let Some(s) = self.0.get(&ch) => s.clone().on_uni(peer, recv).await,
+        match timeout(PREFIX_TIMEOUT, read_prefix_any(&mut recv)).await {
+            Ok(Ok((ch, v))) if let Some(s) = self.get(ch, v) => s.on_uni(peer, v, recv).await,
             other => {
                 debug!("refusing uni stream: {other:?}");
                 refuse_uni(recv);
@@ -97,16 +114,35 @@ impl Service for FileService {
     fn channel(&self) -> u8 {
         CH_FILE
     }
-    fn on_bi(self: Arc<Self>, _peer: String, send: SendStream, recv: RecvStream) -> BoxFuture {
+    fn versions(&self) -> &'static [u8] {
+        &[CHANNEL_VERSION, crate::file::manifest::VERSION]
+    }
+    fn on_bi(
+        self: Arc<Self>,
+        peer: String,
+        version: u8,
+        send: SendStream,
+        recv: RecvStream,
+    ) -> BoxFuture {
         Box::pin(async move {
-            if let Err(e) = self.0.clone().handle_control(send, recv).await {
+            let r = if version == CHANNEL_VERSION {
+                self.0.clone().handle_control(send, recv).await
+            } else {
+                self.0.clone().handle_manifest(peer, send, recv).await
+            };
+            if let Err(e) = r {
                 warn!("file control stream: {e:#}");
             }
         })
     }
-    fn on_uni(self: Arc<Self>, _peer: String, recv: RecvStream) -> BoxFuture {
+    fn on_uni(self: Arc<Self>, _peer: String, version: u8, recv: RecvStream) -> BoxFuture {
         Box::pin(async move {
-            if let Err(e) = self.0.clone().handle_data(recv).await {
+            let r = if version == CHANNEL_VERSION {
+                self.0.clone().handle_data(recv).await
+            } else {
+                self.0.clone().handle_manifest_data(recv).await
+            };
+            if let Err(e) = r {
                 warn!("file data stream: {e:#}");
             }
         })
@@ -122,7 +158,7 @@ impl Service for EventService {
     fn channel(&self) -> u8 {
         CH_EVENTS
     }
-    fn on_uni(self: Arc<Self>, peer: String, mut recv: RecvStream) -> BoxFuture {
+    fn on_uni(self: Arc<Self>, peer: String, _v: u8, mut recv: RecvStream) -> BoxFuture {
         Box::pin(async move {
             loop {
                 match read_msg::<_, Event>(&mut recv).await {
@@ -163,7 +199,13 @@ impl Service for ScreenService {
     fn channel(&self) -> u8 {
         CH_SCREEN
     }
-    fn on_bi(self: Arc<Self>, peer: String, send: SendStream, recv: RecvStream) -> BoxFuture {
+    fn on_bi(
+        self: Arc<Self>,
+        peer: String,
+        _v: u8,
+        send: SendStream,
+        recv: RecvStream,
+    ) -> BoxFuture {
         Box::pin(async move {
             (self.on_screen)(
                 peer,

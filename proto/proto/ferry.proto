@@ -337,3 +337,77 @@ message WifiNetwork { // Mac → phone: offer to add this network (the phone ask
 message Dnd { // both ways: Do Not Disturb turned on/off (phone → Mac), or please set it (Mac → phone)
   bool on = 1;
 }
+
+// --- File channel v2 (feature "file.manifest/1"; streams use channel version 2) ---
+// Control bi stream: S→R Manifest · R→S ManifestReply · R→S EntryResult per accepted entry
+// (as each is placed) · R→S BatchDone. Data uni streams: tag byte 1 + DataHeader, or tag byte 2
+// + PackHeader, then chunk frames: u32 big-endian length, bytes, 32-byte BLAKE3 of the chunk.
+message Manifest {
+  enum Origin {
+    USER = 0;
+    CONTINUE_ON = 1;
+    DRAG = 2;
+    CLIPBOARD = 3;
+    MIGRATE = 4;
+  }
+  bytes batch_id = 1; // 16 random bytes
+  repeated Entry entries = 2;
+  uint64 total_bytes = 3;
+  Origin origin = 4;
+}
+message Entry {
+  enum Kind {
+    FILE = 0;
+    CONTACTS_VCF = 1;
+    CALENDAR_ICS = 2;
+    PHOTO = 3;
+    VIDEO = 4;
+  }
+  uint32 index = 1;   // position in Manifest.entries
+  string folder = 2;  // "/"-separated, sanitised on receipt
+  string name = 3;
+  uint64 size = 4;
+  int64 mtime_unix_ms = 5;
+  bytes blake3 = 6;   // whole file; empty for streamed sources
+  Kind kind = 7;
+}
+message ManifestReply {
+  enum Refusal {
+    NONE = 0;
+    DECLINED = 1;  // the user said no
+    NO_SPACE = 2;  // not enough free space for what is left to send
+    LIMIT = 3;     // over this device's limits for the sender (files, bytes)
+    BUSY = 4;      // this batch is already being received
+  }
+  repeated EntryReply entries = 1; // same order as Manifest.entries
+  Refusal refusal = 2;
+}
+message EntryReply {
+  bool accepted = 1;
+  uint64 resume_offset = 2; // chunk-aligned: bytes already held and verified
+}
+message PackHeader {
+  bytes batch_id = 1;
+  repeated uint32 indices = 2; // one chunk frame each, in this order; small files from offset 0
+}
+message EntryResult {
+  enum ErrorCode {
+    NONE = 0;
+    NO_SPACE = 1;
+    DECLINED = 2;
+    HASH_MISMATCH = 3;
+    IO = 4;
+    NAME_REJECTED = 5;
+    LIMIT = 6;
+    CANCELLED = 7;
+  }
+  uint32 index = 1;
+  bool ok = 2;         // placed: the sender counts it delivered only now
+  ErrorCode error = 3;
+  string saved_as = 4; // final name after sanitising and clash numbering
+  string detail = 5;   // for logs and the end screen
+}
+message BatchDone {
+  uint32 ok = 1;
+  uint32 failed = 2;
+}

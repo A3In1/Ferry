@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 pub const CONTROL_V2: &str = "control.v2/1";
 /// One long-lived, ordered events stream per direction, prioritised over file data.
 pub const EVENTS_ORDERED: &str = "events.ordered/1";
-/// Later phases; listed so the table and tests know their names. Not spoken by this build.
+/// Manifest, verified chunks, packs and atomic placement (P2).
 pub const FILE_MANIFEST: &str = "file.manifest/1";
+/// Later phases; listed so the table and tests know their names. Not spoken by this build.
 pub const LINK_UPGRADE: &str = "link.upgrade/1";
 pub const PHONELINK: &str = "phonelink/1";
 pub const SCREEN_FSP2: &str = "screen.fsp2/1";
@@ -21,7 +22,7 @@ pub const MEDIA_CAMERA: &str = "media.camera/1";
 pub const MIGRATE: &str = "migrate/1";
 
 /// Features this build speaks, advertised in every Hello.
-pub const SUPPORTED: &[&str] = &[CONTROL_V2, EVENTS_ORDERED];
+pub const SUPPORTED: &[&str] = &[CONTROL_V2, EVENTS_ORDERED, FILE_MANIFEST];
 
 /// What both sides speak, sorted. Unknown strings are kept: a newer pair agrees on them.
 pub fn intersect(ours: &[String], theirs: &[String]) -> Vec<String> {

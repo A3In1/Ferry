@@ -26,12 +26,28 @@ pub async fn write_prefix<W: AsyncWrite + Unpin>(w: &mut W, channel: u8) -> Resu
 
 /// Returns the channel id; fails on an unknown channel version.
 pub async fn read_prefix<R: AsyncRead + Unpin>(r: &mut R) -> Result<u8> {
+    let (ch, v) = read_prefix_any(r).await?;
+    if v != CHANNEL_VERSION {
+        bail!("channel {ch:#04x}: unsupported version {v}");
+    }
+    Ok(ch)
+}
+
+/// (channel id, channel version), for routers that serve several versions of a channel.
+pub async fn read_prefix_any<R: AsyncRead + Unpin>(r: &mut R) -> Result<(u8, u8)> {
     let mut b = [0u8; 2];
     r.read_exact(&mut b).await.context("read stream prefix")?;
-    if b[1] != CHANNEL_VERSION {
-        bail!("channel {:#04x}: unsupported version {}", b[0], b[1]);
-    }
-    Ok(b[0])
+    Ok((b[0], b[1]))
+}
+
+/// [`write_prefix`] with an explicit channel version (file.manifest/1 streams use 2).
+pub async fn write_prefix_v<W: AsyncWrite + Unpin>(
+    w: &mut W,
+    channel: u8,
+    version: u8,
+) -> Result<()> {
+    w.write_all(&[channel, version]).await?;
+    Ok(())
 }
 
 pub async fn write_msg<W: AsyncWrite + Unpin, M: Message>(w: &mut W, m: &M) -> Result<()> {

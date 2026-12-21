@@ -935,6 +935,8 @@ pub struct FfiSendReport {
     pub files_sent: u32,
     pub bytes_sent: u64,
     pub elapsed_ms: u64,
+    /// Files the other device couldn't save, as "name: reason" (end screen).
+    pub failed: Vec<String>,
 }
 
 /// A transfer id as the app sees it: 32 hex chars (dashes ignored, so a UUID string works).
@@ -1207,7 +1209,23 @@ impl FerryNode {
             files_sent: r.files_sent,
             bytes_sent: r.bytes_sent,
             elapsed_ms: r.elapsed.as_millis() as u64,
+            failed: r
+                .failed
+                .into_iter()
+                .map(|(n, why)| format!("{n}: {why}"))
+                .collect(),
         })
+    }
+
+    /// Pauses (true) or continues (false) a send: paused, no new file starts and the other
+    /// device keeps what it has. False if no such send is running (or the peer is older).
+    pub fn pause_transfer(&self, transfer_id: String, paused: bool) -> Result<bool> {
+        Ok(self.node.pause_transfer(&parse_tid(&transfer_id)?, paused))
+    }
+
+    /// Per-device choice: accept files from `peer_id` without asking (true) or ask (false).
+    pub fn set_auto_accept(&self, peer_id: String, on: bool) {
+        self.node.files().set_auto_accept(&peer_id, on);
     }
 
     /// Phone side: listen for the Mac's USB bridge (127.0.0.1:47100 through adb forward).

@@ -186,6 +186,9 @@ pub struct SendReport {
     pub files_sent: u32,
     pub bytes_sent: u64, // bytes that crossed the network (excludes resumed prefixes)
     pub elapsed: std::time::Duration,
+    /// file.manifest/1: entries the receiver couldn't place, as (shown name, reason), for the
+    /// end screen. Empty with older peers, whose failures fail the whole send.
+    pub failed: Vec<(String, String)>,
 }
 
 pub const PARTIAL_DIR: &str = ".ferry-partial";
@@ -206,6 +209,8 @@ pub struct Receiver {
     state: Mutex<State>,
     parts_in_use: PartsInUse,
     cancels: Cancels,
+    /// file.manifest/1: limits, auto-accept peers, free space, download mark, live batches.
+    pub(crate) policy: manifest::Policy,
 }
 
 #[derive(Default)]
@@ -276,7 +281,37 @@ impl Receiver {
             state: Mutex::default(),
             parts_in_use: PartsInUse::default(),
             cancels: Cancels::default(),
+            policy: manifest::Policy::default(),
         })
+    }
+
+    /// Default limits for every sender, and overrides per sender (S2, T22).
+    pub fn set_limits(
+        &self,
+        default: manifest::Limits,
+        per_peer: HashMap<String, manifest::Limits>,
+    ) {
+        *self.policy.limits.lock().unwrap() = (default, per_peer);
+    }
+
+    /// Peers whose batches are accepted without asking (per-device auto-accept, T7).
+    pub fn set_auto_accept(&self, peer: &str, on: bool) {
+        let mut set = self.policy.auto_accept.lock().unwrap();
+        if on {
+            set.insert(peer.into());
+        } else {
+            set.remove(peer);
+        }
+    }
+
+    /// How free space is measured (tests simulate a full disk).
+    pub fn set_free_space(&self, f: manifest::FreeSpaceFn) {
+        *self.policy.free_space.lock().unwrap() = f;
+    }
+
+    /// The OS download mark for files placed from now on.
+    pub fn set_download_mark(&self, f: Option<manifest::MarkFn>) {
+        *self.policy.mark.lock().unwrap() = f;
     }
 
     /// Live transfers in both directions; pass to [`send_named`] so [`cancel`] finds sends too.
@@ -754,6 +789,7 @@ pub async fn send_named(
         files_sent,
         bytes_sent,
         elapsed: start.elapsed(),
+        failed: Vec::new(),
     })
 }
 
@@ -1101,6 +1137,8 @@ impl<'a> Progress<'a> {
         }
     }
 }
+
+pub mod manifest;
 
 #[cfg(test)]
 mod tests;

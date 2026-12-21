@@ -24,7 +24,7 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, TransportAddr};
 use tokio::time::timeout;
 use tracing::{debug, info, warn};
 
-use crate::capabilities::{self, CONTROL_V2, Capability, EVENTS_ORDERED, Side};
+use crate::capabilities::{self, CONTROL_V2, Capability, EVENTS_ORDERED, FILE_MANIFEST, Side};
 use crate::channel::{
     CH_CONTROL, CH_EVENTS, CH_SCREEN, read_msg, read_prefix, write_msg, write_prefix,
 };
@@ -241,6 +241,8 @@ pub struct Node {
     /// When the network last changed, and when each peer was last seen by any discovery.
     net_changed: Mutex<Instant>,
     seen: Mutex<HashMap<EndpointId, Instant>>,
+    /// Pause switches of live file.manifest/1 sends.
+    pauses: Mutex<HashMap<[u8; 16], tokio::sync::watch::Sender<bool>>>,
     #[cfg(feature = "mdns")]
     mdns: Mutex<Option<discovery::Mdns>>,
 }
@@ -338,6 +340,7 @@ impl Node {
             settings: Mutex::default(),
             net_changed: Mutex::new(Instant::now()),
             seen: Mutex::default(),
+            pauses: Mutex::default(),
             #[cfg(feature = "mdns")]
             mdns: Mutex::new(None),
         });
@@ -348,6 +351,7 @@ impl Node {
             warn!("save port: {e:#}");
         }
         tokio::spawn(reap_idle_sessions(Arc::downgrade(&node)));
+        tokio::spawn(clean_partials(Arc::downgrade(&node)));
 
         let n = node.clone();
         tokio::spawn(async move {
@@ -554,19 +558,67 @@ impl Node {
     ) -> Result<SendReport> {
         let id = self.trusted(peer_id)?;
         let tid = transfer_id.unwrap_or_else(rand::random);
-        let cancels = self.receiver.cancels();
         let conn = self.session(id).await?;
-        match file::send_named(&conn, files, tid, self.events.clone(), cancels).await {
+        match self.send_on(id, &conn, files, tid).await {
             // the cached session died under us (peer restarted): one retry on a fresh one
             Err(e)
                 if conn.close_reason().is_some()
                     && e.downcast_ref::<file::Cancelled>().is_none() =>
             {
                 let conn = self.session(id).await?;
-                file::send_named(&conn, files, tid, self.events.clone(), cancels).await
+                self.send_on(id, &conn, files, tid).await
             }
             r => r,
         }
+    }
+
+    /// file.manifest/1 when both speak it (folders, verified chunks, per-file results), else v1.
+    async fn send_on(
+        &self,
+        id: EndpointId,
+        conn: &Connection,
+        files: &[(PathBuf, Option<String>)],
+        tid: [u8; 16],
+    ) -> Result<SendReport> {
+        let cancels = self.receiver.cancels();
+        if self.shared(id, conn).is_some_and(|s| s.has(FILE_MANIFEST)) {
+            let pause = self
+                .pauses
+                .lock()
+                .unwrap()
+                .entry(tid)
+                .or_insert_with(|| tokio::sync::watch::channel(false).0)
+                .subscribe();
+            let r = file::manifest::send_batch(
+                conn,
+                files,
+                tid,
+                crate::proto::manifest::Origin::User,
+                self.events.clone(),
+                cancels,
+                Some(pause),
+            )
+            .await;
+            self.pauses.lock().unwrap().remove(&tid);
+            r
+        } else {
+            file::send_named(conn, files, tid, self.events.clone(), cancels).await
+        }
+    }
+
+    /// Pauses or continues a file.manifest/1 send: paused, no new file starts and partials stay
+    /// on the receiver. False if no such send is running.
+    pub fn pause_transfer(&self, transfer_id: &[u8; 16], paused: bool) -> bool {
+        let pauses = self.pauses.lock().unwrap();
+        pauses
+            .get(transfer_id)
+            .map(|tx| tx.send_replace(paused))
+            .is_some()
+    }
+
+    /// The receiving side of the file channel (limits, auto-accept, download mark, cleanup).
+    pub fn files(&self) -> &Arc<Receiver> {
+        &self.receiver
     }
 
     /// Cancels a live transfer in either direction (both sides then report it cancelled and
@@ -1233,6 +1285,23 @@ async fn reap_idle_sessions(node: std::sync::Weak<Node>) {
             }
         }
         seen = next;
+    }
+}
+
+/// Deletes partial files untouched for 7 days (T53), at start and then daily.
+async fn clean_partials(node: std::sync::Weak<Node>) {
+    loop {
+        let Some(n) = node.upgrade() else { return };
+        let rx = n.receiver.clone();
+        drop(n);
+        let gone =
+            tokio::task::spawn_blocking(move || rx.clean_partials(file::manifest::PARTIAL_MAX_AGE))
+                .await
+                .unwrap_or(0);
+        if gone > 0 {
+            info!("deleted {gone} partial files older than 7 days");
+        }
+        tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
     }
 }
 

@@ -827,8 +827,10 @@ name = "ferry-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "clap",
  "ferry-core",
+ "hex",
  "qrcode",
  "rand",
  "tempfile",
@@ -845,6 +847,7 @@ dependencies = [
  "ferry-proto",
  "hex",
  "iroh",
+ "libc",
  "mdns-sd",
  "prost",
  "rand",

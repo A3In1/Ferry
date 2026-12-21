@@ -20,6 +20,10 @@ rand = "0.10"
 hex = "0.4"
 mdns-sd = { version = "0.21", optional = true, default-features = false, features = ["async"] }
 
+[target.'cfg(unix)'.dependencies]
+# statvfs for the free-space check before accepting a batch (file.manifest/1)
+libc = "0.2"
+
 [features]
 # LAN presence via the mdns-sd crate (CLI and Mac app). Android uses NsdManager instead.
 mdns = ["dep:mdns-sd"]
