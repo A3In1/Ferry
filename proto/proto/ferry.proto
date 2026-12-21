@@ -194,6 +194,8 @@ message Event {
     Code code = 30;                    // P8.2: phone → computer, a one-time code from a text
     // 31 is kept for ContinueOn (spec); Link carries Continue on today
     PhoneLinkState phone_link = 32;    // P8.4: Windows → phone, Phone Link handles this computer
+    // 33 is kept for RemoteSession status (spec)
+    MigrateReport migrate_report = 34; // P12: old phone → new phone, what moved and what couldn't
   }
 }
 message NotifButton {
@@ -246,6 +248,22 @@ message Code {
 // computer (Phone Link does); files, clipboard, links and Continue on stay Ferry's.
 message PhoneLinkState {
   bool linked = 1;
+}
+message MigrateReport { // P12: the end (or a stop) of a new-phone run
+  repeated MigrateMoved moved = 1;
+  repeated MigrateSkipped skipped = 2;
+  bool finished = 3; // false = stopped early; starting again resumes
+}
+message MigrateMoved {
+  string category = 1; // photos | videos | contacts | calendars | files
+  uint64 count = 2;
+  uint64 bytes = 3;
+}
+message MigrateSkipped {
+  string what = 1;   // "Messages", "iCloud-only photos", ...
+  uint64 count = 2;  // 0 = not counted (a whole kind of data)
+  string reason = 3;
+  string route = 4;  // the official way to move it, if there is one
 }
 message NowPlaying { // phone → Mac; active = false clears it
   bool active = 1;

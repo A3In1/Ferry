@@ -685,6 +685,42 @@
       "message": "Event"
     },
     {
+      "case": "migrate_report",
+      "hex": "92028a010a1b0a0b63617465676f7279c2b7311082a094a58d1d1883a094a58d1d0a1b0a0b63617465676f7279c2b7311082a094a58d1d1883a094a58d1d12250a0777686174c2b7311082a094a58d1d1a09726561736f6ec2b7332208726f757465c2b73412250a0777686174c2b7311082a094a58d1d1a09726561736f6ec2b7332208726f757465c2b7341801",
+      "json": {
+        "migrateReport": {
+          "finished": true,
+          "moved": [
+            {
+              "bytes": "1000000000003",
+              "category": "category·1",
+              "count": "1000000000002"
+            },
+            {
+              "bytes": "1000000000003",
+              "category": "category·1",
+              "count": "1000000000002"
+            }
+          ],
+          "skipped": [
+            {
+              "count": "1000000000002",
+              "reason": "reason·3",
+              "route": "route·4",
+              "what": "what·1"
+            },
+            {
+              "count": "1000000000002",
+              "reason": "reason·3",
+              "route": "route·4",
+              "what": "what·1"
+            }
+          ]
+        }
+      },
+      "message": "Event"
+    },
+    {
       "hex": "0a076e616d65c2b7311082a094a58d1d1883d095ffbc312209666f6c646572c2b734",
       "json": {
         "folder": "folder·4",
@@ -881,6 +917,58 @@
         "cmd": "PREVIOUS"
       },
       "message": "MediaCommand"
+    },
+    {
+      "hex": "0a0b63617465676f7279c2b7311082a094a58d1d1883a094a58d1d",
+      "json": {
+        "bytes": "1000000000003",
+        "category": "category·1",
+        "count": "1000000000002"
+      },
+      "message": "MigrateMoved"
+    },
+    {
+      "hex": "0a1b0a0b63617465676f7279c2b7311082a094a58d1d1883a094a58d1d0a1b0a0b63617465676f7279c2b7311082a094a58d1d1883a094a58d1d12250a0777686174c2b7311082a094a58d1d1a09726561736f6ec2b7332208726f757465c2b73412250a0777686174c2b7311082a094a58d1d1a09726561736f6ec2b7332208726f757465c2b7341801",
+      "json": {
+        "finished": true,
+        "moved": [
+          {
+            "bytes": "1000000000003",
+            "category": "category·1",
+            "count": "1000000000002"
+          },
+          {
+            "bytes": "1000000000003",
+            "category": "category·1",
+            "count": "1000000000002"
+          }
+        ],
+        "skipped": [
+          {
+            "count": "1000000000002",
+            "reason": "reason·3",
+            "route": "route·4",
+            "what": "what·1"
+          },
+          {
+            "count": "1000000000002",
+            "reason": "reason·3",
+            "route": "route·4",
+            "what": "what·1"
+          }
+        ]
+      },
+      "message": "MigrateReport"
+    },
+    {
+      "hex": "0a0777686174c2b7311082a094a58d1d1a09726561736f6ec2b7332208726f757465c2b734",
+      "json": {
+        "count": "1000000000002",
+        "reason": "reason·3",
+        "route": "route·4",
+        "what": "what·1"
+      },
+      "message": "MigrateSkipped"
     },
     {
       "hex": "0a056964c2b73112087469746c65c2b7321801",

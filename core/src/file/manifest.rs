@@ -106,6 +106,8 @@ pub(crate) struct Policy {
     pub privates: Mutex<HashSet<String>>,
     /// Placements in flight (bounds memory held by packed files waiting for disk).
     pub placing: Arc<Semaphore>,
+    /// P12: new-phone mode, the old phone whose MIGRATE batches are accepted and imported.
+    pub migrate: Mutex<Option<crate::migrate::MigrateTarget>>,
 }
 
 impl Default for Policy {
@@ -118,6 +120,7 @@ impl Default for Policy {
             batches: Mutex::default(),
             privates: Mutex::default(),
             placing: Arc::new(Semaphore::new(64)),
+            migrate: Mutex::default(),
         }
     }
 }
@@ -379,17 +382,31 @@ impl Receiver {
         });
 
         let auto = self.policy.auto_accept.lock().unwrap().contains(&peer);
+        // P12: in new-phone mode for this phone, its MIGRATE batches need no answer, and content
+        // already imported (an earlier run, a duplicate) is skipped
+        let migrating = (Origin::try_from(m.origin) == Ok(Origin::Migrate))
+            .then(|| self.policy.migrate.lock().unwrap().clone())
+            .flatten()
+            .filter(|t| t.from == peer);
+        let in_migration = migrating.is_some();
         let this = self.clone();
         let offer = as_offer(&m);
+        let hashes: Vec<String> = m.entries.iter().map(|e| hex::encode(&e.blake3)).collect();
         let accepted = tokio::task::spawn_blocking(move || {
-            if auto {
+            if let Some(t) = migrating {
+                hashes
+                    .iter()
+                    .map(|h| h.is_empty() || !t.imported.contains(h))
+                    .collect()
+            } else if auto {
                 vec![true; offer.items.len()]
             } else {
                 (this.accept)(&offer)
             }
         })
         .await?;
-        if !accepted.iter().any(|&a| a) && !m.entries.is_empty() {
+        // a new-phone batch of nothing but duplicates still completes: they're already here
+        if !accepted.iter().any(|&a| a) && !m.entries.is_empty() && !in_migration {
             return self.refuse(&mut send, &recv, Refusal::Declined).await;
         }
 
@@ -776,6 +793,21 @@ impl Receiver {
                 {
                     self.drop_stale_copies(&content_key(e));
                 }
+                if batch.origin == Origin::Migrate
+                    && let Some(t) = self.policy.migrate.lock().unwrap().clone()
+                    && t.from == batch.peer
+                {
+                    let (path, hash) = (path.clone(), hex::encode(&e.blake3));
+                    let kind = crate::proto::entry::Kind::try_from(e.kind)
+                        .map(crate::migrate::Category::from_kind)
+                        .unwrap_or_else(|_| crate::migrate::Category::from_folder(&e.folder));
+                    let mtime = e.mtime_unix_ms;
+                    tokio::task::spawn_blocking(move || {
+                        if (t.import)(&path, kind, mtime) && !hash.is_empty() {
+                            let _ = t.imported.add([hash]);
+                        }
+                    });
+                }
                 if let Some(mark) = self.policy.mark.lock().unwrap().clone() {
                     mark(
                         &path,
@@ -1037,6 +1069,13 @@ pub async fn send_batch(
             return Err(Cancelled { by_peer: false }.into());
         }
     };
+    let mut ents = ents;
+    if origin == Origin::Migrate {
+        // P12: the category is the top folder (`photos/...`); the receiver imports by kind
+        for e in &mut ents {
+            e.kind = crate::migrate::Category::from_folder(&e.folder).kind() as i32;
+        }
+    }
     let total = ents.iter().fold(0u64, |a, e| a.saturating_add(e.size));
     (events)(FileEvent::Sending {
         transfer_id: id,

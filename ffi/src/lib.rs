@@ -397,6 +397,189 @@ impl ControlLink {
     }
 }
 
+/// P12: one category that moved.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiMigrateMoved {
+    /// photos | videos | contacts | calendars | files
+    pub category: String,
+    pub count: u64,
+    pub bytes: u64,
+}
+
+/// P12: something that couldn't move, and the official route for it ("" = none).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiMigrateSkipped {
+    pub what: String,
+    /// 0 = not counted (a whole kind of data, like messages)
+    pub count: u64,
+    pub reason: String,
+    pub route: String,
+}
+
+/// P12, old phone: one exported item. category: photos | videos | contacts | calendars | files.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiMigrateItem {
+    pub id: String,
+    pub category: String,
+    pub path: String,
+    pub name: String,
+}
+
+/// P12: what one chunk did.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiMigrateSent {
+    pub arrived: Vec<String>,
+    /// "id: reason" for items the new phone couldn't place
+    pub failed: Vec<String>,
+    pub bytes: u64,
+}
+
+/// P12, new phone: imports a placed file (MediaStore, ContactsContract, CalendarContract;
+/// PhotoKit, Contacts, EventKit) with its category and date (ms since 1970). False = failed.
+#[uniffi::export(foreign)]
+pub trait FfiMigrateImporter: Send + Sync {
+    fn import(&self, path: String, category: String, modified_ms: i64) -> bool;
+}
+
+/// P12: a label and a value (a phone number or email address); label: mobile, home, work, other.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiLabeled {
+    pub label: String,
+    pub value: String,
+}
+
+/// P12: a contact as both phones' stores keep it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiContact {
+    pub given: String,
+    pub family: String,
+    pub full: String,
+    pub phones: Vec<FfiLabeled>,
+    pub emails: Vec<FfiLabeled>,
+    pub org: String,
+    pub note: String,
+    /// YYYY-MM-DD, or --MM-DD without a year; "" = none
+    pub birthday: String,
+}
+
+/// P12: a calendar event (ms since 1970, UTC; all-day events at midnight UTC).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiCalEvent {
+    pub uid: String,
+    pub title: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub all_day: bool,
+    pub location: String,
+    pub notes: String,
+    /// "", DAILY, WEEKLY, MONTHLY, YEARLY
+    pub repeat: String,
+    pub calendar: String,
+}
+
+fn labeled(v: Vec<(String, String)>) -> Vec<FfiLabeled> {
+    v.into_iter()
+        .map(|(label, value)| FfiLabeled { label, value })
+        .collect()
+}
+
+fn pairs(v: Vec<FfiLabeled>) -> Vec<(String, String)> {
+    v.into_iter().map(|l| (l.label, l.value)).collect()
+}
+
+/// P12: contacts as one vCard 3.0 file (the old phone's export).
+#[uniffi::export]
+pub fn migrate_write_vcards(contacts: Vec<FfiContact>) -> String {
+    use ferry_core::migrate::cards::Contact;
+    let cs: Vec<Contact> = contacts
+        .into_iter()
+        .map(|c| Contact {
+            given: c.given,
+            family: c.family,
+            full: c.full,
+            phones: pairs(c.phones),
+            emails: pairs(c.emails),
+            org: c.org,
+            note: c.note,
+            birthday: c.birthday,
+        })
+        .collect();
+    ferry_core::migrate::cards::write_vcards(&cs)
+}
+
+/// P12: the contacts in a vCard file (the new phone's import).
+#[uniffi::export]
+pub fn migrate_read_vcards(text: String) -> Vec<FfiContact> {
+    ferry_core::migrate::cards::read_vcards(&text)
+        .into_iter()
+        .map(|c| FfiContact {
+            given: c.given,
+            family: c.family,
+            full: c.full,
+            phones: labeled(c.phones),
+            emails: labeled(c.emails),
+            org: c.org,
+            note: c.note,
+            birthday: c.birthday,
+        })
+        .collect()
+}
+
+/// P12: events as one iCalendar file.
+#[uniffi::export]
+pub fn migrate_write_ics(events: Vec<FfiCalEvent>) -> String {
+    use ferry_core::migrate::cards::CalEvent;
+    let es: Vec<CalEvent> = events
+        .into_iter()
+        .map(|e| CalEvent {
+            uid: e.uid,
+            title: e.title,
+            start_ms: e.start_ms,
+            end_ms: e.end_ms,
+            all_day: e.all_day,
+            location: e.location,
+            notes: e.notes,
+            repeat: e.repeat,
+            calendar: e.calendar,
+        })
+        .collect();
+    ferry_core::migrate::cards::write_ics(&es)
+}
+
+/// P12: the events in an iCalendar file.
+#[uniffi::export]
+pub fn migrate_read_ics(text: String) -> Vec<FfiCalEvent> {
+    ferry_core::migrate::cards::read_ics(&text)
+        .into_iter()
+        .map(|e| FfiCalEvent {
+            uid: e.uid,
+            title: e.title,
+            start_ms: e.start_ms,
+            end_ms: e.end_ms,
+            all_day: e.all_day,
+            location: e.location,
+            notes: e.notes,
+            repeat: e.repeat,
+            calendar: e.calendar,
+        })
+        .collect()
+}
+
+/// P12: the standard "can't move" lines for a run from `from` to `to` (platform names), for the
+/// report the old phone sends.
+#[uniffi::export]
+pub fn migrate_standard_skips(from: String, to: String) -> Vec<FfiMigrateSkipped> {
+    ferry_core::migrate::standard_skips(&from, &to)
+        .into_iter()
+        .map(|m| FfiMigrateSkipped {
+            what: m.what,
+            count: m.count,
+            reason: m.reason,
+            route: m.route,
+        })
+        .collect()
+}
+
 /// P11, phone: the app's camera (Camera2 + MediaCodec, AVCapture + VideoToolbox).
 #[uniffi::export(foreign)]
 pub trait FfiCameraSource: Send + Sync {
@@ -898,6 +1081,12 @@ pub enum FfiEvent {
     PhoneLinkState {
         linked: bool,
     },
+    /// P12: old phone → new phone, the end (or a stop) of a new-phone run.
+    MigrateReport {
+        moved: Vec<FfiMigrateMoved>,
+        skipped: Vec<FfiMigrateSkipped>,
+        finished: bool,
+    },
     Call {
         state: FfiCallState,
         number: String,
@@ -1223,6 +1412,24 @@ impl FfiEvent {
                 expire_s: c.expire_s,
             },
             Kind::PhoneLink(p) => Self::PhoneLinkState { linked: p.linked },
+            Kind::MigrateReport(r) => Self::MigrateReport {
+                moved: (r.moved.into_iter())
+                    .map(|m| FfiMigrateMoved {
+                        category: m.category,
+                        count: m.count,
+                        bytes: m.bytes,
+                    })
+                    .collect(),
+                skipped: (r.skipped.into_iter())
+                    .map(|m| FfiMigrateSkipped {
+                        what: m.what,
+                        count: m.count,
+                        reason: m.reason,
+                        route: m.route,
+                    })
+                    .collect(),
+                finished: r.finished,
+            },
         })
     }
 
@@ -1401,6 +1608,28 @@ impl FfiEvent {
                 expire_s,
             }),
             Self::PhoneLinkState { linked } => Kind::PhoneLink(proto::PhoneLinkState { linked }),
+            Self::MigrateReport {
+                moved,
+                skipped,
+                finished,
+            } => Kind::MigrateReport(proto::MigrateReport {
+                moved: (moved.into_iter())
+                    .map(|m| proto::MigrateMoved {
+                        category: m.category,
+                        count: m.count,
+                        bytes: m.bytes,
+                    })
+                    .collect(),
+                skipped: (skipped.into_iter())
+                    .map(|m| proto::MigrateSkipped {
+                        what: m.what,
+                        count: m.count,
+                        reason: m.reason,
+                        route: m.route,
+                    })
+                    .collect(),
+                finished,
+            }),
         };
         proto::Event { kind: Some(kind) }
     }
@@ -2122,6 +2351,60 @@ impl FerryNode {
         self.node.set_camera_source(source.map(|s| {
             Arc::new(CameraSourceAdapter(s)) as Arc<dyn ferry_core::camera::CameraSource>
         }));
+    }
+
+    /// P12, new phone: accept and import `from`'s new-phone batches (`None` ends the mode).
+    pub fn set_migrate_from(
+        &self,
+        from: Option<String>,
+        importer: Option<Arc<dyn FfiMigrateImporter>>,
+    ) -> Result<()> {
+        let import: ferry_core::migrate::ImportFn = match importer {
+            Some(i) => Arc::new(move |p: &std::path::Path, c, ms| {
+                i.import(p.to_string_lossy().into_owned(), c.name().to_string(), ms)
+            }),
+            None => Arc::new(|_: &std::path::Path, _, _| false),
+        };
+        Ok(self.node.set_migrate_from(from.as_deref(), import)?)
+    }
+
+    /// P12, old phone: which of `ids` haven't moved to `peer_id` yet (a stopped run resumes).
+    pub fn migrate_pending(&self, peer_id: String, ids: Vec<String>) -> Result<Vec<String>> {
+        Ok(self.node.migrate_pending(&peer_id, &ids)?)
+    }
+
+    /// P12, old phone: start over with `peer_id`.
+    pub fn migrate_reset(&self, peer_id: String) -> Result<()> {
+        Ok(self.node.migrate_reset(&peer_id)?)
+    }
+
+    /// P12, old phone: send one chunk of exported items; send the report with `send_event`
+    /// (FfiEvent::MigrateReport) at the end.
+    pub async fn send_migrate(
+        &self,
+        peer_id: String,
+        items: Vec<FfiMigrateItem>,
+    ) -> Result<FfiMigrateSent> {
+        let items: Vec<ferry_core::migrate::MigrateItem> = items
+            .into_iter()
+            .map(|i| ferry_core::migrate::MigrateItem {
+                id: i.id,
+                category: ferry_core::migrate::Category::from_name(&i.category)
+                    .unwrap_or(ferry_core::migrate::Category::Files),
+                path: i.path.into(),
+                name: i.name,
+            })
+            .collect();
+        let r = self.node.send_migrate(&peer_id, &items).await?;
+        Ok(FfiMigrateSent {
+            arrived: r.arrived,
+            failed: r
+                .failed
+                .into_iter()
+                .map(|(i, w)| format!("{i}: {w}"))
+                .collect(),
+            bytes: r.bytes,
+        })
     }
 
     /// P11, phone: the computers with Camera turned on (off by default).
