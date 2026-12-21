@@ -511,8 +511,65 @@ struct PairView: View {
     let close: () -> Void
     @State private var ticket: Result<String, Error>?
     @State private var copied = false
+    /// Typed-code pairing (T16): the 8 digits shown instead of the QR code.
+    @State private var showCode = false
+    @State private var code: String?
+    @State private var warning: String?
+    @State private var typing = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("", selection: $showCode) {
+                Text("QR Code").tag(false)
+                Text("8-Digit Code").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: showCode) { _, on in on ? newTypedCode() : model.node?.stopPairingCode() }
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            if showCode { codePanel } else { qrPanel }
+            HStack {
+                Button(showCode ? "New Code" : "New QR Code") { showCode ? newTypedCode() : newCode() }
+                Button("Enter a Code…") { typing = true }
+                Spacer()
+                Button("Done", action: close).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 530)
+        .background { Button("", action: close).keyboardShortcut(.cancelAction).opacity(0) } // Escape closes too
+        .sheet(isPresented: $typing) { TypeCodeView(model: model) { typing = false } }
+        .onAppear {
+            newCode()
+            model.onPairingNotice = { notice in
+                switch notice {
+                case .ticketReplaced(let t):
+                    ticket = .success(t)
+                    copied = false
+                    warning = "Several invalid pairing attempts reached this Mac, so it made a new QR code. The old one no longer works."
+                case .wrongCode(let attempts):
+                    warning = "A wrong code was typed (\(attempts) of 3). After 3 the code stops working."
+                case .codeBurnt:
+                    code = nil
+                    warning = "Three wrong codes were typed, so that code stopped working. If they weren't all yours, someone nearby tried to pair."
+                case .presenceChanged:
+                    break
+                }
+            }
+        }
+        .onDisappear {
+            model.onPairingNotice = { _ in }
+            // Nothing on screen = nothing anyone can pair with.
+            model.node?.stopPairingCode()
+            model.node?.cancelPairingTicket()
+            model.refreshPeers()
+        }
+    }
+
+    private var qrPanel: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 20) {
                 qr.frame(width: 220, height: 220)
@@ -529,7 +586,8 @@ struct PairView: View {
             DisclosureGroup("Can't scan the code?") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Copy the pairing link and paste it into Ferry on your phone (Paste pairing link instead). "
-                        + "Or plug the phone into this Mac with a USB cable and choose Pair over USB.")
+                        + "Or plug the phone into this Mac with a USB cable and choose Pair over USB. "
+                        + "Or choose 8-Digit Code above and type it on the other device.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Button(copied ? "Copied" : "Copy Pairing Link") {
@@ -544,17 +602,31 @@ struct PairView: View {
                 }
                 .padding(.top, 6)
             }
-            HStack {
-                Button("New Code") { newCode() }
-                Spacer()
-                Button("Done", action: close).keyboardShortcut(.defaultAction)
-            }
         }
-        .padding(20)
-        .frame(width: 530)
-        .background { Button("", action: close).keyboardShortcut(.cancelAction).opacity(0) } // Escape closes too
-        .onAppear(perform: newCode)
-        .onDisappear { model.refreshPeers() }
+    }
+
+    private var codePanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let code {
+                Text("\(code.prefix(4)) \(code.suffix(4))")
+                    .font(.system(size: 44, weight: .bold, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                    .frame(maxWidth: .infinity)
+            } else {
+                Text("No code is showing.").foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            }
+            step(1, "On the other device, choose Type a Code.")
+            step(2, "Pick “\(model.node?.deviceName() ?? "this Mac")” and type these 8 digits.")
+            Text("For devices that can't scan a QR code. Both devices must be on the same Wi-Fi. The code works once, "
+                + "for 10 minutes, and stops after 3 wrong tries.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func newTypedCode() {
+        code = model.node?.startPairingCode()
+        warning = nil
     }
 
     @ViewBuilder private var qr: some View {
@@ -585,6 +657,7 @@ struct PairView: View {
     private func newCode() {
         ticket = model.newTicket()
         copied = false
+        warning = nil
         if case .failure(let e) = ticket { logger.error("pairing ticket: \(e, privacy: .public)") }
     }
 
@@ -596,5 +669,86 @@ struct PairView: View {
               let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
         // 1 px per module; `.interpolation(.none)` scales it up without blurring.
         return NSImage(cgImage: cg, size: out.extent.size)
+    }
+}
+
+/// Typed-code pairing, typing side (T16): pick a device that shows a code, type its digits.
+struct TypeCodeView: View {
+    let model: AppModel
+    let close: () -> Void
+    @State private var devices: [FfiPairingDevice] = []
+    @State private var picked: String?
+    @State private var text = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    private var target: FfiPairingDevice? {
+        devices.first { $0.id == picked } ?? (devices.count == 1 ? devices[0] : nil)
+    }
+
+    private var digits: String? {
+        let d = text.filter { !$0.isWhitespace && $0 != "-" }
+        return d.count == 8 && d.allSatisfy(\.isASCII) && d.allSatisfy(\.isNumber) ? d : nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Type a Pairing Code").font(.headline)
+            Text("On the other device, choose to show an 8-digit code.").font(.callout).foregroundStyle(.secondary)
+            if devices.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for devices showing a code on this network…")
+                }
+            } else {
+                Picker("Device", selection: Binding(get: { target?.id }, set: { picked = $0 })) {
+                    ForEach(devices, id: \.id) { d in Text(d.name).tag(Optional(d.id)) }
+                }
+            }
+            TextField("Code", text: $text)
+                .font(.system(.title2, design: .monospaced))
+                .disabled(busy)
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: close).disabled(busy)
+                Button("Pair", action: pair).keyboardShortcut(.defaultAction).disabled(busy || digits == nil || target == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .task {
+            while !Task.isCancelled {
+                devices = model.node?.pairingDevices() ?? []
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func pair() {
+        guard let node = model.node, let t = target, let c = digits else { return }
+        busy = true
+        error = nil
+        Task {
+            do {
+                let peer = try await node.pairWithCode(peerId: t.id, addrs: t.addrs, code: c)
+                model.refreshPeers()
+                model.onPaired(peer.name)
+                close()
+            } catch FerryError.WrongCode {
+                error = "That code is wrong. Check the digits and try again."
+                text = ""
+            } catch FerryError.CodeBurnt {
+                error = "Three wrong codes were typed, so that code stopped working. If they weren't all yours, someone "
+                    + "nearby tried to pair. Show a new code on \(t.name)."
+                text = ""
+            } catch {
+                logger.error("code pairing failed: \(error, privacy: .public)")
+                self.error = "Couldn't pair with \(t.name). Check that it still shows the code and is on this Wi-Fi."
+            }
+            busy = false
+        }
     }
 }

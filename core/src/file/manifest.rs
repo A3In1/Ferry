@@ -175,8 +175,42 @@ async fn write_chunk(s: &mut SendStream, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Everything about a received manifest that doesn't need the disk: (batch id, total bytes).
+pub(crate) fn check_manifest(m: &Manifest) -> Result<([u8; 16], u64)> {
+    let id = transfer_id(&m.batch_id)?;
+    ensure!(
+        m.entries.len() <= MAX_ENTRIES,
+        "manifest has {} entries",
+        m.entries.len()
+    );
+    for (i, e) in m.entries.iter().enumerate() {
+        ensure!(e.index as usize == i, "entry {i} has index {}", e.index);
+        ensure!(
+            e.name.len() <= MAX_NAME_LEN && e.folder.len() <= MAX_NAME_LEN,
+            "name too long"
+        );
+        ensure!(
+            e.blake3.is_empty() || e.blake3.len() == 32,
+            "bad hash length"
+        );
+    }
+    let total = m.entries.iter().fold(0u64, |a, e| a.saturating_add(e.size));
+    Ok((id, total))
+}
+
+/// Where a received entry would land, relative to the download folder (fuzzing checks it).
+#[cfg(feature = "fuzzing")]
+pub(crate) fn relative_dest(e: &Entry) -> std::path::PathBuf {
+    let mut p = std::path::PathBuf::new();
+    for part in sanitize::folder(&e.folder) {
+        p.push(part);
+    }
+    p.push(sanitize::file_name(&e.name));
+    p
+}
+
 /// Reads one frame into `buf` (at most `max` bytes) and checks its hash; returns its length.
-async fn read_chunk<R: tokio::io::AsyncRead + Unpin>(
+pub(crate) async fn read_chunk<R: tokio::io::AsyncRead + Unpin>(
     r: &mut R,
     buf: &mut Vec<u8>,
     max: u64,
@@ -320,24 +354,7 @@ impl Receiver {
         mut recv: RecvStream,
     ) -> Result<()> {
         let m: Manifest = read_msg(&mut recv).await.context("read manifest")?;
-        let id = transfer_id(&m.batch_id)?;
-        ensure!(
-            m.entries.len() <= MAX_ENTRIES,
-            "manifest has {} entries",
-            m.entries.len()
-        );
-        for (i, e) in m.entries.iter().enumerate() {
-            ensure!(e.index as usize == i, "entry {i} has index {}", e.index);
-            ensure!(
-                e.name.len() <= MAX_NAME_LEN && e.folder.len() <= MAX_NAME_LEN,
-                "name too long"
-            );
-            ensure!(
-                e.blake3.is_empty() || e.blake3.len() == 32,
-                "bad hash length"
-            );
-        }
-        let total = m.entries.iter().fold(0u64, |a, e| a.saturating_add(e.size));
+        let (id, total) = check_manifest(&m)?;
 
         // Limits first: no prompt for a batch this device would refuse anyway.
         let limits = {

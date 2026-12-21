@@ -1,0 +1,47 @@
+name: Fuzz
+
+# P3.6 exit check: every target 1 h a night without a crash. A crash fails the run and
+# uploads the input that caused it (reproduce with `cargo +nightly fuzz run <target> <file>`).
+on:
+  schedule:
+    - cron: "17 21 * * *" # 02:47 in India
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "3600"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [hello, framed, manifest, chunks, event, bridge, pairing]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Fuzz
+        working-directory: fuzz
+        run: cargo +nightly fuzz run -O ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || '3600' }} -rss_limit_mb=2048
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}

@@ -65,6 +65,11 @@ final class Bluetooth: NSObject, CBPeripheralManagerDelegate, @unchecked Sendabl
         logger.info("Bluetooth stopped")
     }
 
+    /// Presence was rekeyed (a device was forgotten): advertise the new UUID now.
+    func readvertise() {
+        queue.async { [self] in advertise() }
+    }
+
     /// (Re)starts advertising when the presence UUID changed (or after power-on).
     private func advertise() {
         guard let manager, manager.state == .poweredOn else { return }

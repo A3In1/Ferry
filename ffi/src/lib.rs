@@ -20,6 +20,11 @@ pub enum FerryError {
     Cancelled {
         by_peer: bool,
     },
+    /// Typed-code pairing: the code was wrong; the other device still shows it.
+    WrongCode,
+    /// Typed-code pairing: three wrong codes, so the other device dropped it. Warn that
+    /// someone may have tried to pair, and ask for a new code.
+    CodeBurnt,
 }
 
 impl std::fmt::Display for FerryError {
@@ -29,6 +34,8 @@ impl std::fmt::Display for FerryError {
             Self::Cancelled { by_peer } => {
                 write!(f, "{}", ferry_core::file::Cancelled { by_peer: *by_peer })
             }
+            Self::WrongCode => write!(f, "{}", ferry_core::pairing::WrongCode),
+            Self::CodeBurnt => write!(f, "{}", ferry_core::pairing::CodeBurnt),
         }
     }
 }
@@ -40,9 +47,21 @@ impl From<anyhow::Error> for FerryError {
         if let Some(c) = e.downcast_ref::<ferry_core::file::Cancelled>() {
             return Self::Cancelled { by_peer: c.by_peer };
         }
+        if e.is::<ferry_core::pairing::WrongCode>() {
+            return Self::WrongCode;
+        }
+        if e.is::<ferry_core::pairing::CodeBurnt>() {
+            return Self::CodeBurnt;
+        }
         Self::Failed {
             reason: format!("{e:#}"),
         }
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for FerryError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::msg(e.reason)
     }
 }
 
@@ -67,6 +86,74 @@ pub trait FerryDelegate: Send + Sync {
     fn on_event(&self, peer_id: String, event: FfiEvent);
     /// Phone: a paired Mac opened a screen stream (docs/screen-protocol.md).
     fn on_screen_stream(&self, peer_id: String, stream: Arc<ScreenStream>);
+    /// Something to show or act on that no call asked for (P3).
+    fn on_notice(&self, notice: FfiNotice);
+}
+
+/// Unprompted news for the app (see `ferry_core::node::Notice`).
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FfiNotice {
+    /// Ten invalid pairing attempts: show this ticket's QR instead of the old one.
+    TicketReplaced { ticket: String },
+    /// Someone typed a wrong pairing code (`attempts` of 3).
+    WrongCode { attempts: u32 },
+    /// Three wrong codes: the code no longer works. Warn that someone may have tried.
+    CodeBurnt,
+    /// This device's presence changed (after forgetting a device): re-advertise now,
+    /// re-reading `presence_txt` and `presence_ble_uuid`.
+    PresenceChanged,
+}
+
+impl From<ferry_core::node::Notice> for FfiNotice {
+    fn from(n: ferry_core::node::Notice) -> Self {
+        use ferry_core::node::Notice as N;
+        match n {
+            N::TicketReplaced { ticket } => Self::TicketReplaced { ticket },
+            N::WrongCode { attempts } => Self::WrongCode { attempts },
+            N::CodeBurnt => Self::CodeBurnt,
+            N::PresenceChanged => Self::PresenceChanged,
+        }
+    }
+}
+
+/// The app's key store (S3, T20): Keychain on Apple devices, Android Keystore on Android.
+/// Entries are 32-byte keys under short ASCII names (`identity`, `presence`,
+/// `peer.<device id>.presence`). `get` of a missing entry returns null/nil; `delete` of a
+/// missing entry succeeds. Never sync these off the device. Called from Rust worker threads.
+#[uniffi::export(foreign)]
+pub trait FfiKeyStore: Send + Sync {
+    fn get(&self, name: String) -> Result<Option<Vec<u8>>>;
+    fn put(&self, name: String, value: Vec<u8>) -> Result<()>;
+    fn delete(&self, name: String) -> Result<()>;
+}
+
+struct AppKeys(Arc<dyn FfiKeyStore>);
+
+impl ferry_core::keystore::KeyStore for AppKeys {
+    fn get(&self, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        self.0
+            .get(name.into())
+            .map_err(|e| anyhow::anyhow!("key store: {e}"))
+    }
+    fn put(&self, name: &str, value: &[u8]) -> anyhow::Result<()> {
+        self.0
+            .put(name.into(), value.to_vec())
+            .map_err(|e| anyhow::anyhow!("key store: {e}"))
+    }
+    fn delete(&self, name: &str) -> anyhow::Result<()> {
+        self.0
+            .delete(name.into())
+            .map_err(|e| anyhow::anyhow!("key store: {e}"))
+    }
+}
+
+/// A device showing a typed pairing code nearby.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPairingDevice {
+    pub id: String,
+    pub name: String,
+    /// "ip:port"; may be empty when found by a record without addresses
+    pub addrs: Vec<String>,
 }
 
 /// One FSP1 byte pipe (docs/screen-protocol.md) over a QUIC bi stream.
@@ -964,11 +1051,14 @@ pub struct FerryNode {
 #[uniffi::export(async_runtime = "tokio")]
 impl FerryNode {
     #[uniffi::constructor]
+    /// `key_store`: where keys live (P3). With one, pre-P3 key files in `data_dir` are moved
+    /// into it on the first start and deleted; without one they stay 0600 files there.
     pub async fn start(
         data_dir: String,
         device_name: String,
         download_dir: String,
         delegate: Arc<dyn FerryDelegate>,
+        key_store: Option<Arc<dyn FfiKeyStore>>,
     ) -> Result<Arc<Self>> {
         let d = delegate.clone();
         let events: EventSink = Arc::new(move |e| d.on_file_event(e.into()));
@@ -994,6 +1084,12 @@ impl FerryNode {
                 })
             },
             device: Default::default(),
+            key_store: key_store
+                .map(|k| Arc::new(AppKeys(k)) as Arc<dyn ferry_core::keystore::KeyStore>),
+            notices: {
+                let d = delegate.clone();
+                Arc::new(move |n| d.on_notice(n.into()))
+            },
         })
         .await?;
         Ok(Arc::new(Self { node, delegate }))
@@ -1015,6 +1111,73 @@ impl FerryNode {
             .pair_with_ticket(&ticket, confirm_fn(self.delegate.clone()))
             .await?;
         Ok(peer.into())
+    }
+
+    /// The pairing screen closed: the ticket stops working at once.
+    pub fn cancel_pairing_ticket(&self) {
+        self.node.cancel_pairing_ticket();
+    }
+
+    /// Typed-code pairing, showing side: 8 digits to show, valid 10 minutes, single use.
+    /// Advertise `pairing_txt()` (Bonjour / NsdManager) while it is shown.
+    pub fn start_pairing_code(&self) -> String {
+        self.node.start_pairing_code()
+    }
+
+    pub fn stop_pairing_code(&self) {
+        self.node.stop_pairing_code();
+    }
+
+    pub fn pairing_code_live(&self) -> bool {
+        self.node.pairing_code_live()
+    }
+
+    /// TXT record of the pairing-mode advert (v=1, p=1, id, name; no part of the code).
+    pub fn pairing_txt(&self) -> Vec<FfiTxt> {
+        self.node
+            .pairing_txt()
+            .into_iter()
+            .map(|(key, value)| FfiTxt { key, value })
+            .collect()
+    }
+
+    /// A natively discovered TXT record, if it is a pairing-mode advert (addrs left empty).
+    pub fn parse_pairing_txt(&self, txt: Vec<FfiTxt>) -> Option<FfiPairingDevice> {
+        let get = |k: &str| txt.iter().find(|t| t.key == k).map(|t| t.value.as_str());
+        let (id, name) = ferry_core::discovery::parse_pairing_txt(get)?;
+        (id.to_z32() != self.node.device_id()).then(|| FfiPairingDevice {
+            id: id.to_z32(),
+            name,
+            addrs: Vec::new(),
+        })
+    }
+
+    /// Devices the core's own mDNS saw in pairing mode (Mac); Android lists them natively.
+    pub fn pairing_devices(&self) -> Vec<FfiPairingDevice> {
+        self.node
+            .pairing_devices()
+            .into_iter()
+            .map(|d| FfiPairingDevice {
+                id: d.id,
+                name: d.name,
+                addrs: d.addrs.iter().map(ToString::to_string).collect(),
+            })
+            .collect()
+    }
+
+    /// Typed-code pairing, typing side. Errors `WrongCode` / `CodeBurnt` for the UI.
+    pub async fn pair_with_code(
+        &self,
+        peer_id: String,
+        addrs: Vec<String>,
+        code: String,
+    ) -> Result<FfiPeer> {
+        let addrs: Vec<SocketAddr> = addrs.iter().filter_map(|a| a.parse().ok()).collect();
+        Ok(self
+            .node
+            .pair_with_code(&peer_id, addrs, &code)
+            .await?
+            .into())
     }
 
     pub fn peers(&self) -> Vec<FfiPeer> {

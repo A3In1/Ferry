@@ -17,8 +17,29 @@ class TicketsTest {
         assertNull(Tickets.extract("ferry://other?v=1"))
     }
 
+    /** S5: the name shown before pairing from a link; display only, never trusted. */
+    @Test
+    fun linkTargets() {
+        assertEquals("Vara's MacBook Pro & co/ü", Tickets.target("ferry://pair?v=1&id=x&s=00&n=Vara%27s%20MacBook%20Pro%20%26%20co%2F%C3%BC&a="))
+        assertEquals("Mac", Tickets.target("ferry://pair?v=1&id=x&n=M%0Aac"))
+        assertNull(Tickets.target("ferry://pair?v=1&id=x"))
+        assertNull(Tickets.target("ferry://pair?v=1&n=%G1"))
+        assertNull(Tickets.target("ferry://pair?v=1&n=%F"))
+        assertNull(Tickets.target("ferry://pair?v=1&n="))
+    }
+
+    @Test
+    fun typedCodes() {
+        assertEquals("12345678", Tickets.code(" 1234 5678 "))
+        assertEquals("12345678", Tickets.code("1234-5678"))
+        assertNull(Tickets.code("1234567"))
+        assertNull(Tickets.code("123456789"))
+        assertNull(Tickets.code("1234567a"))
+    }
+
     @Test
     fun friendlyErrors() {
+        assertTrue(Errors.friendly("the other device rejected the ticket (expired, already used, or not current)").startsWith("That QR code has expired"))
         assertEquals("Pairing was declined on your Mac.", Errors.friendly("reason=pairing declined on the other device"))
         assertTrue(Errors.friendly("reason=connect to the other device: timed out").startsWith("Couldn't reach your Mac"))
         assertTrue(Errors.friendly("pairing attempt with an invalid, expired or used ticket").startsWith("That QR code has expired"))

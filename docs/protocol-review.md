@@ -63,6 +63,14 @@ side MACs this connection's TLS exporter with the ticket secret, so proofs can't
   cost usability for no real gain. Keep.
 - **Ticket TTL:** 10 minutes is generous but harmless since the ticket is single use and replaced
   by the next one.
+- **Burning (S1, done in P3):** the ticket used to be spent by *any* attempt, so a stranger on the
+  Wi-Fi could spoil a pairing by sending junk first. Now only a valid proof spends it; invalid ones
+  are counted, and after 10 the shower makes a new ticket and the app shows it.
+- **Typed code (done in P3, `ferry/pair/2`):** for devices without a camera, 8 digits with SPAKE2
+  inside the TLS session and a key-confirmation MAC bound to the exporter. One guess per
+  connection, three wrong guesses burn the code (an attacker gets 3 tries at 1 in 10^8).
+- **Stream bridge (done in P3):** the hello is signed (`FRY2`), with a time window and a nonce, so
+  a nearby device can't claim a paired device's key to cut its bridge or replay an old hello.
 
 ## Session and message framing
 
