@@ -172,12 +172,20 @@ class FerryService : Service() {
         super.onDestroy()
     }
 
+    /** Re-advertise presence with the node's current key (after a forget, S6). Main thread. */
+    fun readvertise() {
+        val node = Ferry.node.value ?: return
+        presence?.stop()
+        presence = NsdPresence(this, node).also { it.start(Ferry.scope) }
+    }
+
     private suspend fun run() {
         Ferry.shutdownJob?.join()
         Ferry.status.value = STARTING
         val data = File(filesDir, "ferry").apply { mkdirs() }
         val incoming = Ferry.incomingDir(this).apply { mkdirs() }
-        val node = catching { FerryNode.start(data.path, deviceName(), incoming.path, Bridge(applicationContext)) }.getOrElse { e ->
+        // Keys in Android Keystore (S3); the first start moves the old key files there.
+        val node = catching { FerryNode.start(data.path, deviceName(), incoming.path, Bridge(applicationContext), Keys.store(applicationContext)) }.getOrElse { e ->
             Log.e(TAG, "node start failed", e)
             Ferry.status.value = FAILED + "Close Ferry and open it again. If it keeps happening, restart the phone. (${e.text().removePrefix("reason=")})"
             return

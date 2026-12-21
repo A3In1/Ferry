@@ -168,6 +168,14 @@
       "message": "Control"
     },
     {
+      "case": "presence_key",
+      "hex": "3a0407070707",
+      "json": {
+        "presenceKey": "BwcHBw=="
+      },
+      "message": "Control"
+    },
+    {
       "hex": "0a040101010110661883a094a58d1d",
       "json": {
         "index": 102,
@@ -660,7 +668,7 @@
       "message": "FsListRequest"
     },
     {
-      "hex": "0865120e6465766963655f6e616d65c2b7321a02676722086164647273c2b73422086164647273c2b7342a0b6665617475726573c2b7352a0b6665617475726573c2b735320b706c6174666f726dc2b7363a0d6f735f76657273696f6ec2b73742120a0206061204020202021a02676720012801",
+      "hex": "0865120e6465766963655f6e616d65c2b7321a02676722086164647273c2b73422086164647273c2b7342a0b6665617475726573c2b7352a0b6665617475726573c2b735320b706c6174666f726dc2b7363a0d6f735f76657273696f6ec2b73742120a0206061204020202021a026767200128014a0409090909",
       "json": {
         "addrs": [
           "addrs·4",
@@ -690,6 +698,7 @@
         },
         "osVersion": "os_version·7",
         "platform": "platform·6",
+        "presenceKey": "CQkJCQ==",
         "protocolVersion": 101
       },
       "message": "Hello"
@@ -920,6 +929,13 @@
         "proof": "AgICAg=="
       },
       "message": "PairHello"
+    },
+    {
+      "hex": "0a0401010101",
+      "json": {
+        "spake2": "AQEBAQ=="
+      },
+      "message": "PakeMsg"
     },
     {
       "hex": "080110011801",

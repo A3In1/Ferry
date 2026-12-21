@@ -16,6 +16,9 @@ message Hello {
   string platform = 6;   // android | ios | ipados | macos | windows | linux
   string os_version = 7; // shown in the device list; never used to decide behaviour
   LinkInfo link = 8;
+  // P3. The sender's current presence key (32 bytes). It changes after the sender forgets any
+  // device (S6, T19), so the devices still paired learn the new one on their next session.
+  bytes presence_key = 9;
 }
 
 enum Radio {
@@ -48,6 +51,7 @@ message Control {
     UpgradeResult upgrade_result = 4;
     UpgradeClose upgrade_close = 5;
     PeerSettings settings = 6;
+    bytes presence_key = 7; // P3: the sender rekeyed its presence (see Hello.presence_key)
   }
 }
 
@@ -100,6 +104,16 @@ message PairHello {
 }
 message PairConfirm {
   bool accepted = 1; // user confirmed the 6-digit code
+}
+
+// --- Pairing with a typed 8-digit code (ALPN "ferry/pair/2", P3) ---
+// Typing side → showing side PakeMsg, then showing side → typing side PakeMsg (SPAKE2 over
+// Ed25519, password = the 8 digits, identities = both endpoint ids). Then PairHello both ways
+// (typing side first) with proof = BLAKE3-keyed(SPAKE2 key, TLS exporter "ferry pake confirm"
+// || role), role "typer" or "shower", and PairConfirm both ways. One guess per connection;
+// three wrong guesses burn the code.
+message PakeMsg {
+  bytes spake2 = 1;
 }
 
 // --- File channel ---

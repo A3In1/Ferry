@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use ferry_core::file::FileEvent;
-use ferry_core::node::{ConfirmFn, Node, NodeConfig, PairingPrompt};
+use ferry_core::keystore::{self, FileKeyStore, KeyStore};
+use ferry_core::node::{ConfirmFn, Node, NodeConfig, Notice, PairingPrompt};
 use ferry_core::proto::Event;
 use ferry_core::{identity, trust::TrustStore};
 
@@ -47,6 +48,21 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         yes: bool,
+    },
+    /// Show an 8-digit pairing code for a device without a camera, then keep listening
+    PairCode {
+        #[arg(long, default_value = RECEIVED)]
+        dir: PathBuf,
+    },
+    /// Pair by typing the code another device shows (`pair-code` there)
+    PairType {
+        code: String,
+        /// Which device (id or name) [default: the only one in pairing mode nearby]
+        #[arg(long)]
+        peer: Option<String>,
+        /// Its address (ip:port), where mDNS doesn't reach; needs --peer as an id
+        #[arg(long)]
+        addr: Vec<std::net::SocketAddr>,
     },
     /// Pair with the device that shows <ticket>
     Pair {
@@ -145,7 +161,7 @@ async fn main() -> Result<()> {
             println!("{}  {name}", id.secret_key.public().to_z32());
         }
         Cmd::Peers => {
-            let store = TrustStore::load(&data_dir)?;
+            let store = TrustStore::load(&data_dir, file_keys(&data_dir))?;
             if store.list().is_empty() {
                 println!("no paired devices");
             }
@@ -154,12 +170,49 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Forget { id } => {
-            let mut store = TrustStore::load(&data_dir)?;
+            let keys = file_keys(&data_dir);
+            let mut store = TrustStore::load(&data_dir, keys.clone())?;
             let id = identity::parse_device_id(&id)?.to_z32();
             if !store.remove(&id)? {
                 bail!("not a paired device: {id}");
             }
+            // S6: the forgotten device knew our presence key; devices still paired get the new
+            // one in their next session's Hello
+            keys.put(keystore::PRESENCE_KEY, &rand_key())?;
             println!("forgot {id}");
+        }
+        Cmd::PairCode { dir } => {
+            std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+            let node = start(&data_dir, &name, dir, false).await?;
+            let code = node.start_pairing_code();
+            println!(
+                "Pairing code (one use, valid 10 min): {} {}\nType it on the other device: ferry pair-type {code}",
+                &code[..4],
+                &code[4..]
+            );
+            let before = node.peers();
+            loop {
+                if let Some(p) = node.peers().into_iter().find(|p| !before.contains(p)) {
+                    println!("paired with {} ({})", p.name, p.id);
+                    break;
+                }
+                if !node.pairing_code_live() {
+                    println!("the code is no longer valid");
+                    break;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                    _ = tokio::signal::ctrl_c() => break,
+                }
+            }
+            node.shutdown().await;
+        }
+        Cmd::PairType { code, peer, addr } => {
+            let node = start(&data_dir, &name, PathBuf::from(RECEIVED), false).await?;
+            let res = pair_type(&node, &code, peer, addr).await;
+            node.shutdown().await;
+            let p = res?;
+            println!("paired with {} ({})", p.name, p.id);
         }
         Cmd::Listen { dir, yes } => listen(&data_dir, &name, dir, yes, false, Usb::Off).await?,
         Cmd::PairShow { dir, yes } => listen(&data_dir, &name, dir, yes, true, Usb::Off).await?,
@@ -206,8 +259,69 @@ async fn start(data_dir: &Path, name: &str, download_dir: PathBuf, yes: bool) ->
         on_screen: Arc::new(|_, _| {}),
         on_event: Arc::new(|peer, ev| println!("event from {}: {:?}", &peer[..10], ev.kind)),
         device: Default::default(),
+        key_store: None,
+        notices: Arc::new(print_notice),
     })
     .await
+}
+
+fn file_keys(data_dir: &Path) -> Arc<dyn KeyStore> {
+    Arc::new(FileKeyStore::new(data_dir))
+}
+
+fn rand_key() -> [u8; 32] {
+    rand::random()
+}
+
+fn print_notice(n: Notice) {
+    match n {
+        Notice::TicketReplaced { ticket } => {
+            println!(
+                "\nToo many invalid pairing attempts: this ticket replaces the old one:\n{ticket}\n"
+            );
+        }
+        Notice::WrongCode { attempts } => {
+            println!("someone typed a wrong pairing code ({attempts} of 3)");
+        }
+        Notice::CodeBurnt => println!(
+            "three wrong pairing codes were typed: the code no longer works. If that wasn't you, \
+             someone nearby tried to pair"
+        ),
+        Notice::PresenceChanged => {}
+    }
+}
+
+async fn pair_type(
+    node: &Arc<Node>,
+    code: &str,
+    peer: Option<String>,
+    addrs: Vec<std::net::SocketAddr>,
+) -> Result<ferry_core::trust::TrustedPeer> {
+    if !addrs.is_empty() {
+        let id = peer.context("--addr needs --peer <device id>")?;
+        return node.pair_with_code(&id, addrs, code).await;
+    }
+    // wait for mDNS to list devices in pairing mode
+    let t0 = Instant::now();
+    loop {
+        let devs = node.pairing_devices();
+        let pick: Vec<_> = devs
+            .iter()
+            .filter(|d| peer.as_ref().is_none_or(|p| d.id == *p || d.name == *p))
+            .collect();
+        match pick.as_slice() {
+            [d] => return node.pair_with_code(&d.id, d.addrs.clone(), code).await,
+            [] if t0.elapsed() < Duration::from_secs(8) => {}
+            [] => bail!("no device nearby is showing a pairing code"),
+            many => {
+                for d in many {
+                    println!("{}  {}", d.id, d.name);
+                }
+                bail!("several devices are showing a code: choose one with --peer");
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 async fn listen(

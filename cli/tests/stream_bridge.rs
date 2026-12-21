@@ -33,11 +33,21 @@ async fn pair_and_events_over_byte_stream_only() {
         node(root.path(), "phone").await,
     );
 
+    // P3: a Bluetooth bridge only connects devices that are already paired
     let (a, b) = tokio::io::duplex(64 * 1024);
     let (m, p) = (mac.clone(), phone.clone());
     let (ma, pa) = tokio::join!(
         m.attach_stream(a, "ble:test".into()),
         p.attach_stream(b, "ble:test".into())
+    );
+    assert!(format!("{:#}", ma.unwrap_err()).contains("isn't paired"));
+    assert!(pa.is_err());
+
+    // any other byte stream (as USB) may carry a pairing
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    let (ma, pa) = tokio::join!(
+        m.attach_stream(a, "stream:test".into()),
+        p.attach_stream(b, "stream:test".into())
     );
     assert_eq!(ma.unwrap(), phone.device_id());
     assert_eq!(pa.unwrap(), mac.device_id());

@@ -10,6 +10,34 @@ object Tickets {
     fun extract(text: String?): String? = text?.trim()?.takeIf { it.startsWith(PREFIX) && it.length > PREFIX.length }
 
     /**
+     * The device name a ticket names (`n=`, percent-decoded), to show before pairing from a link
+     * (S5). Only for display: the core checks the ticket itself. Null if it has none or is malformed.
+     */
+    fun target(ticket: String): String? {
+        val q = ticket.removePrefix(PREFIX)
+        val raw = q.split('&').firstOrNull { it.startsWith("n=") }?.removePrefix("n=") ?: return null
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '%') {
+                val b = raw.substring(i + 1, minOf(i + 3, raw.length)).toIntOrNull(16) ?: return null
+                if (i + 3 > raw.length) return null
+                out.write(b)
+                i += 3
+            } else {
+                out.write(c.code)
+                i++
+            }
+        }
+        val name = out.toString(Charsets.UTF_8.name()).filter { !it.isISOControl() }.trim().take(64)
+        return name.ifEmpty { null }
+    }
+
+    /** What people type for an 8-digit pairing code: digits, ignoring spaces and dashes. Null if not 8 digits. */
+    fun code(typed: String): String? = typed.filter { !it.isWhitespace() && it != '-' }.takeIf { it.length == 8 && it.all(Char::isDigit) }
+
+    /**
      * "ip:port" as the core parses it (Rust `SocketAddr`): IPv6 in brackets, link-local
      * scope as the numeric interface index (`InetAddress` prints the interface name).
      */
@@ -30,10 +58,11 @@ object Errors {
 
     /** (any of these, lowercase) → what to tell the user. First match wins. */
     private val known = listOf(
-        listOf("invalid, expired or used ticket", "no ticket is shown") to
+        listOf("invalid, expired or used ticket", "no ticket is shown", "rejected the ticket") to
             "That QR code has expired or was already used. On your Mac, choose Pair Your Phone… (or Pair Another Phone…) to show a new one.",
         listOf("not a ferry pairing ticket", "bad ticket", "ticket has no", "malformed ticket", "ticket name", "percent escape") to
             "That isn't a Ferry pairing code. On your Mac, choose Pair Your Phone… (or Pair Another Phone…) and scan the code it shows.",
+        listOf("isn't showing a pairing code") to "That device isn't showing a code any more. Show a new code on it and try again.",
         listOf("declined on the other device") to "Pairing was declined on your Mac.",
         listOf("declined on this device") to "Pairing was cancelled on this phone.",
         listOf("not paired") to "Your Mac doesn't recognise this phone any more. Forget it here, then pair again.",

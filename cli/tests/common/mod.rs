@@ -26,6 +26,8 @@ pub fn config(root: &Path, name: &str) -> NodeConfig {
             port: 0,
             ..Default::default()
         },
+        key_store: None,
+        notices: Arc::new(|_| {}),
     }
 }
 

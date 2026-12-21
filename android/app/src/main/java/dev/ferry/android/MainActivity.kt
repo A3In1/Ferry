@@ -88,6 +88,7 @@ class Explain(val title: String, val text: String, val button: String, val go: (
 
 class MainActivity : ComponentActivity() {
     private var scanning by mutableStateOf(false)
+    private var typing by mutableStateOf(false)
     private var pasting by mutableStateOf(false)
     private var toSend by mutableStateOf<List<Uri>?>(null)
     private var listenerOn by mutableStateOf(false)
@@ -146,7 +147,7 @@ class MainActivity : ComponentActivity() {
             FerryTheme {
                 if (scanning) {
                     BackHandler { scanning = false }
-                    Scanner(onDone = { scanning = false }, onPaste = { scanning = false; pasting = true })
+                    Scanner(onDone = { scanning = false }, onPaste = { scanning = false; pasting = true }, onType = { scanning = false; typing = true })
                 } else {
                     Home(
                         HomeUi(
@@ -198,6 +199,8 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 PairPromptDialog()
+                LinkPairDialog()
+                if (typing) TypeCodeDialog(onDismiss = { typing = false })
             }
         }
     }
@@ -261,7 +264,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (intent?.action != Intent.ACTION_VIEW) return
-        Tickets.extract(intent.dataString)?.let { Ferry.pair(this, it) }
+        // S5: a link from another app (or from the Mac over USB) only opens a question.
+        Tickets.extract(intent.dataString)?.let { Ferry.linkTicket.value = it }
     }
 
     private fun notificationsOn() = NotificationManagerCompat.from(this).areNotificationsEnabled()
@@ -728,7 +732,7 @@ private fun Notice(title: String, text: String, button: String, onClick: () -> U
 
 /** Full-screen camera with the how-to on a readable surface (not text over the live image). */
 @Composable
-private fun Scanner(onDone: () -> Unit, onPaste: () -> Unit) {
+private fun Scanner(onDone: () -> Unit, onPaste: () -> Unit, onType: () -> Unit) {
     val ctx = LocalContext.current
     Box(Modifier.fillMaxSize()) {
         QrScanner(
@@ -747,6 +751,7 @@ private fun Scanner(onDone: () -> Unit, onPaste: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDone) { Text("Cancel") }
                     TextButton(onClick = onPaste) { Text("Paste link instead") }
+                    TextButton(onClick = onType) { Text("Type a code") }
                 }
             }
         }
@@ -805,6 +810,22 @@ fun PeerPicker(files: Int, onDismiss: () -> Unit, onPick: (FfiPeer) -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** S5: a pairing link opened from outside the app shows who it pairs with and needs a tap. */
+@Composable
+private fun LinkPairDialog() {
+    val ticket by Ferry.linkTicket.collectAsStateWithLifecycle()
+    val t = ticket ?: return
+    val ctx = LocalContext.current
+    val name = Tickets.target(t) ?: "a device"
+    AlertDialog(
+        onDismissRequest = { Ferry.linkTicket.value = null },
+        title = { Text("Pair with $name?") },
+        text = { Text("A pairing link was opened from another app or from a computer over USB. Pair only if you started pairing on $name.") },
+        confirmButton = { TextButton(onClick = { Ferry.linkTicket.value = null; Ferry.pair(ctx, t) }) { Text("Pair") } },
+        dismissButton = { TextButton(onClick = { Ferry.linkTicket.value = null }) { Text("Cancel") } },
     )
 }
 

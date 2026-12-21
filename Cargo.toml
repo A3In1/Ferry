@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["proto", "core", "ffi", "cli"]
+# cargo-fuzz targets build on nightly with their own lockfile
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

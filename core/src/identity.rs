@@ -1,46 +1,41 @@
 //! This device's long-term identity: an Ed25519 key (iroh `SecretKey`). The public key is
 //! the Device ID. Also holds the 32-byte presence key we hand to peers at pairing.
-//! Phase 0 stores both in files under the data dir (0600); apps will move them into
-//! Keychain / Android Keystore via the FFI layer.
+//! Both live in a [`KeyStore`] (S3, T20); see [`crate::keystore`].
 
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use iroh::SecretKey;
+
+use crate::keystore::{self, DEVICE_KEY, KeyStore, PRESENCE_KEY};
 
 pub struct Identity {
     pub secret_key: SecretKey,
     pub presence_key: [u8; 32],
 }
 
-pub fn load_or_create(data_dir: &Path) -> Result<Identity> {
-    std::fs::create_dir_all(data_dir).with_context(|| format!("create {}", data_dir.display()))?;
-    let secret = load_or_create_key(&data_dir.join("identity.key"))?;
-    let presence_key = load_or_create_key(&data_dir.join("presence.key"))?;
+/// Loads (or creates) the device and presence keys from `store`. With `legacy_dir`, first
+/// moves pre-P3 `identity.key` / `presence.key` files from it into the store, once.
+pub fn load(store: &dyn KeyStore, legacy_dir: Option<&Path>) -> Result<Identity> {
+    if let Some(dir) = legacy_dir {
+        let n = keystore::migrate_dir(store, dir)?;
+        if n > 0 {
+            tracing::info!("moved {n} keys from files into the key store");
+        }
+    }
+    let secret = keystore::get_or_create(store, DEVICE_KEY)?;
+    let presence_key = keystore::get_or_create(store, PRESENCE_KEY)?;
     Ok(Identity {
         secret_key: SecretKey::from_bytes(&secret),
         presence_key,
     })
 }
 
-fn load_or_create_key(path: &Path) -> Result<[u8; 32]> {
-    match std::fs::read(path) {
-        // never silently replace a damaged key: that would change the Device ID
-        Ok(bytes) => <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| {
-            anyhow!(
-                "{} is corrupt ({} bytes, want 32)",
-                path.display(),
-                bytes.len()
-            )
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let key: [u8; 32] = rand::random();
-            write_private_atomic(path, &key)?;
-            Ok(key)
-        }
-        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
-    }
+/// The pre-P3 layout: 0600 files in the data dir (the CLI's store).
+pub fn load_or_create(data_dir: &Path) -> Result<Identity> {
+    std::fs::create_dir_all(data_dir)?;
+    load(&keystore::FileKeyStore::new(data_dir), None)
 }
 
 /// Device IDs are shown as z-base-32; hex is accepted too. (iroh's `FromStr` reads
@@ -98,5 +93,22 @@ mod tests {
         assert!(parse_device_id("nope").is_err());
         std::fs::write(dir.path().join("presence.key"), b"short").unwrap();
         assert!(load_or_create(dir.path()).is_err());
+    }
+
+    /// An app's first start with its own key store keeps the Device ID and leaves no key files.
+    #[test]
+    fn migrates_files_into_the_app_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = load_or_create(dir.path()).unwrap();
+        let store = crate::keystore::MemoryKeyStore::default();
+        let after = load(&store, Some(dir.path())).unwrap();
+        assert_eq!(after.secret_key.public(), before.secret_key.public());
+        assert_eq!(after.presence_key, before.presence_key);
+        assert!(!dir.path().join("identity.key").exists());
+        assert!(!dir.path().join("presence.key").exists());
+        assert_eq!(store.names(), ["identity", "presence"]);
+        // later starts read the store only
+        let again = load(&store, Some(dir.path())).unwrap();
+        assert_eq!(again.secret_key.public(), before.secret_key.public());
     }
 }

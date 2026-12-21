@@ -8,30 +8,59 @@
 //!
 //! Wire (one bi stream, prefix CH_CONTROL): scanner→shower PairHello · shower→scanner
 //! PairHello · both PairConfirm. Only if both confirm does either side store the peer.
+//!
+//! S1 (T15): the shower burns its ticket only on a valid proof. An invalid one is counted;
+//! after [`MAX_TICKET_FAILURES`] the node replaces the ticket and the app shows the new one.
+//!
+//! Typed code (ALPN_PAIR_CODE, T16): for devices without a camera. The showing device shows
+//! 8 random digits; the typing device runs SPAKE2 with them inside the TLS session, then both
+//! send PairHello with proof = a key-confirmation MAC bound to the TLS exporter. One guess
+//! per connection; [`MAX_CODE_FAILURES`] wrong ones burn the code. No 6-digit check: the user
+//! already proved presence by typing the code.
 
 use std::fmt::{self, Write as _};
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::time::Duration;
+#[cfg(test)]
+use std::{future::Future, pin::Pin};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use iroh::EndpointId;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
+use spake2::{Ed25519Group, Identity, Password, Spake2};
 use tokio::time::timeout;
 
 use crate::channel::{CH_CONTROL, read_msg, read_prefix, write_msg, write_prefix};
 use crate::node::{ConfirmFn, PairingPrompt};
-use crate::proto::{PairConfirm, PairHello};
+use crate::proto::{PairConfirm, PairHello, PakeMsg};
 
 pub const TICKET_TTL: Duration = Duration::from_mins(10);
+/// A typed code lives as long as a ticket.
+pub const CODE_TTL: Duration = TICKET_TTL;
+/// Invalid ticket proofs before the shower replaces its ticket (S1).
+pub const MAX_TICKET_FAILURES: u32 = 10;
+/// Wrong typed codes before the code is burnt (T16).
+pub const MAX_CODE_FAILURES: u32 = 3;
+pub const CODE_DIGITS: usize = 8;
 const NET_TIMEOUT: Duration = Duration::from_secs(10);
 const CONFIRM_TIMEOUT: Duration = Duration::from_mins(2);
-/// Connection close code: the scanner's proof didn't match a live ticket.
+/// Connection close code: pairing proof or PAKE failed (or nothing is being shown).
+pub use crate::node::ERR_PAIR_PROOF as ERR_PAIR_FAILED;
+/// Connection close code: the user declined the pairing.
 pub const ERR_PAIR_REJECTED: u32 = 0x10;
+/// Close reasons with [`ERR_PAIR_FAILED`], so the other side can say what happened.
+pub const REASON_NOT_SHOWN: &[u8] = b"not pairing";
+pub const REASON_BAD_PROOF: &[u8] = b"invalid ticket";
+pub const REASON_WRONG_CODE: &[u8] = b"wrong code";
+pub const REASON_CODE_BURNT: &[u8] = b"code burnt";
 
 const LABEL_SCANNER: &[u8] = b"ferry pair scanner";
 const LABEL_SHOWER: &[u8] = b"ferry pair shower";
 const LABEL_SAS: &[u8] = b"ferry pair sas";
+const LABEL_PAKE: &[u8] = b"ferry pake confirm";
+const ROLE_TYPER: &[u8] = b"typer";
+const ROLE_SHOWER: &[u8] = b"shower";
 const MAX_NAME_CHARS: usize = 64;
 const MAX_TICKET_ADDRS: usize = 16;
 
@@ -159,8 +188,9 @@ pub(crate) struct PairedPeer {
 
 /// Our side's details sent in PairHello.
 pub(crate) struct Me<'a> {
+    pub id: EndpointId,
     pub name: &'a str,
-    pub presence_key: &'a [u8; 32],
+    pub presence_key: [u8; 32],
 }
 
 fn exporter(conn: &Connection, label: &[u8]) -> Result<[u8; 32]> {
@@ -195,7 +225,7 @@ fn hello(me: &Me<'_>, proof: blake3::Hash) -> PairHello {
     }
 }
 
-fn peer_from(h: &PairHello) -> Result<PairedPeer> {
+pub(crate) fn peer_from(h: &PairHello) -> Result<PairedPeer> {
     let presence_key =
         <[u8; 32]>::try_from(h.presence_key.as_slice()).map_err(|_| anyhow!("bad presence key"))?;
     Ok(PairedPeer {
@@ -244,10 +274,11 @@ pub(crate) async fn scan(
     res
 }
 
-/// Shower (Mac) side. `take_secret` consumes the live ticket: any attempt burns it.
+/// Shower (Mac) side. `check` is handed a test of a secret against the scanner's proof; it
+/// returns the live ticket's secret, burning the ticket, only if the test passes (S1).
 pub(crate) async fn show(
     conn: &Connection,
-    take_secret: impl FnOnce() -> Option<[u8; 32]>,
+    check: impl FnOnce(&dyn Fn(&[u8; 32]) -> bool) -> Option<[u8; 32]>,
     me: &Me<'_>,
     confirm: &ConfirmFn,
 ) -> Result<PairedPeer> {
@@ -260,12 +291,10 @@ pub(crate) async fn show(
             "wrong pairing channel"
         );
         let h: PairHello = timeout(NET_TIMEOUT, read_msg(&mut recv)).await??;
-        let secret = take_secret();
-        let valid = secret
-            .map(|s| proof(&s, conn, LABEL_SCANNER).map(|p| proof_ok(&h.proof, &p)))
-            .transpose()?;
-        let Some((secret, true)) = secret.zip(valid) else {
-            conn.close(ERR_PAIR_REJECTED.into(), b"invalid ticket");
+        let test =
+            |s: &[u8; 32]| proof(s, conn, LABEL_SCANNER).is_ok_and(|p| proof_ok(&h.proof, &p));
+        let Some(secret) = check(&test) else {
+            conn.close(ERR_PAIR_FAILED.into(), REASON_BAD_PROOF);
             bail!("pairing attempt with an invalid, expired or used ticket");
         };
         let peer = peer_from(&h)?;
@@ -278,6 +307,216 @@ pub(crate) async fn show(
     let _ = timeout(NET_TIMEOUT, conn.closed()).await;
     conn.close(0u32.into(), b"done");
     res
+}
+
+/// A fresh code of [`CODE_DIGITS`] random digits.
+pub(crate) fn new_code() -> String {
+    // rejection sampling: uniform over 0..10^8
+    loop {
+        let x: u32 = rand::random::<u32>() >> 5; // < 2^27 = 134,217,728
+        if x < 100_000_000 {
+            return format!("{x:08}");
+        }
+    }
+}
+
+/// Accepts what people type: digits with spaces or dashes anywhere.
+pub fn normalize_code(typed: &str) -> Result<String> {
+    let d: String = typed
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    ensure!(
+        d.len() == CODE_DIGITS && d.bytes().all(|b| b.is_ascii_digit()),
+        "the code is {CODE_DIGITS} digits"
+    );
+    Ok(d)
+}
+
+/// SPAKE2 identities: A = the typing device, B = the showing device (endpoint ids).
+fn spake_ids(typer: EndpointId, shower: EndpointId) -> (Identity, Identity) {
+    (
+        Identity::new(typer.as_bytes()),
+        Identity::new(shower.as_bytes()),
+    )
+}
+
+/// BLAKE3-keyed(SPAKE2 key, TLS exporter "ferry pake confirm" || role).
+fn pake_mac(key: &[u8], conn: &Connection, role: &[u8]) -> Result<blake3::Hash> {
+    let key: [u8; 32] = key
+        .get(..32)
+        .and_then(|k| k.try_into().ok())
+        .context("short SPAKE2 key")?;
+    let mut m = exporter(conn, LABEL_PAKE)?.to_vec();
+    m.extend_from_slice(role);
+    Ok(blake3::keyed_hash(&key, &m))
+}
+
+/// What the showing side's node decides about one guess.
+pub(crate) enum Guess {
+    /// Right code; the code is now used up.
+    Right,
+    /// Wrong; this many wrong guesses so far.
+    Wrong(u32),
+    /// Wrong, and that was the last allowed: the code is burnt.
+    Burnt,
+    /// The code shown when this connection started is no longer live.
+    Gone,
+}
+
+/// Typing side, on a fresh ALPN_PAIR_CODE connection to the showing device.
+pub(crate) async fn type_code(conn: &Connection, code: &str, me: &Me<'_>) -> Result<PairedPeer> {
+    let res = async {
+        let (mut send, mut recv) = timeout(NET_TIMEOUT, conn.open_bi())
+            .await
+            .context("open stream timed out")??;
+        write_prefix(&mut send, CH_CONTROL).await?;
+        let (a, b) = spake_ids(me.id, conn.remote_id());
+        let (state, out) = Spake2::<Ed25519Group>::start_a(&Password::new(code.as_bytes()), &a, &b);
+        write_msg(&mut send, &PakeMsg { spake2: out }).await?;
+        let theirs: PakeMsg = match timeout(NET_TIMEOUT, read_msg(&mut recv)).await {
+            Ok(Ok(m)) => m,
+            _ if conn.close_reason().is_some() => return Err(code_refusal(conn)),
+            Ok(Err(e)) => return Err(e),
+            Err(_) => bail!("no pairing reply"),
+        };
+        let key = state
+            .finish(&theirs.spake2)
+            .map_err(|e| anyhow!("bad pairing message: {e}"))?;
+        write_msg(&mut send, &hello(me, pake_mac(&key, conn, ROLE_TYPER)?)).await?;
+        let reply: PairHello = match timeout(NET_TIMEOUT, read_msg(&mut recv)).await {
+            Ok(Ok(r)) => r,
+            _ if conn.close_reason().is_some() => return Err(code_refusal(conn)),
+            Ok(Err(e)) => return Err(e),
+            Err(_) => bail!("no pairing reply"),
+        };
+        ensure!(
+            proof_ok(&reply.proof, &pake_mac(&key, conn, ROLE_SHOWER)?),
+            "the other device could not prove it knows the code"
+        );
+        let peer = peer_from(&reply)?;
+        exchange_accept(send, recv).await?;
+        Ok(peer)
+    }
+    .await;
+    conn.close(0u32.into(), b"done");
+    res
+}
+
+/// Why the showing side closed a code connection, in words for the person typing.
+fn code_refusal(conn: &Connection) -> anyhow::Error {
+    use iroh::endpoint::ConnectionError;
+    let reason = match conn.close_reason() {
+        Some(ConnectionError::ApplicationClosed(c)) => c.reason.to_vec(),
+        _ => Vec::new(),
+    };
+    match reason.as_slice() {
+        REASON_WRONG_CODE => anyhow!(WrongCode),
+        REASON_CODE_BURNT => anyhow!(CodeBurnt),
+        REASON_NOT_SHOWN => anyhow!(
+            "the other device isn't showing a pairing code (it may have expired); show a new one"
+        ),
+        _ => anyhow!("the other device ended the pairing"),
+    }
+}
+
+/// The typed code was wrong (the showing device still shows it).
+#[derive(Debug)]
+pub struct WrongCode;
+
+impl fmt::Display for WrongCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("wrong code: check the code on the other device and type it again")
+    }
+}
+
+impl std::error::Error for WrongCode {}
+
+/// Three wrong codes were typed, so the showing device dropped its code. If those were not
+/// all this person's tries, someone else tried to pair.
+#[derive(Debug)]
+pub struct CodeBurnt;
+
+impl fmt::Display for CodeBurnt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "three wrong codes were typed, so that code no longer works; if those were not all \
+             yours, someone nearby tried to pair. Show a new code on the other device",
+        )
+    }
+}
+
+impl std::error::Error for CodeBurnt {}
+
+/// Showing side. `code` is the code live when the connection arrived; `judge` decides a
+/// guess against the code that is live *now* (under the node's lock), so at most
+/// [`MAX_CODE_FAILURES`] guesses are ever checked against one code.
+pub(crate) async fn show_code(
+    conn: &Connection,
+    code: String,
+    judge: impl FnOnce(bool) -> Guess,
+    me: &Me<'_>,
+) -> Result<PairedPeer> {
+    let res = async {
+        let (mut send, mut recv) = timeout(NET_TIMEOUT, conn.accept_bi())
+            .await
+            .context("no pairing stream")??;
+        ensure!(
+            timeout(NET_TIMEOUT, read_prefix(&mut recv)).await?? == CH_CONTROL,
+            "wrong pairing channel"
+        );
+        let theirs: PakeMsg = timeout(NET_TIMEOUT, read_msg(&mut recv)).await??;
+        let (a, b) = spake_ids(conn.remote_id(), me.id);
+        let (state, out) = Spake2::<Ed25519Group>::start_b(&Password::new(code.as_bytes()), &a, &b);
+        write_msg(&mut send, &PakeMsg { spake2: out }).await?;
+        // A malformed message is a wrong guess too (it can't be anything else).
+        let key = state.finish(&theirs.spake2).ok();
+        let h: PairHello = timeout(NET_TIMEOUT, read_msg(&mut recv)).await??;
+        let right = match &key {
+            Some(k) => proof_ok(&h.proof, &pake_mac(k, conn, ROLE_TYPER)?),
+            None => false,
+        };
+        match judge(right) {
+            Guess::Right => {}
+            Guess::Wrong(n) => {
+                conn.close(ERR_PAIR_FAILED.into(), REASON_WRONG_CODE);
+                bail!("wrong pairing code typed ({n} of {MAX_CODE_FAILURES})");
+            }
+            Guess::Burnt => {
+                conn.close(ERR_PAIR_FAILED.into(), REASON_CODE_BURNT);
+                bail!("{MAX_CODE_FAILURES} wrong pairing codes typed; code burnt");
+            }
+            Guess::Gone => {
+                conn.close(ERR_PAIR_FAILED.into(), REASON_NOT_SHOWN);
+                bail!("pairing code no longer shown");
+            }
+        }
+        let key = key.expect("right guess has a key");
+        let peer = peer_from(&h)?;
+        write_msg(&mut send, &hello(me, pake_mac(&key, conn, ROLE_SHOWER)?)).await?;
+        exchange_accept(send, recv).await?;
+        Ok(peer)
+    }
+    .await;
+    if res.is_ok() {
+        let _ = timeout(NET_TIMEOUT, conn.closed()).await;
+        conn.close(0u32.into(), b"done");
+    }
+    res
+}
+
+/// Typed-code pairing has no code to compare: both sides just say yes, so neither stores the
+/// other unless the other got this far too.
+async fn exchange_accept(mut send: SendStream, mut recv: RecvStream) -> Result<()> {
+    write_msg(&mut send, &PairConfirm { accepted: true }).await?;
+    send.finish()?;
+    let theirs: PairConfirm = timeout(NET_TIMEOUT, read_msg(&mut recv))
+        .await
+        .context("timed out waiting for the other device")?
+        .context("the other device went away")?;
+    let _ = timeout(NET_TIMEOUT, send.stopped()).await;
+    ensure!(theirs.accepted, "pairing declined on the other device");
+    Ok(())
 }
 
 async fn confirm_both(
@@ -370,11 +609,12 @@ mod tests {
 
     use std::sync::{Arc, Mutex};
 
-    use crate::node::{Node, NodeConfig};
+    use crate::node::{Node, NodeConfig, Notice};
 
     struct Dev {
         node: Arc<Node>,
         codes: Arc<Mutex<Vec<String>>>,
+        notices: Arc<Mutex<Vec<Notice>>>,
         _dir: tempfile::TempDir,
     }
 
@@ -388,6 +628,8 @@ mod tests {
     async fn dev(name: &str, answer: bool) -> Dev {
         let dir = tempfile::tempdir().unwrap();
         let codes = Arc::new(Mutex::new(Vec::new()));
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        let n = notices.clone();
         let node = Node::start(NodeConfig {
             data_dir: dir.path().join("data"),
             device_name: name.into(),
@@ -398,12 +640,15 @@ mod tests {
             on_screen: Arc::new(|_, _| {}),
             on_event: Arc::new(|_, _| {}),
             device: Default::default(),
+            key_store: Some(Arc::new(crate::keystore::MemoryKeyStore::default())),
+            notices: Arc::new(move |x| n.lock().unwrap().push(x)),
         })
         .await
         .unwrap();
         Dev {
             node,
             codes,
+            notices,
             _dir: dir,
         }
     }
@@ -475,8 +720,9 @@ mod tests {
         }
     }
 
+    /// S1: a wrong proof is refused but leaves the real ticket working.
     #[tokio::test]
-    async fn wrong_secret_fails_and_burns_the_ticket() {
+    async fn wrong_secret_does_not_burn_the_ticket() {
         let (mac, phone) = (dev("Mac", true).await, dev("Phone", true).await);
         let good = local_ticket(&mac);
         let bad = Ticket {
@@ -484,25 +730,223 @@ mod tests {
             ..good.clone()
         };
         let codes = Arc::new(Mutex::new(Vec::new()));
-        assert!(
-            phone
-                .node
-                .pair_with_ticket(&bad.to_string(), confirm_fn(true, codes.clone()))
-                .await
-                .is_err()
-        );
+        let err = phone
+            .node
+            .pair_with_ticket(&bad.to_string(), confirm_fn(true, codes.clone()))
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("rejected"), "{err:#}");
         assert!(
             codes.lock().unwrap().is_empty() && mac.codes.lock().unwrap().is_empty(),
             "no code shown"
         );
-        // the real ticket was consumed by the failed attempt
+        phone
+            .node
+            .pair_with_ticket(&good.to_string(), confirm_fn(true, codes))
+            .await
+            .unwrap();
+        assert_eq!(wait_peers(&mac.node, 1).await, 1);
+    }
+
+    /// S1 attack test: ten invalid proofs make the shower replace its ticket, so the old
+    /// secret stops working and the app is told to show the new one.
+    #[tokio::test]
+    async fn ten_bad_proofs_replace_the_ticket() {
+        let (mac, phone) = (dev("Mac", true).await, dev("Phone", true).await);
+        let good = local_ticket(&mac);
+        let codes = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..MAX_TICKET_FAILURES {
+            let bad = Ticket {
+                secret: [i as u8 + 1; 32],
+                ..good.clone()
+            };
+            assert!(
+                phone
+                    .node
+                    .pair_with_ticket(&bad.to_string(), confirm_fn(true, codes.clone()))
+                    .await
+                    .is_err()
+            );
+        }
+        let fresh = match mac.notices.lock().unwrap().as_slice() {
+            [Notice::TicketReplaced { ticket }] => ticket.clone(),
+            other => panic!("notices: {other:?}"),
+        };
         assert!(
             phone
                 .node
-                .pair_with_ticket(&good.to_string(), confirm_fn(true, codes))
+                .pair_with_ticket(&good.to_string(), confirm_fn(true, codes.clone()))
                 .await
-                .is_err()
+                .is_err(),
+            "the old ticket is dead"
         );
+        let mut t: Ticket = fresh.parse().unwrap();
+        assert_ne!(t.secret, good.secret);
+        t.addrs = good.addrs.clone();
+        phone
+            .node
+            .pair_with_ticket(&t.to_string(), confirm_fn(true, codes))
+            .await
+            .unwrap();
+        assert!(mac.node.peers().is_empty() || wait_peers(&mac.node, 1).await == 1);
+    }
+
+    // --- typed code (ferry/pair/2) ---
+
+    fn here(d: &Dev) -> Vec<SocketAddr> {
+        vec![SocketAddr::from(([127, 0, 0, 1], d.node.port()))]
+    }
+
+    async fn type_code(typer: &Dev, shower: &Dev, code: &str) -> Result<crate::trust::TrustedPeer> {
+        typer
+            .node
+            .pair_with_code(&shower.node.device_id(), here(shower), code)
+            .await
+    }
+
+    fn wrong(code: &str) -> String {
+        let mut c: Vec<u8> = code.bytes().collect();
+        c[0] = if c[0] == b'9' { b'0' } else { c[0] + 1 };
+        String::from_utf8(c).unwrap()
+    }
+
+    #[tokio::test]
+    async fn typed_code_pairs_both_ways() {
+        let (mac, phone) = (dev("Mac", false).await, dev("Phone", false).await);
+        let code = mac.node.start_pairing_code();
+        assert_eq!(code.len(), CODE_DIGITS);
+        // typed with a space in the middle, the way people read it out
+        let typed = format!("{} {}", &code[..4], &code[4..]);
+        let peer = type_code(&phone, &mac, &typed).await.unwrap();
+        assert_eq!(peer.name, "Mac");
+        assert_eq!(peer.id, mac.node.device_id());
+        assert_eq!(wait_peers(&mac.node, 1).await, 1);
+        assert_eq!(mac.node.peers()[0].name, "Phone");
+        // no 6-digit comparison for typed codes (both confirm callbacks say no here)
+        assert!(mac.codes.lock().unwrap().is_empty() && phone.codes.lock().unwrap().is_empty());
+        // single use
+        assert!(!mac.node.pairing_code_live());
+        assert!(type_code(&phone, &mac, &code).await.is_err());
+        // the presence keys were exchanged: each recognises the other's adverts
+        let txt = mac.node.presence_txt();
+        assert_eq!(phone.node.match_presence(&txt), Some(mac.node.device_id()));
+    }
+
+    /// T16 attack test: a wrong guess per connection; the third burns the code and both sides
+    /// say someone tried.
+    #[tokio::test]
+    async fn three_wrong_codes_burn_the_code() {
+        let (mac, phone) = (dev("Mac", true).await, dev("Phone", true).await);
+        let code = mac.node.start_pairing_code();
+        let err = type_code(&phone, &mac, &wrong(&code)).await.unwrap_err();
+        assert!(err.is::<WrongCode>(), "{err:#}");
+        assert_eq!(
+            mac.notices.lock().unwrap().as_slice(),
+            &[Notice::WrongCode { attempts: 1 }]
+        );
+        assert!(
+            mac.node.pairing_code_live(),
+            "one wrong code leaves it live"
+        );
+        let err = type_code(&phone, &mac, &wrong(&wrong(&code)))
+            .await
+            .unwrap_err();
+        assert!(err.is::<WrongCode>(), "{err:#}");
+        let err = type_code(&phone, &mac, "00000000").await.unwrap_err();
+        let err = if code == "00000000" {
+            type_code(&phone, &mac, "11111111").await.unwrap_err()
+        } else {
+            err
+        };
+        assert!(err.is::<CodeBurnt>(), "{err:#}");
+        assert!(format!("{err:#}").contains("someone"), "warns: {err:#}");
+        assert_eq!(mac.notices.lock().unwrap().last(), Some(&Notice::CodeBurnt));
+        assert!(!mac.node.pairing_code_live());
+        // the right code no longer works
+        let err = type_code(&phone, &mac, &code).await.unwrap_err();
+        assert!(format!("{err:#}").contains("isn't showing"), "{err:#}");
         assert!(mac.node.peers().is_empty() && phone.node.peers().is_empty());
+    }
+
+    /// Many guesses at once still get at most three checks against one code (and at most
+    /// two pairing connections per address are served at a time).
+    #[tokio::test]
+    async fn parallel_guesses_are_capped() {
+        let mac = dev("Mac", true).await;
+        let code = mac.node.start_pairing_code();
+        let mut phones = Vec::new();
+        for i in 0..6 {
+            phones.push(dev(&format!("Phone {i}"), true).await);
+        }
+        let mut tries = Vec::new();
+        let mut g = code.clone();
+        for _ in &phones {
+            g = wrong(&g);
+            tries.push(g.clone());
+        }
+        let guesses: Vec<_> = (phones.iter().zip(&tries))
+            .map(|(p, g)| type_code(p, &mac, g))
+            .collect();
+        let results = futures_lite_join(guesses).await;
+        assert!(results.iter().all(Result::is_err));
+        let n = mac.notices.lock().unwrap().len();
+        assert!(
+            (1..=MAX_CODE_FAILURES as usize).contains(&n),
+            "{n} guesses judged"
+        );
+        assert_eq!(mac.node.pairing_code_live(), n < MAX_CODE_FAILURES as usize);
+    }
+
+    async fn futures_lite_join<F: Future>(fs: Vec<F>) -> Vec<F::Output> {
+        let mut out = Vec::new();
+        let handles: Vec<_> = fs.into_iter().map(Box::pin).collect();
+        // all run concurrently on the current task
+        let mut pending: Vec<Option<Pin<Box<F>>>> = handles.into_iter().map(Some).collect();
+        let mut results: Vec<Option<F::Output>> = (0..pending.len()).map(|_| None).collect();
+        std::future::poll_fn(|cx| {
+            let mut left = false;
+            for (i, f) in pending.iter_mut().enumerate() {
+                if let Some(fut) = f {
+                    match fut.as_mut().poll(cx) {
+                        std::task::Poll::Ready(v) => {
+                            results[i] = Some(v);
+                            *f = None;
+                        }
+                        std::task::Poll::Pending => left = true,
+                    }
+                }
+            }
+            if left {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
+        out.extend(results.into_iter().map(Option::unwrap));
+        out
+    }
+
+    #[tokio::test]
+    async fn no_code_shown_refuses_at_once() {
+        let (mac, phone) = (dev("Mac", true).await, dev("Phone", true).await);
+        let err = type_code(&phone, &mac, "12345678").await.unwrap_err();
+        assert!(format!("{err:#}").contains("isn't showing"), "{err:#}");
+        assert!(mac.notices.lock().unwrap().is_empty(), "nothing counted");
+        assert!(type_code(&phone, &mac, "1234").await.is_err(), "8 digits");
+    }
+
+    #[test]
+    fn codes_are_eight_uniform_digits() {
+        let mut first = [0u32; 10];
+        for _ in 0..2000 {
+            let c = new_code();
+            assert_eq!(c.len(), 8);
+            first[(c.as_bytes()[0] - b'0') as usize] += 1;
+        }
+        assert!(first.iter().all(|&n| n > 120), "{first:?}");
+        assert_eq!(normalize_code(" 1234-5678 ").unwrap(), "12345678");
+        assert!(normalize_code("1234567").is_err());
+        assert!(normalize_code("1234567a").is_err());
     }
 }

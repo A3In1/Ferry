@@ -29,11 +29,12 @@ use crate::channel::{
     CH_CONTROL, CH_EVENTS, CH_SCREEN, read_msg, read_prefix, write_msg, write_prefix,
 };
 use crate::file::{self, AcceptFn, EventSink, Receiver, SendReport};
-use crate::pairing::{self, Me, PairedPeer, TICKET_TTL, Ticket};
+use crate::keystore::{self, FileKeyStore, KeyStore};
+use crate::pairing::{self, Guess, Me, PairedPeer, TICKET_TTL, Ticket};
 use crate::proto::{Control, Event, Hello, LinkInfo, PeerSettings, control};
 use crate::services::{EventService, FileService, ScreenService, Services};
 use crate::trust::{TrustStore, TrustedPeer};
-use crate::{ALPN_PAIR, ALPN_SESSION, PROTOCOL_VERSION, discovery, identity};
+use crate::{ALPN_PAIR, ALPN_PAIR_CODE, ALPN_SESSION, PROTOCOL_VERSION, discovery, identity};
 
 /// Shown to the user on both devices during pairing; they confirm the codes match.
 #[derive(Debug, Clone)]
@@ -60,7 +61,28 @@ pub struct NodeConfig {
     pub on_screen: ScreenFn,
     /// Platform, OS version and the features this side offers (sent in Hello).
     pub device: DeviceInfo,
+    /// Where key bytes live (S3). `None` = 0600 files in `data_dir` (the CLI). With an app's
+    /// store, pre-P3 key files in `data_dir` are moved into it on the first start.
+    pub key_store: Option<Arc<dyn KeyStore>>,
+    /// Things the app should show or act on that no request asked for.
+    pub notices: NoticeFn,
 }
+
+/// Unprompted news for the app.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notice {
+    /// The QR ticket on screen received [`pairing::MAX_TICKET_FAILURES`] invalid proofs and was
+    /// replaced (S1): show this one instead.
+    TicketReplaced { ticket: String },
+    /// Someone typed a wrong pairing code (this is the `attempts`th of 3).
+    WrongCode { attempts: u32 },
+    /// Three wrong codes: the code no longer works. Warn that someone may have tried to pair.
+    CodeBurnt,
+    /// Our presence key changed (after forgetting a device, S6): re-advertise now.
+    PresenceChanged,
+}
+
+pub type NoticeFn = Arc<dyn Fn(Notice) + Send + Sync>;
 
 /// What this device says about itself in Hello.
 #[derive(Debug, Clone)]
@@ -186,6 +208,8 @@ struct Session {
 
 /// Per-session state beyond the connection.
 struct Shared {
+    /// Who this session is with (authenticated by TLS).
+    id: EndpointId,
     /// What the peer said in Hello, plus Control updates.
     peer: Mutex<PeerSession>,
     /// Our side of the control stream when both speak control.v2/1.
@@ -209,18 +233,47 @@ impl Shared {
     }
 }
 
+/// The QR ticket on screen (S1: survives invalid proofs, up to a count).
+struct LiveTicket {
+    secret: [u8; 32],
+    expires: Instant,
+    failures: u32,
+}
+
+/// A device seen in pairing mode: (name, addresses, when).
+type SeenPairing = (String, Vec<SocketAddr>, Instant);
+
+/// The typed pairing code on screen (T16).
+struct LiveCode {
+    digits: String,
+    expires: Instant,
+    failures: u32,
+}
+
 pub struct Node {
+    this: std::sync::Weak<Node>,
     pub(crate) endpoint: Endpoint,
+    pub(crate) keys: Arc<dyn KeyStore>,
+    notices: NoticeFn,
+    /// Unauthenticated connections being handled (P3.6 caps).
+    unauth: Mutex<Unauth>,
+    /// Typed-code pairing mode: (instance name, mDNS record) while a code is shown.
+    #[cfg(feature = "mdns")]
+    pairing_mdns: Mutex<Option<String>>,
+    /// Devices seen in pairing mode by our own mDNS browse: id → (name, addrs, seen).
+    pairing_seen: Mutex<HashMap<EndpointId, SeenPairing>>,
     lookup: MemoryLookup,
     /// Only live USB shim addresses; iroh merges it with `lookup`.
     pub(crate) usb_lookup: MemoryLookup,
     pub(crate) usb: Mutex<crate::usb::UsbState>,
     name: String,
-    presence_key: [u8; 32],
+    presence_key: Mutex<[u8; 32]>,
     presence_nonce: Mutex<([u8; 8], Instant)>,
     trust: Mutex<TrustStore>,
-    /// The one live pairing ticket: (secret, expiry). A new ticket replaces the old one.
-    ticket: Mutex<Option<([u8; 32], Instant)>>,
+    /// The one live pairing ticket. A new ticket replaces the old one.
+    ticket: Mutex<Option<LiveTicket>>,
+    /// The one live typed pairing code.
+    code: Mutex<Option<LiveCode>>,
     confirm: ConfirmFn,
     receiver: Arc<Receiver>,
     events: EventSink,
@@ -251,8 +304,14 @@ impl Node {
     /// Load identity + trust store, bind the endpoint, start the accept loop
     /// (and mDNS advertise/browse when the `mdns` feature is on).
     pub async fn start(cfg: NodeConfig) -> Result<Arc<Node>> {
-        let ident = identity::load_or_create(&cfg.data_dir)?;
-        let trust = TrustStore::load(&cfg.data_dir)?;
+        std::fs::create_dir_all(&cfg.data_dir)
+            .with_context(|| format!("create {}", cfg.data_dir.display()))?;
+        let (keys, legacy): (Arc<dyn KeyStore>, _) = match cfg.key_store {
+            Some(k) => (k, Some(cfg.data_dir.as_path())),
+            None => (Arc::new(FileKeyStore::new(&cfg.data_dir)), None),
+        };
+        let ident = identity::load(&*keys, legacy)?;
+        let trust = TrustStore::load(&cfg.data_dir, keys.clone())?;
         let lookup = MemoryLookup::new();
         let usb_lookup = MemoryLookup::with_provenance("usb");
         for p in trust.list() {
@@ -272,7 +331,11 @@ impl Node {
             Ok(Endpoint::builder(presets::Minimal)
                 .transport_config(transport.clone())
                 .secret_key(ident.secret_key.clone())
-                .alpns(vec![ALPN_SESSION.to_vec(), ALPN_PAIR.to_vec()])
+                .alpns(vec![
+                    ALPN_SESSION.to_vec(),
+                    ALPN_PAIR.to_vec(),
+                    ALPN_PAIR_CODE.to_vec(),
+                ])
                 .relay_mode(RelayMode::Disabled)
                 .portmapper_config(PortmapperConfig::Disabled)
                 .address_lookup(lookup.clone())
@@ -317,16 +380,24 @@ impl Node {
         if device.platform.is_empty() {
             device.platform = capabilities::this_platform().into();
         }
-        let node = Arc::new(Node {
+        let node = Arc::new_cyclic(|this| Node {
+            this: this.clone(),
             endpoint,
+            keys,
+            notices: cfg.notices,
+            unauth: Mutex::default(),
+            #[cfg(feature = "mdns")]
+            pairing_mdns: Mutex::new(None),
+            pairing_seen: Mutex::default(),
             lookup,
             usb_lookup,
             usb: Mutex::default(),
             name: pairing::clean_name(&cfg.device_name),
-            presence_key: ident.presence_key,
+            presence_key: Mutex::new(ident.presence_key),
             presence_nonce: Mutex::new((rand::random(), Instant::now())),
             trust: Mutex::new(trust),
             ticket: Mutex::new(None),
+            code: Mutex::new(None),
             confirm: cfg.confirm_pairing,
             receiver,
             events: cfg.events,
@@ -387,15 +458,134 @@ impl Node {
     /// A one-use `ferry://pair?...` ticket valid for 10 minutes, for display as a QR code.
     pub fn new_pairing_ticket(&self) -> Result<String> {
         let secret: [u8; 32] = rand::random();
-        *self.ticket.lock().unwrap() = Some((secret, Instant::now() + TICKET_TTL));
-        let addrs = self.lan_addrs();
-        Ok(Ticket {
+        *self.ticket.lock().unwrap() = Some(LiveTicket {
+            secret,
+            expires: Instant::now() + TICKET_TTL,
+            failures: 0,
+        });
+        Ok(self.ticket_string(secret))
+    }
+
+    fn ticket_string(&self, secret: [u8; 32]) -> String {
+        Ticket {
             id: self.endpoint.id(),
             secret,
             name: self.name.clone(),
-            addrs,
+            addrs: self.lan_addrs(),
         }
-        .to_string())
+        .to_string()
+    }
+
+    /// Stops showing the QR ticket (the app closed its pairing screen).
+    pub fn cancel_pairing_ticket(&self) {
+        *self.ticket.lock().unwrap() = None;
+    }
+
+    /// Typed-code pairing, showing side: a fresh 8-digit code valid 10 minutes, single use.
+    /// While it is live this device advertises pairing mode (mDNS TXT `p=1`, no part of the
+    /// code) so the typing device can list it. Replaces any earlier code.
+    pub fn start_pairing_code(&self) -> String {
+        let digits = pairing::new_code();
+        *self.code.lock().unwrap() = Some(LiveCode {
+            digits: digits.clone(),
+            expires: Instant::now() + pairing::CODE_TTL,
+            failures: 0,
+        });
+        #[cfg(feature = "mdns")]
+        self.advertise_pairing(true);
+        digits
+    }
+
+    /// Stops showing the typed code and the pairing-mode advert.
+    pub fn stop_pairing_code(&self) {
+        *self.code.lock().unwrap() = None;
+        #[cfg(feature = "mdns")]
+        self.advertise_pairing(false);
+    }
+
+    /// Whether a typed code is shown now (expired codes count as not shown).
+    pub fn pairing_code_live(&self) -> bool {
+        self.code
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| Instant::now() < c.expires)
+    }
+
+    /// Typed-code pairing, typing side: pair with the device `peer_id` (listed in pairing mode
+    /// at `addrs`) using the code its owner reads out. A wrong code fails with
+    /// [`pairing::WrongCode`]; the third burns the code ([`pairing::CodeBurnt`]).
+    pub async fn pair_with_code(
+        &self,
+        peer_id: &str,
+        addrs: Vec<SocketAddr>,
+        code: &str,
+    ) -> Result<TrustedPeer> {
+        let digits = pairing::normalize_code(code)?;
+        let id = identity::parse_device_id(peer_id)?;
+        ensure!(id != self.endpoint.id(), "that is this device");
+        let mut addrs: Vec<SocketAddr> = addrs.into_iter().take(MAX_TICKET_ADDRS * 2).collect();
+        addrs.extend(self.usb_addr(id));
+        if let Some((_, seen, _)) = self.pairing_seen.lock().unwrap().get(&id) {
+            for a in seen {
+                if !addrs.contains(a) {
+                    addrs.push(*a);
+                }
+            }
+        }
+        let conn = timeout(
+            NET_TIMEOUT,
+            self.endpoint.connect(addr_of(id, &addrs), ALPN_PAIR_CODE),
+        )
+        .await
+        .context("connecting to the other device timed out")?
+        .context("connect to the other device")?;
+        let peer = pairing::type_code(&conn, &digits, &self.me()).await?;
+        let keep: Vec<SocketAddr> = addrs
+            .into_iter()
+            .filter(|a| !self.is_usb_addr(*a))
+            .collect();
+        self.store_peer(id, peer, keep)
+    }
+
+    /// Devices our own mDNS browse saw in pairing mode in the last minute (mdns feature);
+    /// apps with native discovery read the record with [`discovery::parse_pairing_txt`].
+    pub fn pairing_devices(&self) -> Vec<PairingDevice> {
+        let mut seen = self.pairing_seen.lock().unwrap();
+        seen.retain(|_, (_, _, at)| at.elapsed() < Duration::from_mins(1));
+        let mut v: Vec<PairingDevice> = seen
+            .iter()
+            .filter(|(id, _)| **id != self.endpoint.id())
+            .map(|(id, (name, addrs, _))| PairingDevice {
+                id: id.to_z32(),
+                name: name.clone(),
+                addrs: addrs.clone(),
+            })
+            .collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    }
+
+    #[cfg_attr(not(feature = "mdns"), allow(dead_code))]
+    pub(crate) fn saw_pairing_device(&self, id: EndpointId, name: String, addrs: Vec<SocketAddr>) {
+        self.pairing_seen
+            .lock()
+            .unwrap()
+            .insert(id, (name, addrs, Instant::now()));
+    }
+
+    #[cfg(feature = "mdns")]
+    fn advertise_pairing(&self, on: bool) {
+        let mdns = self.mdns.lock().unwrap();
+        let Some(m) = mdns.as_ref() else { return };
+        let mut cur = self.pairing_mdns.lock().unwrap();
+        let old = cur.take();
+        *cur = m.pairing(self, on, old);
+    }
+
+    /// The TXT record of our pairing-mode advert: `v=1`, `p=1`, our id and name.
+    pub fn pairing_txt(&self) -> Vec<(String, String)> {
+        discovery::pairing_txt(&self.endpoint.id(), &self.name)
     }
 
     /// Scanner side: pair with the device that showed `ticket`.
@@ -433,7 +623,53 @@ impl Node {
         if let Some(s) = self.sessions.lock().unwrap().remove(&id) {
             s.conn.close(ERR_FORGOTTEN.into(), b"forgotten");
         }
+        self.rekey_presence()?;
         Ok(())
+    }
+
+    /// S6 (T19): the forgotten device still knows our presence key, so it would keep
+    /// recognising our adverts. Pick a new one, start advertising with it, and give it to the
+    /// devices still paired: now over live sessions, and in every later Hello.
+    fn rekey_presence(&self) -> Result<()> {
+        let key: [u8; 32] = rand::random();
+        self.keys.put(keystore::PRESENCE_KEY, &key)?;
+        ensure!(
+            keystore::get32(&*self.keys, keystore::PRESENCE_KEY)? == Some(key),
+            "the key store did not keep the new presence key"
+        );
+        *self.presence_key.lock().unwrap() = key;
+        *self.presence_nonce.lock().unwrap() = (rand::random(), Instant::now());
+        info!("presence rekeyed");
+        (self.notices)(Notice::PresenceChanged);
+        if let Some(node) = self.this.upgrade() {
+            tokio::spawn(async move {
+                let msg = Control {
+                    kind: Some(control::Kind::PresenceKey(key.to_vec())),
+                };
+                node.broadcast_control(&msg).await;
+            });
+        }
+        Ok(())
+    }
+
+    /// A paired peer told us its presence key (Hello or Control). Authenticated: the
+    /// session's TLS key is `id`, so it can only change its own.
+    fn learn_presence(&self, id: EndpointId, key: &[u8]) {
+        let Ok(k) = <[u8; 32]>::try_from(key) else {
+            return; // absent (older peer) or malformed
+        };
+        let mut trust = self.trust.lock().unwrap();
+        let Some(mut p) = trust.get(&id.to_z32()).cloned() else {
+            return;
+        };
+        let hex_key = hex::encode(k);
+        if p.presence_key != hex_key {
+            p.presence_key = hex_key;
+            match trust.upsert(p) {
+                Ok(()) => info!(peer = %id.fmt_short(), "peer's presence key updated"),
+                Err(e) => warn!("save peer presence key: {e:#}"),
+            }
+        }
     }
 
     /// Addresses found by native discovery (Bonjour / NsdManager) for a paired peer.
@@ -474,7 +710,7 @@ impl Node {
 
     /// Our Bluetooth presence UUID (advertised by the Mac app); rotates like [`Node::presence_txt`].
     pub fn presence_ble_uuid(&self) -> String {
-        discovery::ble_uuid(&self.presence_key, &self.nonce())
+        discovery::ble_uuid(&self.presence_key(), &self.nonce())
     }
 
     /// Which paired peer advertised this Bluetooth service UUID (phone-side scan results).
@@ -499,7 +735,11 @@ impl Node {
     /// Our current presence tag for native mDNS/BLE adverts: (txt key, value) pairs.
     /// Rotates every [`discovery::ROTATE_EVERY`]; re-query and re-advertise on that cadence.
     pub fn presence_txt(&self) -> Vec<(String, String)> {
-        discovery::presence_txt(&self.presence_key, &self.nonce())
+        discovery::presence_txt(&self.presence_key(), &self.nonce())
+    }
+
+    fn presence_key(&self) -> [u8; 32] {
+        *self.presence_key.lock().unwrap()
     }
 
     /// The current presence nonce, rotated first if due.
@@ -941,6 +1181,7 @@ impl Node {
             (None, None, Some((send, recv)))
         };
         let shared = Arc::new(Shared {
+            id: conn.remote_id(),
             peer: Mutex::new(PeerSession {
                 platform: theirs.platform,
                 os_version: theirs.os_version,
@@ -955,7 +1196,11 @@ impl Node {
             _hold: Mutex::new(hold),
         });
         if let Some(recv) = reader {
-            tokio::spawn(read_control(Arc::downgrade(&shared), recv));
+            tokio::spawn(read_control(
+                self.this.clone(),
+                Arc::downgrade(&shared),
+                recv,
+            ));
         }
         shared
     }
@@ -1040,8 +1285,9 @@ impl Node {
 
     fn me(&self) -> Me<'_> {
         Me {
+            id: self.endpoint.id(),
             name: &self.name,
-            presence_key: &self.presence_key,
+            presence_key: self.presence_key(),
         }
     }
 
@@ -1059,6 +1305,7 @@ impl Node {
             platform,
             os_version,
             link: Some(self.link_info(&exporter(conn, NET_LABEL))),
+            presence_key: self.presence_key().to_vec(),
         }
     }
 
@@ -1074,6 +1321,7 @@ impl Node {
 
     /// Records the LAN addresses a peer announced in its Hello, for later Wi-Fi dialing.
     fn learn_addrs(&self, id: EndpointId, h: &Hello) {
+        self.learn_presence(id, &h.presence_key);
         let addrs: Vec<SocketAddr> = (h.addrs.iter().take(MAX_TICKET_ADDRS))
             .filter_map(|a| a.parse().ok())
             .filter(|a: &SocketAddr| !a.ip().is_loopback() && !a.ip().is_unspecified())
@@ -1081,6 +1329,10 @@ impl Node {
         if !addrs.is_empty() {
             self.remember_addrs(id, &addrs);
         }
+    }
+
+    pub(crate) fn is_trusted(&self, id: EndpointId) -> bool {
+        self.trust.lock().unwrap().get(&id.to_z32()).is_some()
     }
 
     /// Parses `peer_id` and checks it is paired.
@@ -1139,30 +1391,128 @@ impl Node {
             IncomingAddr::Ip(a) => Some(a),
             _ => None,
         };
+        // P3.6: cap handshakes in flight, per source address and overall, before any work.
+        let Some(_slot) = UnauthSlot::take(&self.unauth, from, Stage::Handshake) else {
+            inc.refuse();
+            debug!(?from, "refused connection: too many handshakes in flight");
+            return Ok(());
+        };
         let conn = inc.await.context("handshake")?;
-        if conn.alpn() == ALPN_PAIR {
-            self.handle_pair(conn, from).await
-        } else if conn.alpn() == ALPN_SESSION {
+        drop(_slot);
+        if conn.alpn() == ALPN_SESSION {
             self.handle_session(conn, from).await
+        } else if conn.alpn() == ALPN_PAIR || conn.alpn() == ALPN_PAIR_CODE {
+            // Pairing connections are from keys we don't know yet: capped separately, and
+            // refused before any message is read unless a ticket or code is on screen.
+            let Some(_slot) = UnauthSlot::take(&self.unauth, from, Stage::Pairing) else {
+                conn.close(ERR_LIMIT.into(), b"too many pairing attempts");
+                bail!("too many pairing connections");
+            };
+            if conn.alpn() == ALPN_PAIR {
+                self.handle_pair(conn, from).await
+            } else {
+                self.handle_pair_code(conn, from).await
+            }
         } else {
             bail!("unexpected ALPN") // TLS only negotiates the ALPNs we configured
         }
     }
 
     async fn handle_pair(&self, conn: Connection, from: Option<SocketAddr>) -> Result<()> {
-        if self.ticket.lock().unwrap().is_none() {
-            conn.close(pairing::ERR_PAIR_REJECTED.into(), b"not pairing");
+        if !self
+            .ticket
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|t| Instant::now() < t.expires)
+        {
+            conn.close(pairing::ERR_PAIR_FAILED.into(), pairing::REASON_NOT_SHOWN);
             bail!("pairing attempt while no ticket is shown");
         }
-        let take = || {
-            let t = self.ticket.lock().unwrap().take();
-            t.filter(|(_, exp)| Instant::now() < *exp).map(|(s, _)| s)
-        };
-        let peer = pairing::show(&conn, take, &self.me(), &self.confirm).await?;
+        let check = |test: &dyn Fn(&[u8; 32]) -> bool| self.check_ticket(test);
+        let peer = pairing::show(&conn, check, &self.me(), &self.confirm).await?;
         // a USB shim address is per bridge: never persist it
         let from = from.filter(|a| !self.is_usb_addr(*a));
         self.store_peer(conn.remote_id(), peer, from.into_iter().collect())?;
         Ok(())
+    }
+
+    /// S1 (T15): the ticket is burnt only by a valid proof. Invalid ones are counted, and after
+    /// [`pairing::MAX_TICKET_FAILURES`] the ticket is replaced so its secret stops working.
+    fn check_ticket(&self, test: &dyn Fn(&[u8; 32]) -> bool) -> Option<[u8; 32]> {
+        let mut slot = self.ticket.lock().unwrap();
+        let t = slot.as_mut().filter(|t| Instant::now() < t.expires)?;
+        if test(&t.secret) {
+            return slot.take().map(|t| t.secret);
+        }
+        t.failures += 1;
+        warn!(failures = t.failures, "invalid pairing ticket proof");
+        if t.failures < pairing::MAX_TICKET_FAILURES {
+            return None;
+        }
+        let secret: [u8; 32] = rand::random();
+        *t = LiveTicket {
+            secret,
+            expires: Instant::now() + TICKET_TTL,
+            failures: 0,
+        };
+        drop(slot);
+        let ticket = self.ticket_string(secret);
+        warn!("pairing ticket replaced after too many invalid proofs");
+        (self.notices)(Notice::TicketReplaced { ticket });
+        None
+    }
+
+    async fn handle_pair_code(&self, conn: Connection, from: Option<SocketAddr>) -> Result<()> {
+        let code = self
+            .code
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|c| Instant::now() < c.expires)
+            .map(|c| c.digits.clone());
+        let Some(code) = code else {
+            conn.close(pairing::ERR_PAIR_FAILED.into(), pairing::REASON_NOT_SHOWN);
+            bail!("typed-code pairing attempt while no code is shown");
+        };
+        let judge = |right: bool| self.judge_code(&code, right);
+        let peer = pairing::show_code(&conn, code.clone(), judge, &self.me()).await?;
+        let from = from.filter(|a| !self.is_usb_addr(*a));
+        self.store_peer(conn.remote_id(), peer, from.into_iter().collect())?;
+        Ok(())
+    }
+
+    /// One guess at the typed code, decided against the code live now (T16).
+    fn judge_code(&self, guessed_against: &str, right: bool) -> Guess {
+        let mut slot = self.code.lock().unwrap();
+        let Some(c) = slot
+            .as_mut()
+            .filter(|c| c.digits == guessed_against && Instant::now() < c.expires)
+        else {
+            return Guess::Gone;
+        };
+        if right {
+            *slot = None;
+            drop(slot);
+            #[cfg(feature = "mdns")]
+            self.advertise_pairing(false);
+            return Guess::Right;
+        }
+        c.failures += 1;
+        let n = c.failures;
+        if n < pairing::MAX_CODE_FAILURES {
+            drop(slot);
+            warn!(attempts = n, "wrong pairing code typed");
+            (self.notices)(Notice::WrongCode { attempts: n });
+            return Guess::Wrong(n);
+        }
+        *slot = None;
+        drop(slot);
+        #[cfg(feature = "mdns")]
+        self.advertise_pairing(false);
+        warn!("pairing code burnt after {n} wrong guesses");
+        (self.notices)(Notice::CodeBurnt);
+        Guess::Burnt
     }
 
     /// Session access control: the remote key is authenticated by TLS; it must be in the
@@ -1217,6 +1567,78 @@ impl Node {
             }
         }
         debug!(remote = %peer, reason = ?conn.close_reason(), "session ended");
+    }
+}
+
+/// A device advertising typed-code pairing mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairingDevice {
+    pub id: String,
+    pub name: String,
+    pub addrs: Vec<SocketAddr>,
+}
+
+/// Caps on connections from keys we haven't authenticated as paired (P3.6).
+pub const MAX_HANDSHAKES: usize = 64;
+pub const MAX_HANDSHAKES_PER_IP: usize = 16;
+pub const MAX_PAIRING: usize = 8;
+pub const MAX_PAIRING_PER_IP: usize = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Stage {
+    Handshake,
+    Pairing,
+}
+
+#[derive(Default)]
+struct Unauth {
+    total: HashMap<Stage, usize>,
+    per_ip: HashMap<(Stage, std::net::IpAddr), usize>,
+}
+
+/// One counted unauthenticated connection; released on drop.
+struct UnauthSlot<'a> {
+    unauth: &'a Mutex<Unauth>,
+    stage: Stage,
+    ip: Option<std::net::IpAddr>,
+}
+
+impl<'a> UnauthSlot<'a> {
+    fn take(unauth: &'a Mutex<Unauth>, from: Option<SocketAddr>, stage: Stage) -> Option<Self> {
+        let (max, max_ip) = match stage {
+            Stage::Handshake => (MAX_HANDSHAKES, MAX_HANDSHAKES_PER_IP),
+            Stage::Pairing => (MAX_PAIRING, MAX_PAIRING_PER_IP),
+        };
+        let ip = from.map(|a| a.ip());
+        let mut u = unauth.lock().unwrap();
+        let total = u.total.get(&stage).copied().unwrap_or(0);
+        let here = ip.map_or(0, |ip| u.per_ip.get(&(stage, ip)).copied().unwrap_or(0));
+        if total >= max || here >= max_ip {
+            return None;
+        }
+        *u.total.entry(stage).or_default() += 1;
+        if let Some(ip) = ip {
+            *u.per_ip.entry((stage, ip)).or_default() += 1;
+        }
+        Some(Self { unauth, stage, ip })
+    }
+}
+
+impl Drop for UnauthSlot<'_> {
+    fn drop(&mut self) {
+        let mut u = self.unauth.lock().unwrap();
+        if let Some(n) = u.total.get_mut(&self.stage) {
+            *n -= 1;
+        }
+        if let Some(ip) = self.ip {
+            let k = (self.stage, ip);
+            if let Some(n) = u.per_ip.get_mut(&k) {
+                *n -= 1;
+                if *n == 0 {
+                    u.per_ip.remove(&k);
+                }
+            }
+        }
     }
 }
 
@@ -1379,7 +1801,11 @@ async fn send_control(sh: &Shared, msg: &Control) -> Result<()> {
 }
 
 /// Reads the peer's Control messages until the session ends.
-async fn read_control(shared: std::sync::Weak<Shared>, mut recv: RecvStream) {
+async fn read_control(
+    node: std::sync::Weak<Node>,
+    shared: std::sync::Weak<Shared>,
+    mut recv: RecvStream,
+) {
     loop {
         let msg = match read_msg::<_, Control>(&mut recv).await {
             Ok(m) => m,
@@ -1392,6 +1818,11 @@ async fn read_control(shared: std::sync::Weak<Shared>, mut recv: RecvStream) {
         match msg.kind {
             Some(control::Kind::LinkUpdate(l)) => sh.peer.lock().unwrap().link = l,
             Some(control::Kind::Settings(s)) => sh.peer.lock().unwrap().settings = s,
+            Some(control::Kind::PresenceKey(k)) => {
+                if let Some(n) = node.upgrade() {
+                    n.learn_presence(sh.id, &k);
+                }
+            }
             // Direct-link upgrades are P5 (link.upgrade/1); a peer only sends them once both list it.
             Some(other) => debug!("control message not handled yet: {other:?}"),
             None => {} // a kind this version doesn't know

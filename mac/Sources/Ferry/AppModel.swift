@@ -70,6 +70,9 @@ final class AppModel {
     var stoppedPhones: Set<String> = []
     /// After the user confirms a pairing code (closes the Pair window).
     var onPaired: (String) -> Void = { _ in }
+    /// The Pair window, while open: a new ticket after too many bad attempts (S1), and wrong or
+    /// burnt typed codes (T16).
+    var onPairingNotice: (FfiNotice) -> Void = { _ in }
 
     init() {
         startTask = Task { await start() }
@@ -92,7 +95,9 @@ final class AppModel {
                 dataDir: dataDir.path,
                 deviceName: Host.current().localizedName ?? "Mac",
                 downloadDir: downloads.path,
-                delegate: Bridge(model: self)
+                delegate: Bridge(model: self),
+                // Keys in the Keychain (S3); the first start moves the old key files there.
+                keyStore: AppKeys()
             )
             self.node = node
             status = ""
@@ -244,6 +249,20 @@ final class AppModel {
     }
 
     // MARK: called via Bridge
+
+    func handle(_ notice: FfiNotice) {
+        switch notice {
+        case .presenceChanged:
+            bluetooth?.readvertise() // the new tag, not the forgotten device's
+        case .codeBurnt:
+            onPairingNotice(notice)
+            showAlert("Someone typed three wrong pairing codes",
+                      "That code no longer works. If those weren't all your tries, someone nearby tried to pair with this Mac. "
+                          + "Show a new code to pair.")
+        case .ticketReplaced, .wrongCode:
+            onPairingNotice(notice)
+        }
+    }
 
     func confirmPairing(peerName: String, code: String) -> Bool {
         let ok = showAlert("Pair with \(peerName)?", "Check that \(peerName) shows the same code:\n\n\(code)",
@@ -476,10 +495,31 @@ final class Bridge: FerryDelegate {
         Task { await stream.finish() }
     }
 
+    func onNotice(notice: FfiNotice) {
+        Task { @MainActor in model.handle(notice) }
+    }
+
     func confirmPairing(peerName: String, code: String) async -> Bool {
         let ok = await model.confirmPairing(peerName: peerName, code: code)
         // The trust store is written right after we return; the 2 s tick shows the peer if this is too early.
         if ok { await model.refreshPeers() }
         return ok
+    }
+}
+
+/// The core's key store over the Keychain (FerryLogic.KeychainStore).
+final class AppKeys: FfiKeyStore {
+    private let store = KeychainStore()
+
+    func get(name: String) throws -> Data? {
+        do { return try store.get(name) } catch { throw FerryError.Failed(reason: "\(error)") }
+    }
+
+    func put(name: String, value: Data) throws {
+        do { try store.put(name, value) } catch { throw FerryError.Failed(reason: "\(error)") }
+    }
+
+    func delete(name: String) throws {
+        do { try store.delete(name) } catch { throw FerryError.Failed(reason: "\(error)") }
     }
 }

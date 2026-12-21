@@ -13,6 +13,7 @@ import dev.ferry.core.FerryException
 import dev.ferry.core.FerryNode
 import dev.ferry.core.FfiEvent
 import dev.ferry.core.FfiFileEvent
+import dev.ferry.core.FfiNotice
 import dev.ferry.core.FfiPeer
 import dev.ferry.core.FfiSource
 import dev.ferry.core.ScreenStream
@@ -64,6 +65,8 @@ object Ferry {
     val usb = MutableStateFlow<Set<String>>(emptySet())
     /** A pairing started here is in progress. */
     val pairing = MutableStateFlow(false)
+    /** A ferry://pair link opened from outside the app, waiting for the user's tap (S5: never auto-pairs). */
+    val linkTicket = MutableStateFlow<String?>(null)
     val recent = MutableStateFlow<List<Recent>>(emptyList())
     val prompt = MutableStateFlow<PairPrompt?>(null)
 
@@ -281,6 +284,15 @@ class Bridge(private val ctx: Context) : FerryDelegate {
     }
 
     override fun onScreenStream(peerId: String, stream: ScreenStream) = Screen.open(ctx, peerId, stream)
+
+    override fun onNotice(notice: FfiNotice) {
+        when (notice) {
+            // After forgetting a Mac: advertise the new presence tag now, not at the next 15-min round.
+            is FfiNotice.PresenceChanged -> Ferry.scope.launch(Dispatchers.Main) { FerryService.instance?.readvertise() }
+            // The phone scans and types; it doesn't show tickets or codes.
+            is FfiNotice.TicketReplaced, is FfiNotice.WrongCode, is FfiNotice.CodeBurnt -> {}
+        }
+    }
 
     override suspend fun confirmPairing(peerName: String, code: String): Boolean {
         val p = PairPrompt(peerName, code)

@@ -189,7 +189,7 @@ fn rust_roundtrip(name: &str, bytes: &[u8]) -> Vec<u8> {
             }
         };
     }
-    types!(Hello PairHello PairConfirm FileItem Offer ItemAccept OfferReply DataHeader ItemDone
+    types!(Hello PairHello PairConfirm PakeMsg FileItem Offer ItemAccept OfferReply DataHeader ItemDone
         ItemResult Event NotifButton Notification NotificationRemoved NotificationAction Clipboard
         NowPlaying MediaCommand Battery Ring Link SmsThreadsRequest SmsThread SmsThreads
         SmsMessagesRequest SmsMessage SmsMessages SmsSend SmsMarkRead PhoneRunning SmsRead Call

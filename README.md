@@ -40,6 +40,9 @@ $F --data-dir /tmp/ferryB send MacA /tmp/big.bin                      # prints M
 ```
 On one machine, edit the ticket's `a=` to `127.0.0.1:<port>`. Over Wi-Fi, use the ticket as printed.
 
+Without a camera (P3, typed code): `ferry pair-code` on one device prints 8 digits; `ferry pair-type <digits>`
+on the other finds it over mDNS (or add `--peer <id> --addr ip:port`) and pairs.
+
 ## Phase 0 status (foundation)
 
 | Exit check | Result |
@@ -165,6 +168,24 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | Disk full | ✅ refused up front by the free-space check; ENOSPC while writing reports NO_SPACE (unit test, no real full disk here) |
 | Manifest and frame fuzzers for 1 h | ⏳ 20,000 random inputs in a unit test only; cargo-fuzz targets come with P3.6 |
 | 2 GB folder Mac to vivo and back over USB and Wi-Fi with a cable pull | ⏳ device test |
+
+## P3 status (pairing and hardening)
+
+| Item | Result |
+|---|---|
+| S1 (T15): QR ticket burnt only by a valid proof; after 10 invalid ones a new ticket, and the app shows it | ✅ core + Mac (Pair window swaps the QR); attack tests in `core/src/pairing.rs` |
+| Typed 8-digit code, SPAKE2 (RustCrypto, Ed25519) on `ferry/pair/2`, confirmation MAC bound to the TLS exporter (T16) | ✅ core, CLI (`pair-code`, `pair-type`), Mac (show and type), Android (type); pairing-mode mDNS record `p=1` with no part of the code |
+| One guess per connection, three wrong codes burn the code, both sides warn | ✅ tested, also with guesses in parallel (at most 3 are ever checked) |
+| S3 (T20): `KeyStore` trait in the core; Keychain (Mac), Android Keystore (AES-GCM, StrongBox when present); one-time migration from the 0600 files | ✅; the core moves every old `*.key` file and the presence keys in `peers.json`, then deletes them; ⏳ on-device check on the vivo |
+| S4 (T21): bridge caps: 8 overall, 1 per device, 1 per adb serial, 2 to unpaired devices (USB only), 4 hellos in flight | ✅ `core/src/usb.rs` |
+| S5: a `ferry://pair` link from another app (or from the Mac over USB) shows the target and needs a tap | ✅ Android |
+| S6 (T19): presence rekeyed on forget; still-paired devices get the new key over Control now and in every Hello | ✅ core, Mac and Android re-advertise at once |
+| FRY2 signed bridge hello: key, nonce, time (±120 s), Ed25519 signature; nonces never reused; Bluetooth only from paired devices | ✅; `FRY1` peers are refused with "update the other device" |
+| Gate before any parser; caps on unauthenticated connections (64 handshakes, 16 per address; 8 pairing connections, 2 per address) | ✅ |
+| Identity checks: mismatched ticket key and address, a paired device using another's name, a forgotten device dialing in | ✅ `cli/tests/hardening.rs` |
+| cargo-fuzz targets: Hello, framing, Manifest, chunk frames, Event, bridge hello and frames, pairing inputs | ✅ `fuzz/`; 60 s each on every PR, 1 h each nightly (`.github/workflows/fuzz.yml`); FSP frames come with FSP2 in Rust (P9) |
+| No key bytes in files on Mac or Android | ✅ tested in the core (`no_key_bytes_in_files_after_migration`) and the Android store (`KeysTest`); ⏳ on the devices |
+| Device tests: typed-code pairing Mac with vivo; key migration on the vivo | ⏳ |
 
 ## Shared test vectors and wire pins
 

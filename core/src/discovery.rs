@@ -3,6 +3,10 @@
 //!
 //! TXT: `v=1`, `n=<hex 8-byte nonce>`, `t=<hex first 8 bytes of blake3_keyed(presence_key, nonce)>`.
 //! Nothing else identifying: the instance and host names are random and rotate with the nonce.
+//!
+//! Pairing mode (typed code, T16): while a code is shown the device registers a second record
+//! with TXT `v=1`, `p=1`, `i=<device id>`, `d=<device name>`, so a device without a camera can
+//! list it. The record holds no part of the code; dialing it still checks the key in TLS.
 
 use std::time::Duration;
 
@@ -84,6 +88,27 @@ pub fn match_txt<'a>(
     match_tag(peers, &nonce, &t)
 }
 
+/// TXT of the pairing-mode record.
+pub fn pairing_txt(id: &iroh::EndpointId, name: &str) -> Vec<(String, String)> {
+    vec![
+        ("v".into(), "1".into()),
+        ("p".into(), "1".into()),
+        ("i".into(), id.to_z32()),
+        ("d".into(), crate::pairing::clean_name(name)),
+    ]
+}
+
+/// (device id, name) of a pairing-mode record; anything else → None.
+pub fn parse_pairing_txt<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> Option<(iroh::EndpointId, String)> {
+    if get("v")? != "1" || get("p")? != "1" {
+        return None;
+    }
+    let id = crate::identity::parse_device_id(get("i")?).ok()?;
+    Some((id, crate::pairing::clean_name(get("d").unwrap_or(""))))
+}
+
 #[cfg(feature = "mdns")]
 pub(crate) use mdns::Mdns;
 
@@ -95,13 +120,45 @@ mod mdns {
     use anyhow::Result;
     use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
-    use super::{ROTATE_EVERY, match_txt};
+    use super::{ROTATE_EVERY, match_txt, parse_pairing_txt};
     use crate::MDNS_SERVICE;
     use crate::node::{Node, is_link_local_v6};
 
     pub(crate) struct Mdns {
         daemon: ServiceDaemon,
         task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Mdns {
+        /// Registers the pairing-mode record (`on`) or removes it; `current` is the fullname
+        /// registered now, if any. Returns the new one.
+        pub(crate) fn pairing(
+            &self,
+            node: &Node,
+            on: bool,
+            current: Option<String>,
+        ) -> Option<String> {
+            if let Some(old) = current {
+                let _ = self.daemon.unregister(&old);
+            }
+            if !on {
+                return None;
+            }
+            let instance = format!("ferry-pair-{}", hex::encode(rand::random::<[u8; 4]>()));
+            let host = format!("{instance}.local.");
+            let txt = node.pairing_txt();
+            let info = ServiceInfo::new(MDNS_SERVICE, &instance, &host, (), node.port(), &txt[..])
+                .ok()?
+                .enable_addr_auto();
+            let full = info.get_fullname().to_string();
+            match self.daemon.register(info) {
+                Ok(()) => Some(full),
+                Err(e) => {
+                    tracing::warn!("mDNS pairing record: {e:#}");
+                    None
+                }
+            }
+        }
     }
 
     impl Mdns {
@@ -128,9 +185,6 @@ mod mdns {
                         }
                         ev = browse.recv_async() => match ev {
                             Ok(ServiceEvent::ServiceResolved(s)) if Some(&s.fullname) != ours.as_ref() => {
-                                let Some(id) = match_txt(&node.peers(), |k| s.get_property_val_str(k)) else {
-                                    continue;
-                                };
                                 let addrs: Vec<SocketAddr> = s
                                     .addresses
                                     .iter()
@@ -141,6 +195,13 @@ mod mdns {
                                 if addrs.is_empty() {
                                     continue;
                                 }
+                                if let Some((id, name)) = parse_pairing_txt(|k| s.get_property_val_str(k)) {
+                                    node.saw_pairing_device(id, name, addrs);
+                                    continue;
+                                }
+                                let Some(id) = match_txt(&node.peers(), |k| s.get_property_val_str(k)) else {
+                                    continue;
+                                };
                                 tracing::debug!(peer = %id, ?addrs, "mDNS found paired peer");
                                 if let Err(e) = node.add_peer_addrs(&id, addrs) {
                                     tracing::warn!("add mDNS addrs: {e:#}");

@@ -6,7 +6,10 @@ pub mod capabilities;
 pub mod channel;
 pub mod discovery;
 pub mod file;
+#[cfg(feature = "fuzzing")]
+pub mod fuzz;
 pub mod identity;
+pub mod keystore;
 pub mod node;
 pub mod pairing;
 pub mod sanitize;
@@ -22,6 +25,8 @@ pub use ferry_proto::v1 as proto;
 pub const ALPN_SESSION: &[u8] = b"ferry/1";
 /// ALPN for the one-time pairing exchange.
 pub const ALPN_PAIR: &[u8] = b"ferry/pair/1";
+/// ALPN for pairing with a typed 8-digit code (SPAKE2).
+pub const ALPN_PAIR_CODE: &[u8] = b"ferry/pair/2";
 pub const PROTOCOL_VERSION: u32 = 1;
 /// mDNS service type, also what the native apps register with Bonjour/NsdManager.
 pub const MDNS_SERVICE: &str = "_ferry._udp.local.";
