@@ -26,9 +26,13 @@ import Testing
 }
 
 @Test func pastePrompt() {
+    // shouldOffer is mutating, so call it outside #expect (the macro passes an immutable copy)
     var p = PastePrompt()
-    #expect(!p.shouldOffer(changeCount: 1, hasContent: false))
-    #expect(p.shouldOffer(changeCount: 2, hasContent: true))
-    #expect(!p.shouldOffer(changeCount: 2, hasContent: true))
-    #expect(p.shouldOffer(changeCount: 3, hasContent: true))
+    let answers = [
+        p.shouldOffer(changeCount: 1, hasContent: false),
+        p.shouldOffer(changeCount: 2, hasContent: true),
+        p.shouldOffer(changeCount: 2, hasContent: true),
+        p.shouldOffer(changeCount: 3, hasContent: true),
+    ]
+    #expect(answers == [false, true, false, true])
 }
