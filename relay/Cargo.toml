@@ -1,0 +1,27 @@
+[package]
+name = "ferry-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Ferry's self-hosted relay (P13.1): iroh's relay server, pinned by certificate, open only to listed devices"
+
+[[bin]]
+name = "ferry-relay"
+path = "src/main.rs"
+
+[dependencies]
+iroh-relay = { version = "1.4", default-features = false, features = ["server"] }
+iroh-base = "1.4"
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+tokio = { workspace = true, features = ["signal"] }
+anyhow.workspace = true
+blake3.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+ferry-core.workspace = true
+iroh.workspace = true
+tempfile = "3"
