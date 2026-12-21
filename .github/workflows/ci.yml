@@ -110,12 +110,14 @@ jobs:
 
   mac:
     name: Swift tests (FerryLogic)
-    runs-on: macos-15
+    # Intel: GitHub's Apple-silicon runners were out of capacity for hours (jobs never started);
+    # scripts/build-apple.sh builds for whichever Mac it runs on.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       # mac/Package.swift links the generated FerryCoreFFI.xcframework, so build it first.
       - run: scripts/build-apple.sh
@@ -178,12 +180,12 @@ jobs:
 
   ios:
     name: iPhone and iPad app (simulator build)
-    runs-on: macos-15
+    runs-on: macos-15-intel # see the Swift tests job
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - uses: Swatinem/rust-cache@v2
       # iOS 26 APIs (continued-processing tasks) need Xcode 26: pick the newest installed
       - name: Xcode
