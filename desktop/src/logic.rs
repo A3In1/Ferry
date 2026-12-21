@@ -1,0 +1,404 @@
+//! The desktop app's rules, kept free of Tauri and the OS so they can be tested anywhere.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use ferry_core::file::FileEvent;
+use serde::{Deserialize, Serialize};
+
+/// What the person chose in Settings; saved as `settings.json` in the data folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Where received files go; `None` = the Downloads folder.
+    pub download_dir: Option<PathBuf>,
+    /// Copying text here sends it to paired devices that are connected, and theirs comes here.
+    pub clipboard_sync: bool,
+    /// Show the phone's notifications here. Off by default on Windows, where Phone Link does it.
+    pub phone_notifications: bool,
+    /// Links sent from a phone open in the browser.
+    pub open_links: bool,
+    /// Devices whose direct Wi-Fi link may start without asking ("Always for this device").
+    pub direct_always: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            download_dir: None,
+            clipboard_sync: true,
+            phone_notifications: !cfg!(windows),
+            open_links: true,
+            direct_always: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// Atomic replace, like the core's trust store.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(tmp, path)
+    }
+}
+
+/// Keeps clipboard sync from bouncing: text that arrived from a peer isn't sent back out, and
+/// the same text isn't sent twice in a row.
+#[derive(Debug, Default)]
+pub struct ClipEcho {
+    last: Option<blake3::Hash>,
+}
+
+impl ClipEcho {
+    /// Text we just put on the clipboard for a peer.
+    pub fn received(&mut self, text: &str) {
+        self.last = Some(blake3::hash(text.as_bytes()));
+    }
+
+    /// The clipboard now holds `text`: send it?
+    pub fn should_send(&mut self, text: &str) -> bool {
+        if text.trim().is_empty() || text.len() > MAX_CLIP {
+            return false;
+        }
+        let h = blake3::hash(text.as_bytes());
+        if self.last == Some(h) {
+            return false;
+        }
+        self.last = Some(h);
+        true
+    }
+}
+
+/// Clipboard text larger than this isn't synced (the event limit is 1 MiB).
+pub const MAX_CLIP: usize = 256 << 10;
+
+/// `text` if it is one web link, nothing else (what "Continue on" sends).
+pub fn web_link(text: &str) -> Option<String> {
+    let t = text.trim();
+    let ok = (t.starts_with("https://") || t.starts_with("http://"))
+        && !t.contains(char::is_whitespace)
+        && t.len() > "https://".len()
+        && t.len() <= 8 << 10;
+    ok.then(|| t.to_string())
+}
+
+/// A link from a peer may only open in the browser if it is http(s).
+pub fn safe_to_open(url: &str) -> bool {
+    web_link(url).is_some()
+}
+
+/// One row in the window's transfer list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TransferRow {
+    pub id: String,
+    pub outgoing: bool,
+    pub title: String,
+    pub done: u64,
+    pub total: u64,
+    /// "running", "done", "failed" or "cancelled"
+    pub state: String,
+    pub detail: String,
+    /// Received: the folder or file to show.
+    pub saved: Option<PathBuf>,
+}
+
+/// Transfers as the window shows them, newest first, built from the core's file events.
+#[derive(Debug, Default)]
+pub struct Transfers {
+    rows: Vec<TransferRow>,
+    /// per transfer: bytes done per file index
+    parts: HashMap<String, HashMap<u32, u64>>,
+}
+
+const KEEP_ROWS: usize = 20;
+
+fn names_title(verb: &str, names: &[String]) -> String {
+    match names {
+        [] => format!("{verb} files"),
+        [one] => format!("{verb} {one}"),
+        [first, rest @ ..] => format!("{verb} {first} and {} more", rest.len()),
+    }
+}
+
+impl Transfers {
+    pub fn rows(&self) -> Vec<TransferRow> {
+        self.rows.clone()
+    }
+
+    fn row(&mut self, id: &str) -> Option<&mut TransferRow> {
+        self.rows.iter_mut().find(|r| r.id == id)
+    }
+
+    fn start(&mut self, row: TransferRow) {
+        self.rows.retain(|r| r.id != row.id);
+        self.rows.insert(0, row);
+        self.rows.truncate(KEEP_ROWS);
+    }
+
+    /// Applies one core event; true if the list changed.
+    pub fn apply(&mut self, e: &FileEvent) -> bool {
+        match e {
+            FileEvent::Offered {
+                transfer_id,
+                names,
+                total_bytes,
+            }
+            | FileEvent::Sending {
+                transfer_id,
+                names,
+                total_bytes,
+            } => {
+                let outgoing = matches!(e, FileEvent::Sending { .. });
+                self.start(TransferRow {
+                    id: hex::encode(transfer_id),
+                    outgoing,
+                    title: names_title(if outgoing { "Sending" } else { "Receiving" }, names),
+                    done: 0,
+                    total: *total_bytes,
+                    state: "running".into(),
+                    detail: String::new(),
+                    saved: None,
+                });
+            }
+            FileEvent::Progress {
+                transfer_id,
+                index,
+                done,
+                ..
+            } => {
+                let id = hex::encode(transfer_id);
+                let parts = self.parts.entry(id.clone()).or_default();
+                parts.insert(*index, *done);
+                let sum: u64 = parts.values().sum();
+                let Some(r) = self.row(&id) else { return false };
+                r.done = sum.min(r.total.max(sum));
+            }
+            FileEvent::Saved {
+                transfer_id, path, ..
+            } => {
+                let id = hex::encode(transfer_id);
+                let Some(r) = self.row(&id) else { return false };
+                r.saved = Some(path.clone());
+                if r.done >= r.total {
+                    r.state = "done".into();
+                }
+            }
+            FileEvent::Failed {
+                transfer_id, error, ..
+            } => {
+                let id = hex::encode(transfer_id);
+                let Some(r) = self.row(&id) else { return false };
+                r.state = "failed".into();
+                r.detail = error.clone();
+            }
+            FileEvent::Cancelled {
+                transfer_id,
+                by_peer,
+            } => {
+                let id = hex::encode(transfer_id);
+                let Some(r) = self.row(&id) else { return false };
+                r.state = "cancelled".into();
+                r.detail = if *by_peer {
+                    "Cancelled on the other device".into()
+                } else {
+                    "Cancelled".into()
+                };
+            }
+        }
+        true
+    }
+
+    /// A send finished (the core's report): mark the row done or failed.
+    pub fn finished(&mut self, id: &str, result: Result<u64, String>) {
+        let Some(r) = self.row(id) else { return };
+        match result {
+            Ok(bytes) => {
+                r.state = "done".into();
+                r.done = bytes.max(r.done);
+                r.detail = format!("Sent {}", human_bytes(bytes));
+            }
+            Err(e) if r.state == "cancelled" => {
+                let _ = e;
+            }
+            Err(e) => {
+                r.state = "failed".into();
+                r.detail = e;
+            }
+        }
+        self.parts.remove(id);
+    }
+}
+
+/// "2.1 GB", "340 KB", "12 bytes" (decimal units, like Finder and Files).
+pub fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
+    if n < 1000 {
+        return format!("{n} bytes");
+    }
+    let mut v = n as f64 / 1000.0;
+    let mut u = 0;
+    while v >= 1000.0 && u < UNITS.len() - 1 {
+        v /= 1000.0;
+        u += 1;
+    }
+    if v < 10.0 {
+        format!("{v:.1} {}", UNITS[u])
+    } else {
+        format!("{v:.0} {}", UNITS[u])
+    }
+}
+
+/// The question before leaving Wi-Fi for a direct link (Linux joins like a Mac).
+pub fn direct_prompt(peer: &str, bytes: u64, purpose: &str) -> String {
+    let what = match purpose {
+        "screen" => format!("for a faster screen link with {peer}"),
+        "camera" => format!("to use {peer} as a camera"),
+        _ if bytes > 0 => format!("to receive {} from {peer}", human_bytes(bytes)),
+        _ => format!("for a faster link with {peer}"),
+    };
+    format!(
+        "This computer will leave its Wi-Fi {what}. It reconnects when the transfer ends, and has \
+         no internet while it's on {peer}'s network."
+    )
+}
+
+/// What a phone notification shows here: (summary, body), or `None` for an empty one.
+pub fn notification_text(app: &str, title: &str, text: &str) -> Option<(String, String)> {
+    let summary = match (app.trim(), title.trim()) {
+        ("", "") => return None,
+        (a, "") => a.to_string(),
+        ("", t) => t.to_string(),
+        (a, t) => format!("{t} ({a})"),
+    };
+    Some((summary, text.trim().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        assert_eq!(Settings::load(&p), Settings::default());
+        let s = Settings {
+            clipboard_sync: false,
+            direct_always: vec!["abc".into()],
+            ..Default::default()
+        };
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+        // fields added later take their defaults
+        std::fs::write(&p, br#"{"clipboard_sync": false}"#).unwrap();
+        let l = Settings::load(&p);
+        assert!(!l.clipboard_sync && l.open_links);
+        // a damaged file doesn't stop the app
+        std::fs::write(&p, b"{not json").unwrap();
+        assert_eq!(Settings::load(&p), Settings::default());
+    }
+
+    #[test]
+    fn clipboard_doesnt_bounce() {
+        let mut e = ClipEcho::default();
+        e.received("from the phone");
+        assert!(!e.should_send("from the phone"));
+        assert!(e.should_send("typed here"));
+        assert!(!e.should_send("typed here"));
+        assert!(!e.should_send("   "));
+        assert!(!e.should_send(&"x".repeat(MAX_CLIP + 1)));
+    }
+
+    #[test]
+    fn links() {
+        assert_eq!(
+            web_link(" https://ferry.dev/a?b=1 "),
+            Some("https://ferry.dev/a?b=1".into())
+        );
+        assert!(web_link("see https://ferry.dev").is_none());
+        assert!(web_link("https://").is_none());
+        assert!(!safe_to_open("file:///etc/passwd"));
+        assert!(!safe_to_open("javascript:alert(1)"));
+        assert!(safe_to_open("http://example.com"));
+    }
+
+    #[test]
+    fn transfers_follow_events() {
+        let id = [7u8; 16];
+        let mut t = Transfers::default();
+        t.apply(&FileEvent::Offered {
+            transfer_id: id,
+            names: vec!["a.jpg".into(), "b.jpg".into()],
+            total_bytes: 10,
+        });
+        let r = &t.rows()[0];
+        assert_eq!(r.title, "Receiving a.jpg and 1 more");
+        assert!(!r.outgoing);
+        t.apply(&FileEvent::Progress {
+            transfer_id: id,
+            index: 0,
+            done: 4,
+            total: 4,
+        });
+        t.apply(&FileEvent::Progress {
+            transfer_id: id,
+            index: 1,
+            done: 6,
+            total: 6,
+        });
+        assert_eq!(t.rows()[0].done, 10);
+        t.apply(&FileEvent::Saved {
+            transfer_id: id,
+            index: 1,
+            path: "/dl/b.jpg".into(),
+        });
+        assert_eq!(t.rows()[0].state, "done");
+
+        let s = [8u8; 16];
+        t.apply(&FileEvent::Sending {
+            transfer_id: s,
+            names: vec!["c.mov".into()],
+            total_bytes: 5,
+        });
+        assert_eq!(t.rows()[0].title, "Sending c.mov");
+        t.apply(&FileEvent::Cancelled {
+            transfer_id: s,
+            by_peer: true,
+        });
+        t.finished(&hex::encode(s), Err("cancelled".into()));
+        assert_eq!(t.rows()[0].state, "cancelled");
+        assert_eq!(t.rows()[0].detail, "Cancelled on the other device");
+        for i in 0..30u8 {
+            t.apply(&FileEvent::Sending {
+                transfer_id: [i; 16],
+                names: vec![],
+                total_bytes: 0,
+            });
+        }
+        assert_eq!(t.rows().len(), KEEP_ROWS);
+    }
+
+    #[test]
+    fn sizes_and_prompts() {
+        assert_eq!(human_bytes(12), "12 bytes");
+        assert_eq!(human_bytes(2_100_000_000), "2.1 GB");
+        assert_eq!(human_bytes(340_000), "340 KB");
+        assert!(
+            direct_prompt("Pixel", 2_100_000_000, "files").contains("to receive 2.1 GB from Pixel")
+        );
+        assert!(direct_prompt("Pixel", 0, "camera").contains("to use Pixel as a camera"));
+        assert_eq!(
+            notification_text("Messages", "Ana", "On my way"),
+            Some(("Ana (Messages)".into(), "On my way".into()))
+        );
+        assert_eq!(notification_text(" ", "", "x"), None);
+    }
+}

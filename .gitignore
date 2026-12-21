@@ -13,3 +13,5 @@ android/local.properties
 android/.idea/
 *.iml
 mac/build/
+# Tauri (desktop/): generated at build time
+desktop/gen/

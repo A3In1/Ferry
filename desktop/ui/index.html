@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ferry</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Ferry</h1>
+    <span id="me"></span>
+  </header>
+  <p id="status" class="status"></p>
+  <p id="notice" class="notice" hidden></p>
+
+  <section>
+    <h2>Devices</h2>
+    <ul id="peers" class="list"></ul>
+    <p id="nopeers" class="muted" hidden>No paired devices yet. Pair one below.</p>
+  </section>
+
+  <section>
+    <h2>Pair a device</h2>
+    <div class="row">
+      <button id="showQr">Show QR code</button>
+      <button id="showCode">Show a code</button>
+      <button id="typeCode">Type a code</button>
+    </div>
+    <div id="qrBox" class="panel" hidden>
+      <p>Scan this with Ferry on your phone.</p>
+      <div id="qr"></div>
+      <button id="closeQr" class="quiet">Done</button>
+    </div>
+    <div id="codeBox" class="panel" hidden>
+      <p>Type this code on the other device:</p>
+      <p id="code" class="code"></p>
+      <button id="closeCode" class="quiet">Done</button>
+    </div>
+    <div id="typeBox" class="panel" hidden>
+      <p>Devices showing a code nearby:</p>
+      <ul id="nearby" class="list"></ul>
+      <p id="nonearby" class="muted">Looking… On the other device, choose Show a code.</p>
+      <div class="row">
+        <input id="codeInput" inputmode="numeric" maxlength="9" placeholder="8-digit code" disabled>
+        <button id="pairCode" disabled>Pair</button>
+      </div>
+      <button id="closeType" class="quiet">Done</button>
+    </div>
+    <details>
+      <summary>Paste a pairing link</summary>
+      <div class="row">
+        <input id="ticketInput" placeholder="ferry://pair?…">
+        <button id="pairTicket">Pair</button>
+      </div>
+    </details>
+  </section>
+
+  <section>
+    <h2>Transfers</h2>
+    <ul id="transfers" class="list"></ul>
+    <p id="notransfers" class="muted">Nothing sent or received yet.</p>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <label><input type="checkbox" id="setClip"> Share the clipboard with connected devices</label>
+    <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
+    <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
+    <p class="muted">Received files go to <span id="dlDir"></span></p>
+  </section>
+
+  <dialog id="prompt">
+    <h3 id="promptTitle"></h3>
+    <p id="promptText"></p>
+    <div class="row end">
+      <button id="promptNo" class="quiet"></button>
+      <button id="promptYes"></button>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

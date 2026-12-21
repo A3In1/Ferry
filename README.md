@@ -213,6 +213,24 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | 1 GB Mac with Android and no shared Wi-Fi, measured speed | ⏳ device test |
 | Not yet: Android with Android over Wi-Fi Aware (Wi-Fi Direct is used, the spec's fallback); the Mac can't drop the joined network's default route without admin rights, so it has no internet while joined (the phone's network has none) | |
 
+## P6 status (Windows and Linux app, first part)
+
+`desktop/` is a Tauri 2 app on the core with its own Cargo workspace (the GUI stack stays out of
+the core's builds). `cd desktop && cargo run` on Linux needs WebKitGTK 4.1, GTK 3, librsvg and
+Ayatana AppIndicator (see the CI job for the package names); on Windows, WebView2.
+
+| Item | Result |
+|---|---|
+| P6.1 Window: pairing (QR code shown, typed 8-digit code both ways, pasted link), device list, send files, transfers with progress and Cancel, settings; closing the window keeps Ferry in the tray | ✅ builds, lint-clean, starts under Xvfb here; ⏳ on a Windows and a Linux desktop |
+| P6.2 Discovery with the core's mdns-sd | ✅; ⏳ [D4] beside Avahi and Windows' own mDNS |
+| P6.3 Download marks (S8): Mark of the Web on Windows, `user.xdg.origin.url` on Linux, in the core so the CLI marks too | ✅ `cli/tests/download_marks.rs` (Linux here, Windows in CI) |
+| P6.3 Key store: Windows Credential Manager (DPAPI, per user), Secret Service on Linux; 0600 files when there is none | ✅ |
+| P6.4 Clipboard sync both ways without echo; links from the phone open in the browser (http and https only); Continue on, in the tray and per device, sends the copied link or text | ✅ `desktop/src/logic.rs` tests |
+| P6.6 Linux direct link through NetworkManager: hosts an access point when the adapter can, joins with no default route or DNS after asking; profiles left by a crash are removed at start | ✅ code; ⏳ [D6] |
+| P6.7 USB to Android through adb (PATH or ANDROID_HOME) | ✅ the core's watcher |
+| P6.8 Linux: phone notifications as desktop notifications; Windows: off by default (Phone Link) | ✅ |
+| Not yet (second P6 pull request): Bluetooth (Windows GATT pipe, BlueZ L2CAP), the Windows direct link (Wi-Fi Direct access point, WlanConnect), texts on Linux, the browser extension, installers signed for release | |
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge
