@@ -138,6 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 .separator(),
                 ClosureItem("iPhone Mirroring") { [weak self] in self?.model.openIPhoneMirroring() }.symbol("iphone")
                     .tip("Apple's iPhone Mirroring shows and controls \(peer.name) on this Mac"),
+                ClosureItem("Use as Camera") { [weak self] in self?.model.explainContinuityCamera(peer) }.symbol("camera")
+                    .tip("Continuity Camera: pick \(peer.name) as the camera in any app"),
             ]
         }
         if isComputer(peer.platform) {
@@ -161,6 +163,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             ClosureItem("Use Phone Remotely…") { [weak self] in self?.model.openRemotePhone(peer) }.symbol("iphone.gen3")
                 .tip("Show and use \(peer.name) here, even locked and far away. Needs Developer options and Wireless debugging on the phone, "
                     + "and Remote phone turned on in Ferry there."),
+            ClosureItem("Use as Camera…") { [weak self] in self?.model.openPhoneCamera(peer) }.symbol("camera")
+                .tip("Show \(peer.name)'s camera here. Turn on Camera in Ferry on the phone first."),
             .separator(),
             ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane")
                 .tip("You can also drop files on the Ferry icon in the menu bar"),

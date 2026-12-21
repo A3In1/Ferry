@@ -43,6 +43,8 @@ pub struct App {
     serving: Arc<crate::control::Serving>,
     /// P10: remote-phone sessions by phone.
     remotes: tokio::sync::Mutex<HashMap<String, ferry_core::remote::RemotePhone>>,
+    /// P11: phone cameras shown here, by phone.
+    cameras: tokio::sync::Mutex<HashMap<String, ferry_core::camera::CameraSession>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -356,7 +358,7 @@ impl App {
                     "Three wrong pairing codes were typed, so the code stopped working. If that wasn't you, someone nearby tried to pair.",
                 );
             }
-            Notice::PresenceChanged | Notice::RemotePhone { .. } => {}
+            Notice::PresenceChanged | Notice::RemotePhone { .. } | Notice::Camera { .. } => {}
         }
     }
 
@@ -1131,6 +1133,117 @@ async fn remote_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// P11: the camera window for a paired phone.
+#[tauri::command]
+fn open_camera(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let name = (app.node()?.peers().into_iter())
+        .find(|p| p.id == peer)
+        .map(|p| p.name)
+        .unwrap_or_else(|| "Phone".into());
+    let label = format!("camera-{}", &peer[..peer.len().min(16)]);
+    if let Some(w) = app.handle.get_webview_window(&label) {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = format!("camera.html?peer={peer}");
+    tauri::WebviewWindowBuilder::new(&app.handle, label, tauri::WebviewUrl::App(url.into()))
+        .title(format!("{name} camera"))
+        .inner_size(720.0, 520.0)
+        .build()
+        .map_err(err)?;
+    Ok(())
+}
+
+/// Starts the phone's camera. Video records go to `video` as raw bytes; `ended` gets the phone's
+/// reason if it ends there. With `virtual_camera`, other apps can pick it too (Linux, see vcam);
+/// the answer says whether that worked.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn camera_start(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    lens: u8,
+    height: u16,
+    virtual_camera: bool,
+    video: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    ended: tauri::ipc::Channel<String>,
+) -> CmdResult<String> {
+    use ferry_core::media::Record;
+    let node = app.node()?;
+    let req = ferry_core::camera::CameraStart {
+        lens: ferry_core::camera::Lens::from_u8(lens),
+        width: height / 9 * 16,
+        height,
+        ..Default::default()
+    };
+    let note = Arc::new(std::sync::Mutex::new(String::new()));
+    let vcam: Arc<std::sync::Mutex<Option<crate::vcam::VirtualCamera>>> = Arc::default();
+    let (note2, vcam2) = (note.clone(), vcam.clone());
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut ready_tx = Some(ready_tx);
+    let session = node
+        .open_camera(
+            &peer,
+            req,
+            move |r| {
+                if let Record::Header(h) = &r
+                    && virtual_camera
+                {
+                    let mut v = vcam2.lock().unwrap();
+                    // a new header (rotation) restarts it with the new filter
+                    *v = None;
+                    match crate::vcam::VirtualCamera::start(h.codec as u8, h.rotation) {
+                        Ok(c) => {
+                            *note2.lock().unwrap() =
+                                format!("Other apps can pick it as a camera ({}).", c.device);
+                            *v = Some(c);
+                        }
+                        Err(e) => *note2.lock().unwrap() = e,
+                    }
+                    if let Some(t) = ready_tx.take() {
+                        let _ = t.send(());
+                    }
+                }
+                if let Record::Frame(f) = &r
+                    && let Some(v) = vcam2.lock().unwrap().as_ref()
+                {
+                    v.write(&f.data);
+                }
+                let _ = video.send(tauri::ipc::InvokeResponseBody::Raw(r.encode()));
+            },
+            move |why| {
+                let _ = ended.send(why);
+            },
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if let Some(old) = app.cameras.lock().await.insert(peer, session) {
+        old.stop().await;
+    }
+    if virtual_camera {
+        // the first header says whether the virtual camera could start
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ready_rx).await;
+    }
+    let n = note.lock().unwrap().clone();
+    Ok(n)
+}
+
+#[tauri::command]
+async fn camera_keyframe(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let cams = app.cameras.lock().await;
+    let s = cams.get(&peer).ok_or("The camera session ended.")?;
+    s.keyframe().await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn camera_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let s = app.cameras.lock().await.remove(&peer);
+    if let Some(s) = s {
+        s.stop().await;
+    }
+    Ok(())
+}
+
 /// P9: where a computer sits beside this one ("" = nowhere).
 #[tauri::command]
 fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
@@ -1338,6 +1451,7 @@ pub fn run() {
                 control: OnceLock::new(),
                 serving: Arc::default(),
                 remotes: Default::default(),
+                cameras: Default::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -1368,6 +1482,25 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|w, e| {
+            // closing a camera window ends its session (the phone's camera turns off)
+            if w.label().starts_with("camera-")
+                && let tauri::WindowEvent::Destroyed = e
+            {
+                let app = w.state::<Arc<App>>().inner().clone();
+                let prefix = w.label().trim_start_matches("camera-").to_string();
+                tauri::async_runtime::spawn(async move {
+                    let peers: Vec<String> = (app.cameras.lock().await.keys())
+                        .filter(|p| p.starts_with(&prefix))
+                        .cloned()
+                        .collect();
+                    for p in peers {
+                        let s = app.cameras.lock().await.remove(&p);
+                        if let Some(s) = s {
+                            s.stop().await;
+                        }
+                    }
+                });
+            }
             // closing a viewer ends its remote session (and turns wireless debugging off)
             if w.label().starts_with("remote-") {
                 if let tauri::WindowEvent::Destroyed = e {
@@ -1428,6 +1561,10 @@ pub fn run() {
             remote_start,
             remote_input,
             remote_stop,
+            open_camera,
+            camera_start,
+            camera_keyframe,
+            camera_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

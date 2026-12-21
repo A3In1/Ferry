@@ -63,6 +63,12 @@ async function refreshPeers() {
     const state = p.connected ? 'Connected' : 'Not connected';
     const row = el('li', {}, el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: state })), send);
     if (p.phone && p.connected) row.append(texts, remote);
+    // P11: any phone (Android, iPhone) as a camera here
+    if ((p.platform === 'android' || p.platform === 'ios' || p.platform === 'ipados') && p.connected) {
+      const cam = el('button', { textContent: 'Camera', className: 'quiet', title: 'Use this phone as a camera (turn on Camera in Ferry on the phone)' });
+      cam.onclick = () => call('open_camera', { peer: p.id });
+      row.append(cam);
+    }
     row.append(cont, forget);
     // P9: a computer beside this one shares the mouse and keyboard
     if (p.computer) {

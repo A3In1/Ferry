@@ -49,7 +49,7 @@ function newDecoder() {
 let config = null; // the latest SPS/PPS, sent with every keyframe after a restart
 function onRecord(kind, view, off) {
   if (kind === 0) {
-    size = { w: view.getUint16(off + 1), h: view.getUint16(off + 3) };
+    size = { w: view.getUint16(off + 2), h: view.getUint16(off + 4) }; // after kind and codec
     return;
   }
   const len = view.getUint32(off);

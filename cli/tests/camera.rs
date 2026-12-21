@@ -46,7 +46,11 @@ impl CameraSource for FakeCamera {
                 if !feed.frame(f) {
                     break;
                 }
-                flags = if pts.is_multiple_of(300_000) { FLAG_KEY } else { 0 };
+                flags = if pts.is_multiple_of(300_000) {
+                    FLAG_KEY
+                } else {
+                    0
+                };
                 pts += 33_000;
                 std::thread::sleep(Duration::from_millis(10));
             }
