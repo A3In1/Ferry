@@ -120,8 +120,182 @@ pub fn pairing(data: &[u8]) {
     }
 }
 
+/// Paired peers' media and input streams: FSP2 (cursor and keyboard, and its motion
+/// datagrams) as the target plays it, camera control, the media frame format and remote-phone
+/// input. Coordinates that reach an injector must stay on the screen.
+pub fn media(data: &[u8]) {
+    use std::time::{Duration, Instant};
+
+    let now = Instant::now();
+    let mut target = crate::fsp2::Target::new(now);
+    let mut dec = crate::fsp2::Decoder::default();
+    dec.push(crate::fsp2::MAGIC);
+    dec.push(data);
+    let check = |actions: Vec<crate::fsp2::Action>| {
+        for a in actions {
+            if let crate::fsp2::Action::Enter { x, y } | crate::fsp2::Action::MoveTo { x, y } = a {
+                assert!(
+                    (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y),
+                    "{a:?}"
+                );
+            }
+        }
+    };
+    for i in 0..256u64 {
+        match dec.next_msg() {
+            Ok(Some(m)) => check(target.on_msg(m, now + Duration::from_millis(i))),
+            _ => break,
+        }
+    }
+    for dg in data.chunks(crate::fsp2::MOTION_LEN) {
+        if let Some(m) = crate::fsp2::Motion::decode(dg) {
+            check(target.on_motion(m, now));
+        }
+    }
+    check(target.tick(now + Duration::from_secs(60)));
+
+    let mut media = crate::media::Reader::default();
+    media.push(crate::media::MAGIC);
+    media.push(data);
+    while let Ok(Some(_)) = media.next_record() {}
+
+    if let Some((&t, p)) = data.split_first() {
+        let _ = crate::camera::Msg::decode(t, p);
+        let _ = crate::remote::Control::decode(t, p);
+    }
+    runtime().block_on(async {
+        let mut r = data;
+        for _ in 0..64 {
+            match crate::camera::read_msg(&mut r).await {
+                Ok(Some(_)) => {}
+                _ => break,
+            }
+        }
+    });
+}
+
+/// Text from outside: incoming SMS (anyone can send one) for one-time codes, and the contacts
+/// and calendar an old phone hands over in new-phone mode.
+pub fn text(data: &[u8]) {
+    let s = String::from_utf8_lossy(data);
+    if let Some(code) = crate::codes::extract(&s) {
+        assert!((4..=8).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric()));
+    }
+    let _ = crate::migrate::cards::read_vcards(&s);
+    let _ = crate::migrate::cards::read_ics(&s);
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("runtime")
+}
+
+/// The targets above on random and mutated input, so `cargo test` covers them without a fuzzer
+/// (`FERRY_FUZZ_ITERS` runs longer).
+#[cfg(test)]
+mod tests {
+    use rand::RngExt;
+
+    fn inputs(seeds: &[&[u8]]) -> impl Iterator<Item = Vec<u8>> {
+        let n: usize = std::env::var("FERRY_FUZZ_ITERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3000);
+        let seeds: Vec<Vec<u8>> = seeds.iter().map(|s| s.to_vec()).collect();
+        let mut rng = rand::rng();
+        (0..n).map(move |_| {
+            let mut v = if seeds.is_empty() || rng.random_bool(0.3) {
+                let len = rng.random_range(0..512);
+                (0..len).map(|_| rng.random()).collect()
+            } else {
+                seeds[rng.random_range(0..seeds.len())].clone()
+            };
+            for _ in 0..rng.random_range(0..8) {
+                if v.is_empty() {
+                    v.push(rng.random());
+                    continue;
+                }
+                let i = rng.random_range(0..v.len());
+                match rng.random_range(0..4) {
+                    0 => v[i] = rng.random(),
+                    1 => v.insert(i, rng.random()),
+                    2 => {
+                        v.remove(i);
+                    }
+                    _ => v.extend_from_within(i..),
+                }
+            }
+            v
+        })
+    }
+
+    #[test]
+    fn media_and_input_streams() {
+        use crate::fsp2::{Edge, Motion, Msg};
+        let mut seed = Vec::new();
+        for m in [
+            Msg::Cross {
+                epoch: 1,
+                edge: Edge::Left,
+                fraction: 0.5,
+            },
+            Msg::Button {
+                epoch: 1,
+                motion_seq: 3,
+                button: 1,
+                down: true,
+                dx: 0.25,
+                dy: -2.0,
+            },
+            Msg::Scroll {
+                epoch: 1,
+                dx: 0.0,
+                dy: 3.0,
+                flags: 0,
+            },
+        ] {
+            seed.extend(m.encode());
+        }
+        let motion = Motion {
+            epoch: 1,
+            seq: 9,
+            dx: 4.0,
+            dy: -1.0,
+        }
+        .encode();
+        let cam = crate::camera::Msg::Refused("camera in use".into()).encode();
+        let frame = crate::media::Record::Frame(crate::media::Frame {
+            pts_us: 1,
+            flags: 1,
+            data: vec![0, 0, 0, 1, 0x65],
+        })
+        .encode();
+        for v in inputs(&[&seed, &motion, &cam, &frame]) {
+            super::media(&v);
+        }
+    }
+
+    #[test]
+    fn outside_text() {
+        let sms = "Your verification code is 482913. Don't share it.".as_bytes();
+        let vcard = b"BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Ann;;;\r\nFN:Ann Doe\r\nTEL;TYPE=CELL:+1 555\r\nEND:VCARD\r\n";
+        let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20261222T090000Z\r\nDTEND:20261222\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        for v in inputs(&[sms, vcard, ics]) {
+            super::text(&v);
+        }
+    }
+
+    #[test]
+    fn earlier_targets() {
+        for v in inputs(&[b"ferry://pair?v=1&id=x&s=00&n=a&a=1.2.3.4:5", b"FRY2"]) {
+            super::hello(&v);
+            super::framed(&v);
+            super::manifest(&v);
+            super::chunks(&v);
+            super::event(&v);
+            super::bridge(&v);
+            super::pairing(&v);
+        }
+    }
 }
