@@ -182,8 +182,33 @@ final class AppModel {
         }
     }
 
+    /// S5: a `ferry://pair` link from another app or a web page only opens a question, as on
+    /// Android. Dialing at once would hand this phone's name, address and presence key to
+    /// whoever made the link, before the person ever saw a code.
     func open(_ url: URL) {
-        if url.scheme == "ferry", url.host == "pair" { pair(ticket: url.absoluteString) }
+        guard url.scheme == "ferry", url.host == "pair" else { return }
+        let ticket = url.absoluteString
+        let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "n" }?.value ?? ""
+        let name = Self.shownName(raw) ?? "another device"
+        question = Question(title: "Pair with \(name)?",
+                            message: "A link asked Ferry to pair with \(name). Only continue if you just showed a pairing code on your own device.",
+                            yes: "Pair") { [weak self] ok in
+            if ok { self?.pair(ticket: ticket) }
+        }
+    }
+
+    /// A device name from a link, safe to show: no control or invisible characters (bidi
+    /// overrides could disguise it), at most 64 characters; nil if nothing is left.
+    nonisolated static func shownName(_ raw: String) -> String? {
+        var kept = String.UnicodeScalarView()
+        for sc in raw.unicodeScalars {
+            if sc.properties.isDefaultIgnorableCodePoint || sc.properties.generalCategory == .control { continue }
+            kept.append(sc)
+            if kept.count == 64 { break }
+        }
+        let name = String(kept).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
     }
 
     // MARK: sending
