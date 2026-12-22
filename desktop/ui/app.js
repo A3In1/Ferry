@@ -275,14 +275,46 @@ async function loadSettings() {
   $('setClip').checked = s.clipboard_sync;
   $('setLinks').checked = s.open_links;
   $('setNotif').checked = s.phone_notifications;
+  $('setUpdates').checked = s.auto_update_check;
   $('dlDir').textContent = await invoke('download_dir');
   const save = async () => {
     s.clipboard_sync = $('setClip').checked;
     s.open_links = $('setLinks').checked;
     s.phone_notifications = $('setNotif').checked;
+    s.auto_update_check = $('setUpdates').checked;
     await call('set_settings', { settings: s });
   };
-  for (const id of ['setClip', 'setLinks', 'setNotif']) $(id).onchange = save;
+  for (const id of ['setClip', 'setLinks', 'setNotif', 'setUpdates']) $(id).onchange = save;
+}
+
+// --- Check for Updates (GitHub releases; the download itself happens on the release page) ---
+function showUpdate(info) {
+  const offer = !!(info && info.newer && info.latest);
+  show($('getUpdate'), offer);
+  if (offer) $('getUpdate').textContent = `Download Ferry ${info.latest}`;
+}
+async function setUpUpdates() {
+  $('version').textContent = `Ferry ${await invoke('app_version')}`;
+  $('getUpdate').onclick = () => invoke('open_update');
+  $('checkUpdates').onclick = async () => {
+    const out = $('updateResult');
+    $('checkUpdates').disabled = true;
+    out.textContent = 'Checking…';
+    show(out, true);
+    try {
+      const info = await invoke('check_updates');
+      out.textContent = info.newer
+        ? `Ferry ${info.latest} is available. You have ${info.current}.`
+        : info.latest ? `Ferry ${info.current} is the newest version.` : 'No release of Ferry has been published yet.';
+      showUpdate(info);
+    } catch (e) {
+      out.textContent = `Couldn't check for updates: ${e}`;
+    } finally {
+      $('checkUpdates').disabled = false;
+    }
+  };
+  listen('update-found', (e) => showUpdate(e.payload));
+  showUpdate(await invoke('update_found')); // a daily check may have found one before the window opened
 }
 
 // --- questions from the Rust side (pairing codes, direct Wi-Fi link) ---
@@ -321,5 +353,6 @@ async function start() {
   refreshPeers();
 }
 
+setUpUpdates();
 start();
 setInterval(refreshPeers, 3000);

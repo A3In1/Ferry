@@ -35,13 +35,18 @@ a notification instead of opening a window behind your apps.
   and `CFBundleVersion` (what Sparkle compares).
 - **Feed**: `FERRY_FEED_URL=https://…/appcast.xml scripts/bundle-mac.sh` bakes it in (must be https). Without it
   (the default) `SUFeedURL` is empty and Check for Updates… says "Updates aren't set up for this build yet".
-- **Hosting (planned)**: zips as GitHub Release assets (`v<version>/Ferry-<version>.zip`), `appcast.xml` committed at
-  the repo root and read via `raw.githubusercontent.com` (public repo), or GitHub Pages via `FERRY_FEED_URL`.
+- **Hosting**: the zip and `appcast.xml` are assets of the GitHub release (`v<version>`), and the feed URL is
+  `https://github.com/A3In1/ferry/releases/latest/download/appcast.xml`, so publishing a release is what makes
+  Check for Updates… offer it. Tagged builds from `.github/workflows/release.yml` get the feed and the signed
+  appcast when the `FERRY_SPARKLE_ED_KEY` secret holds the exported key (below); without it they have no feed.
 
 **Signing key.** Updates are EdDSA-signed; the app ships the public key (`PUBLIC_ED_KEY` in `bundle-mac.sh`).
 The private key was made with Sparkle's `generate_keys --account ferry` and lives only in this Mac's **login
 Keychain** ("Private key for signing Sparkle updates", account `ferry`). Never commit it. **Back it up**: if it's
 lost, every installed copy rejects all future updates and users have to download a new build by hand.
+
+For release builds in CI, put the exported key (the one line in that file) in the repository secret
+`FERRY_SPARKLE_ED_KEY`; the workflow checks it against the shipped public key before using it.
 
 ```sh
 cd mac && swift package resolve
@@ -59,8 +64,8 @@ FERRY_GITHUB_REPO=owner/Ferry scripts/release-mac.sh 0.2.0 notes.md   # notes: .
 It writes `mac/VERSION`, runs `bundle-mac.sh` with the feed URL, zips the app (`ditto -c -k --keepParent`), signs
 the zip with `sign_update` (macOS asks once to let it use the Keychain key: **Always Allow**), and adds the item,
 newest first, to `mac/release/appcast.xml` (git-ignored, along with the zips). It refuses if the Keychain key
-doesn't match the shipped public key. Then: create GitHub release `v0.2.0` with `mac/release/Ferry-0.2.0.zip`, copy
-`mac/release/appcast.xml` to `appcast.xml` at the repo root and push, and commit `mac/VERSION`. Keep
+doesn't match the shipped public key. Then: create GitHub release `v0.2.0` with `mac/release/Ferry-0.2.0.zip` and
+`mac/release/appcast.xml`, and commit `mac/VERSION`. Keep
 `mac/release/appcast.xml` between releases (or copy the published one back first) so the feed keeps its history.
 `FERRY_FEED_URL` / `FERRY_DOWNLOAD_URL` override the GitHub defaults; `FERRY_ED_KEY_FILE` signs from an exported key.
 

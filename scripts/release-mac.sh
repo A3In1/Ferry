@@ -4,8 +4,8 @@
 #
 #   FERRY_GITHUB_REPO=owner/Ferry scripts/release-mac.sh 0.2.0 notes.md
 #
-# Defaults assume GitHub: the zip is uploaded to the v<version> release and appcast.xml is committed at the repo
-# root (public repo). Override with FERRY_FEED_URL (e.g. GitHub Pages) and FERRY_DOWNLOAD_URL (the zip's URL).
+# Defaults assume GitHub: the zip and appcast.xml are uploaded to the v<version> release, and the app reads the
+# feed from the newest published release (releases/latest/download/appcast.xml), like release.yml's builds. Override with FERRY_FEED_URL (e.g. GitHub Pages) and FERRY_DOWNLOAD_URL (the zip's URL).
 # Notes: .md (markdown), .txt (plain text) or .html. See mac/README.md → Updates.
 #
 # Signs with the private key in the login Keychain (account "ferry"); macOS asks once whether sign_update may
@@ -27,7 +27,7 @@ if [[ -z "$REPO" && ( -z "${FERRY_FEED_URL:-}" || -z "${FERRY_DOWNLOAD_URL:-}" )
   exit 1
 fi
 ZIP_NAME="Ferry-$VERSION.zip"
-export FERRY_FEED_URL="${FERRY_FEED_URL:-https://raw.githubusercontent.com/$REPO/main/appcast.xml}"
+export FERRY_FEED_URL="${FERRY_FEED_URL:-https://github.com/$REPO/releases/latest/download/appcast.xml}"
 DOWNLOAD_URL="${FERRY_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/v$VERSION/$ZIP_NAME}"
 [[ "$DOWNLOAD_URL" == https://* ]] || { echo "FERRY_DOWNLOAD_URL must be https://" >&2; exit 1; }
 
@@ -76,40 +76,11 @@ LENGTH="$(sed -n 's/.*length="\([0-9]*\)".*/\1/p' <<<"$ATTRS")"
 "$BIN/sign_update" "${KEY_ARGS[@]}" --verify "$ZIP" "$SIGNATURE"
 
 # Newest item first; earlier items stay so the feed keeps its history.
-python3 -I - "$APPCAST" "$VERSION" "$NOTES" "$DOWNLOAD_URL" "$LENGTH" "$SIGNATURE" <<'PY'
-import email.utils, os, sys, xml.etree.ElementTree as ET
-appcast, version, notes, url, length, signature = sys.argv[1:]
-SP = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-ET.register_namespace("sparkle", SP)
-ET.register_namespace("dc", "http://purl.org/dc/elements/1.1/")
-if os.path.exists(appcast):
-    rss = ET.parse(appcast).getroot()
-else:
-    rss = ET.Element("rss", {"version": "2.0"})
-    channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = "Ferry"
-channel = rss.find("channel")
-item = ET.Element("item")
-ET.SubElement(item, "title").text = f"Ferry {version}"
-ET.SubElement(item, "pubDate").text = email.utils.formatdate(usegmt=True)
-ET.SubElement(item, f"{{{SP}}}version").text = version
-ET.SubElement(item, f"{{{SP}}}shortVersionString").text = version
-ET.SubElement(item, f"{{{SP}}}minimumSystemVersion").text = "15.0"
-fmt = {".md": "markdown", ".txt": "plain-text"}.get(os.path.splitext(notes)[1].lower(), "html")
-description = ET.SubElement(item, "description", {f"{{{SP}}}format": fmt})
-description.text = open(notes, encoding="utf-8").read().strip()
-ET.SubElement(item, "enclosure", {
-    "url": url, "length": length, "type": "application/octet-stream", f"{{{SP}}}edSignature": signature,
-})
-first = next((i for i, child in enumerate(channel) if child.tag == "item"), len(channel))
-channel.insert(first, item)
-ET.indent(rss)
-ET.ElementTree(rss).write(appcast, encoding="utf-8", xml_declaration=True)
-PY
+python3 -I "$ROOT/scripts/appcast.py" "$APPCAST" "$VERSION" "$DOWNLOAD_URL" "$LENGTH" "$SIGNATURE" "$NOTES"
 xmllint --noout "$APPCAST"
 
 echo
 echo "Release $VERSION is ready in mac/$OUT (nothing was uploaded):"
 echo "  1. Upload mac/$ZIP so it's served at $DOWNLOAD_URL"
-echo "  2. Publish mac/$APPCAST at $FERRY_FEED_URL"
+echo "  2. Upload mac/$APPCAST to the same release (the app reads it at $FERRY_FEED_URL)"
 echo "  3. Commit mac/VERSION"

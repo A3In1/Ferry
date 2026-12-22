@@ -41,3 +41,9 @@ pub const ALPN_PAIR_CODE: &[u8] = b"ferry/pair/2";
 pub const PROTOCOL_VERSION: u32 = 1;
 /// mDNS service type, also what the native apps register with Bonjour/NsdManager.
 pub const MDNS_SERVICE: &str = "_ferry._udp.local.";
+
+/// The TLS crypto provider the core's own connections use (ring, with the post-quantum key exchange
+/// first). The desktop app hands it to reqwest for the update check, so the app has one provider, not two.
+pub fn tls_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    iroh::tls::default_provider()
+}

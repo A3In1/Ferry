@@ -39,6 +39,8 @@ arboard = { version = "3", default-features = false }
 notify-rust = "4"
 keyring = { version = "3", features = ["sync-secret-service", "windows-native", "crypto-rust"] }
 directories = "6"
+# Check for Updates: GitHub's releases API over the core's rustls (ring) provider, no second TLS stack
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # NetworkManager for the direct Wi-Fi link (P6.6)

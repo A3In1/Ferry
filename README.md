@@ -341,6 +341,21 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## Check for Updates
+
+Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release
+(drafts and prereleases never count):
+
+- **Mac**: at the top of the Ferry menu (the menu-bar icon; Ferry is a menu-bar app, so it has no app-name menu),
+  with Sparkle checking once a day too. Release builds read `appcast.xml` from the newest release; see
+  `mac/README.md` → Updates for the signing key and the `FERRY_SPARKLE_ED_KEY` secret.
+- **Windows and Linux**: in the tray menu and under Settings in the window (`desktop/src/updates.rs`). It asks
+  GitHub's releases API, compares versions and offers the release page, where the person picks the installer,
+  MSI, AppImage, .deb or Flatpak that matches how they installed Ferry. Settings → **Check for updates
+  automatically** (on by default) checks a minute after start and then daily, with one notification per new
+  version, and the tray item turns into "Update to Ferry x.y.z…".
+- **Android and iPhone**: the stores update them; the landing page offers the newest APK.
+
 ## Shared test vectors and wire pins
 
 `testvectors/` holds the cross-language contract: presence tags and BLE UUIDs, pairing tickets, the bridge
