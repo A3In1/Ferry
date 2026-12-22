@@ -106,8 +106,11 @@ pub fn pairing(data: &[u8]) {
         let _ = crate::discovery::match_txt(&[], get);
         let _ = crate::discovery::match_ble_uuid(&[], s);
     }
-    if let Ok(h) = PairHello::decode(data) {
-        let _ = crate::pairing::peer_from(&h);
+    if let Ok(h) = PairHello::decode(data)
+        && let Ok(info) = crate::pairing::hello_info(&h)
+        && let Ok(c) = crate::proto::PairConfirm::decode(data)
+    {
+        let _ = crate::pairing::peer_from(info, &c);
     }
     if let Ok(m) = PakeMsg::decode(data) {
         use spake2::{Ed25519Group, Identity, Password, Spake2};

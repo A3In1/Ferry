@@ -103,10 +103,14 @@ message UpgradeClose {}
 message PairHello {
   string device_name = 1;
   bytes proof = 2;        // blake3 keyed hash (key = ticket secret) of the TLS exporter
-  bytes presence_key = 3; // 32 bytes; peer uses it to recognise our mDNS/BLE presence tags
+  // Before 1.0.1: the presence key. Now sent empty: the key goes in PairConfirm, only once this
+  // side has accepted, so nobody learns it before the codes are compared. Read only from an
+  // older peer whose PairConfirm carries none.
+  bytes presence_key = 3;
 }
 message PairConfirm {
-  bool accepted = 1; // user confirmed the 6-digit code
+  bool accepted = 1;      // user confirmed the 6-digit code
+  bytes presence_key = 2; // 32 bytes, only when accepted; peer uses it to recognise our presence tags
 }
 
 // --- Pairing with a typed 8-digit code (ALPN "ferry/pair/2", P3) ---

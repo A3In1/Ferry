@@ -1079,9 +1079,10 @@
       "message": "PackHeader"
     },
     {
-      "hex": "0801",
+      "hex": "0801120402020202",
       "json": {
-        "accepted": true
+        "accepted": true,
+        "presenceKey": "AgICAg=="
       },
       "message": "PairConfirm"
     },
