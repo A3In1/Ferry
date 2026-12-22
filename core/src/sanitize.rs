@@ -81,9 +81,20 @@ fn tidy(s: &str) -> &str {
     s.trim_start_matches(' ').trim_end_matches(['.', ' '])
 }
 
-fn is_invisible(c: char) -> bool {
+/// Controls, and characters that change how text around them reads without showing anything
+/// themselves (bidi overrides and marks, zero-width characters): a peer could use them to
+/// disguise a file or device name.
+pub(crate) fn is_invisible(c: char) -> bool {
     c.is_control() // C0, DEL, C1
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
 }
 
 fn is_reserved(upper: &str) -> bool {

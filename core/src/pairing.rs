@@ -167,11 +167,12 @@ fn pct_decode(s: &str) -> Result<String> {
     String::from_utf8(out).context("ticket name is not UTF-8")
 }
 
-/// Peer-supplied device names: no control characters, bounded length.
+/// Peer-supplied device names: no control or invisible characters (a right-to-left override
+/// could make one name read as another in the pairing prompt), bounded length.
 pub(crate) fn clean_name(s: &str) -> String {
     let name: String = s
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|&c| !crate::sanitize::is_invisible(c))
         .take(MAX_NAME_CHARS)
         .collect();
     match name.trim() {
@@ -601,6 +602,11 @@ mod tests {
     #[test]
     fn names_are_cleaned() {
         assert_eq!(clean_name("a\u{0}b\nc"), "abc");
+        // "Vara's Mac" made to read differently with bidi and zero-width characters
+        assert_eq!(
+            clean_name("\u{202E}caM s'araV\u{202C}\u{200B}\u{2066}x\u{2069}"),
+            "caM s'araVx"
+        );
         assert_eq!(clean_name("  "), "Unnamed device");
         assert_eq!(clean_name(&"x".repeat(500)).len(), MAX_NAME_CHARS);
     }
