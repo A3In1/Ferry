@@ -25,6 +25,6 @@ class PhotosTest {
     fun scansAreDecodedSmallEnough() {
         assertEquals(1, Photos.sampleSize(2000, 1500, 2200))
         assertEquals(2, Photos.sampleSize(4000, 3000, 2200))
-        assertEquals(4, Photos.sampleSize(3000, 9000, 2200))
+        assertEquals(8, Photos.sampleSize(3000, 9000, 2200))
     }
 }
