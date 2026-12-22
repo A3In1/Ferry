@@ -56,13 +56,13 @@ object Notifs {
         // Re-created on every start: Android keeps the user's importance but updates names and descriptions.
         nm.createNotificationChannels(
             listOf(
-                ch(CH_SERVICE, "Ferry status", NotificationManager.IMPORTANCE_LOW, "Shows that Ferry is running, which Mac is connected, and what you share"),
-                ch(CH_PAIR, "Pairing requests", NotificationManager.IMPORTANCE_HIGH, "Asks you to check the code when a Mac wants to pair"),
-                ch(CH_PROGRESS, "File transfer progress", NotificationManager.IMPORTANCE_LOW, "Progress while files go to or from your Mac"),
+                ch(CH_SERVICE, "Ferry status", NotificationManager.IMPORTANCE_LOW, "Shows that Ferry is running, which computer is connected, and what you share"),
+                ch(CH_PAIR, "Pairing requests", NotificationManager.IMPORTANCE_HIGH, "Asks you to check the code when a computer wants to pair"),
+                ch(CH_PROGRESS, "File transfer progress", NotificationManager.IMPORTANCE_LOW, "Progress while files go to or from your computer"),
                 ch(CH_TRANSFER, "Sent and received files", NotificationManager.IMPORTANCE_DEFAULT, "Tells you when a file arrives or a send finishes"),
                 // The ringer plays its own alarm sound; the channel stays silent.
                 ch(CH_RING, "Find my phone", NotificationManager.IMPORTANCE_HIGH, "Shows while your Mac rings this phone, with a Stop button").apply { setSound(null, null) },
-                ch(CH_LINKS, "Links from your Mac", NotificationManager.IMPORTANCE_HIGH, "Links sent from your Mac, ready to open"),
+                ch(CH_LINKS, "Links from your computer", NotificationManager.IMPORTANCE_HIGH, "Links sent from your computer, ready to open"),
                 ch(CH_ASK, "Requests from your Mac", NotificationManager.IMPORTANCE_HIGH, "Wi-Fi networks and Do Not Disturb changes your Mac sends"),
             ),
         )
@@ -93,7 +93,7 @@ object Notifs {
         ctx,
         ID_PAIR,
         builder(ctx, CH_PAIR, "Pair with $peerName?")
-            .setContentText("Tap to compare the 6-digit code with your Mac")
+            .setContentText("Tap to compare the 6-digit code with your computer")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openApp(ctx))
             .setAutoCancel(true)

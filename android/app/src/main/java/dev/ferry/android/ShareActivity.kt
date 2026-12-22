@@ -47,7 +47,7 @@ class ShareActivity : ComponentActivity() {
         val url = Links.sharedUrl(text)
         val (grant, event) = if (url != null) Grant.LINKS to FfiEvent.Link(url) else Grant.CLIPBOARD to Clip.item(text, sensitive = false)
         if (grant !in Grants) return Ferry.toast(this, "Turn on ${grant.label} in Ferry to send this")
-        Ferry.sendEvent(this, event, if (url != null) "Link sent to your Mac" else "Text sent to your Mac's clipboard")
+        Ferry.sendEvent(this, event, if (url != null) "Link sent to your computer" else "Text sent to your computer's clipboard")
     }
 
     private fun sharedUris(intent: Intent): List<Uri> = when (intent.action) {

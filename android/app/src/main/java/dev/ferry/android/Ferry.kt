@@ -81,7 +81,7 @@ object Ferry {
 
     fun incomingDir(ctx: Context) = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "incoming")
 
-    fun peerName(peerId: String) = peers.value.firstOrNull { it.id == peerId }?.name ?: "your Mac"
+    fun peerName(peerId: String) = peers.value.firstOrNull { it.id == peerId }?.name ?: "your computer"
 
     fun refreshPeers() {
         peers.value = node.value?.peers() ?: emptyList()
@@ -111,11 +111,11 @@ object Ferry {
         // let the person pick the Mac from Android's list, then pair at the addresses it gives.
         if (!Lan.allowed(ctx) && Build.VERSION.SDK_INT >= 37) {
             val id = Tickets.id(ticket) ?: return pairNow(ctx, ticket)
-            toast(ctx, "Pick your Mac in the list Android shows")
+            toast(ctx, "Pick your computer in the list Android shows")
             var stop: (() -> Unit)? = null
             stop = Lan.pick(ctx) { txt, addrs ->
                 val dev = node.value?.parsePairingTxt(txt) ?: return@pick
-                if (dev.id != id) return@pick toast(ctx, "That's not the Mac showing this code. Pick ${Tickets.target(ticket) ?: "it"}.")
+                if (dev.id != id) return@pick toast(ctx, "That's not the computer showing this code. Pick ${Tickets.target(ticket) ?: "it"}.")
                 stop?.invoke()
                 pairNow(ctx, Tickets.withAddrs(ticket, addrs))
             }
@@ -131,7 +131,7 @@ object Ferry {
         stop = Lan.pick(ctx) { txt, addrs ->
             val n = node.value ?: return@pick
             val peer = n.matchPresence(txt)
-            if (peer == null) return@pick toast(ctx, "That isn't one of your paired Macs.")
+            if (peer == null) return@pick toast(ctx, "That isn't one of your paired computers.")
             stop?.invoke()
             catching { n.addPeerAddrs(peer, addrs) }
             scope.launch {
@@ -145,7 +145,7 @@ object Ferry {
     private fun pairNow(ctx: Context, ticket: String) {
         val app = ctx.applicationContext
         if (!pairing.compareAndSet(false, true)) return toast(app, "Already pairing. Finish that one first.")
-        toast(app, "Pairing with your Mac…")
+        toast(app, "Pairing with your computer…")
         scope.launch {
             try {
                 val node = awaitNode() ?: return@launch toast(app, NOT_RUNNING)
@@ -170,7 +170,7 @@ object Ferry {
         usb.update { it - peer.id }
         if (ble.value == peer.id) Ble.stopBridge()
         refreshPeers()
-        toast(ctx, "Forgot ${peer.name}. To use it again, pair from your Mac.")
+        toast(ctx, "Forgot ${peer.name}. To use it again, pair from the computer.")
     }
 
     /**
@@ -203,7 +203,7 @@ object Ferry {
     fun send(ctx: Context, peer: FfiPeer, files: List<Source>) {
         val app = ctx.applicationContext
         if (files.isEmpty()) return toast(app, "Couldn't open the selected files. Try picking them again.")
-        if (bluetoothOnly(peer.id)) toast(app, "Connected over Bluetooth only, so big files are slow. Join the same Wi-Fi as your Mac to speed it up.")
+        if (bluetoothOnly(peer.id)) toast(app, "Connected over Bluetooth only, so big files are slow. Join the same Wi-Fi as your computer to speed it up.")
         val tid = TransferProgress.newId() // ours, so Cancel works before the core's first event
         Transfers.sending(app, tid, peer.name, files.map { it.name ?: "file" })
         scope.launch {
@@ -249,7 +249,7 @@ object Ferry {
             val node = awaitNode() ?: return@launch toast(app, NOT_RUNNING)
             refreshPeers()
             val macs = peers.value
-            if (macs.isEmpty()) return@launch toast(app, "No Mac is paired yet. Open Ferry to pair one.")
+            if (macs.isEmpty()) return@launch toast(app, "No computer is paired yet. Open Ferry to pair one.")
             // The user is waiting: send directly (not via Outbox, which drops while a Mac is parked)
             // and report what really happened.
             val errors = macs.mapNotNull { p ->

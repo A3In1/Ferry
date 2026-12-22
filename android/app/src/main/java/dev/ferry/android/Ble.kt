@@ -460,7 +460,7 @@ object Cdm {
 
             override fun onFailure(error: CharSequence?) {
                 Log.w(BLE_TAG, "CDM associate failed: $error")
-                Ferry.toast(ctx, "Couldn't find your Mac. Turn on Bluetooth and Location, keep the Mac nearby with Ferry open, and try again.")
+                Ferry.toast(ctx, "Couldn't find your computer. Turn on Bluetooth and Location, keep it nearby with Ferry open, and try again.")
             }
         }
         try {

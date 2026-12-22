@@ -146,13 +146,13 @@ object Transfers {
     fun sendCancelled(ctx: Context, id: String, byPeer: Boolean) {
         val t = find(id) ?: return
         val line = cancelledLine(t, byPeer)
-        finish(ctx, t, if (byPeer) "Cancelled on ${t.peer ?: "the Mac"}" else "Cancelled", line, null)
+        finish(ctx, t, if (byPeer) "Cancelled on ${t.peer ?: "the computer"}" else "Cancelled", line, null)
     }
 
     private fun cancelledLine(t: Live, byPeer: Boolean): String {
         val w = what(t.p.names)
         val base = when {
-            byPeer -> "$w: cancelled on ${t.peer ?: "the Mac"}"
+            byPeer -> "$w: cancelled on ${t.peer ?: "the computer"}"
             t.outgoing -> "Cancelled sending $w"
             else -> "Cancelled receiving $w"
         }
@@ -254,7 +254,7 @@ object Transfers {
                     Log.w(TAG, "transfer ${e.transferId.take(8)} stalled, giving up")
                     val w = what(t.p.names)
                     return finish(ctx, t, "The connection was lost", "Couldn't receive $w: the connection was lost",
-                        "Couldn't receive $w" to "The connection to your Mac was lost. Send it again to continue where it stopped.")
+                        "Couldn't receive $w" to "The connection to your computer was lost. Send it again to continue where it stopped.")
                 }
                 Log.w(TAG, "transfer ${e.transferId.take(8)}/${e.index} failed: ${e.error}")
                 t.lastEvent = SystemClock.elapsedRealtime()
@@ -271,7 +271,7 @@ object Transfers {
             is FfiFileEvent.Cancelled -> {
                 // A send's own result (FerryException.Cancelled) ends it.
                 val t = find(e.transferId)?.takeIf { it.running && !it.outgoing } ?: return
-                finish(ctx, t, if (e.byPeer) "Cancelled on ${t.peer ?: "the Mac"}" else "Cancelled", cancelledLine(t, e.byPeer), null)
+                finish(ctx, t, if (e.byPeer) "Cancelled on ${t.peer ?: "the computer"}" else "Cancelled", cancelledLine(t, e.byPeer), null)
             }
         }
     }

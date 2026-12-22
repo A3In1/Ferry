@@ -87,3 +87,18 @@ test('only GitHub and store links are shown', () => {
   assert.ok(!safeUrl('https://example.com/Ferry.zip'));
   assert.ok(!safeUrl('javascript:alert(1)'));
 });
+
+test('an iPhone visitor is sent to the computer downloads while the app is not out', () => {
+  const { heroFor: hero, linksFor: links } = require('./download.js');
+  const h = hero('ios', links(null));
+  assert.equal(h.main[0].url, '#all');
+  assert.match(h.note, /App Store/);
+  assert.match(hero('mac', links(null)).main[0].url, /releases/);
+  assert.equal(hero('unknown', links(null)).main[0].url, '#all');
+});
+
+test("the visitor's own system comes first in the downloads list", () => {
+  const { orderFor } = require('./download.js');
+  assert.deepEqual(orderFor('linux'), ['linux', 'mac', 'windows', 'android', 'ios']);
+  assert.deepEqual(orderFor('unknown'), ['mac', 'windows', 'linux', 'android', 'ios']);
+});

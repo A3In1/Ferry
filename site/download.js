@@ -109,13 +109,43 @@
     return n;
   }
 
-  function linkNode(link, cls) {
-    if (!link.url || !safeUrl(link.url)) {
-      return el('span', { className: `${cls} unavailable`, textContent: link.label });
-    }
+  /** A download button: the label, and the file size under it when GitHub gives one. */
+  function buttonNode(link, cls) {
+    if (!link.url || !safeUrl(link.url)) return el('span', { className: 'soon', textContent: link.label });
     const size = sizeText(link.size);
     return el('a', { className: cls, href: link.url, rel: 'noopener' },
-      [link.label].concat(size ? [el('span', { className: 'size', textContent: size })] : []));
+      [el('span', { textContent: link.label })].concat(size ? [el('span', { className: 'size', textContent: size })] : []));
+  }
+
+  /** A smaller text link for a system's other files, with the size in brackets. */
+  function linkNode(link) {
+    if (!link.url || !safeUrl(link.url)) return el('span', { className: 'muted', textContent: link.label });
+    const size = sizeText(link.size);
+    return el('a', { href: link.url, rel: 'noopener', textContent: size ? `${link.label} (${size})` : link.label });
+  }
+
+  /** What the top of the page offers: the visitor's own download, or a way on when there isn't one. */
+  function heroFor(os, links) {
+    if (os === 'ios' && !links.ios.some((l) => l.url)) {
+      return {
+        main: [{ label: 'Get Ferry for your computer', url: '#all' }],
+        note: 'The iPhone and iPad app isn’t on the App Store yet. Get Ferry on your Mac or PC now, and pair your ' +
+          'iPhone once the app is out.',
+      };
+    }
+    if (PLATFORMS[os]) return { main: links[os], note: `${PLATFORMS[os].needs}.` };
+    return {
+      main: [{ label: 'Choose your system', url: '#all' }],
+      note: os === 'chromeos'
+        ? 'On a Chromebook, the Android app works where Google Play is turned on.'
+        : 'We couldn’t tell which system you’re on.',
+    };
+  }
+
+  /** Systems in the order the downloads list shows them: the visitor's own first. */
+  function orderFor(os) {
+    const all = ['mac', 'windows', 'linux', 'android', 'ios'];
+    return PLATFORMS[os] ? [os].concat(all.filter((k) => k !== os)) : all;
   }
 
   function render(os, release, failed) {
@@ -125,28 +155,39 @@
     const note = document.getElementById('getNote');
     hero.replaceChildren();
 
-    if (PLATFORMS[os]) {
-      const [main, ...more] = links[os];
-      hero.append(linkNode(main, 'button primary'));
-      for (const m of more) hero.append(linkNode(m, 'button'));
-      note.textContent = `${PLATFORMS[os].needs}.` + (version && main.url ? ` Version ${version}.` : '');
-    } else {
-      hero.append(el('a', { className: 'button primary', href: '#all', textContent: 'Choose your system' }));
-      note.textContent = os === 'chromeos'
-        ? 'On a Chromebook, the Android app works where Google Play is turned on.'
-        : "We couldn't tell which system you're on.";
-    }
-    if (!release && !failed) note.textContent += ' The first release isn’t out yet, so the links go to the releases page.';
+    const top = heroFor(os, links);
+    // One clear button up top; a system's other files are in the downloads list.
+    const main = top.main[0];
+    hero.append(main.url && main.url.startsWith('#')
+      ? el('a', { className: 'button primary', href: main.url, textContent: main.label })
+      : buttonNode(main, 'button primary'));
+    const direct = main.url && !main.url.startsWith('#');
+    note.textContent = top.note + (version && direct ? ` Version ${version}.` : '');
+    if (direct && !release && !failed) note.textContent += ' The first release isn’t out yet, so the links go to the releases page.';
 
-    const grid = document.getElementById('platforms');
-    grid.replaceChildren();
-    for (const key of ['mac', 'windows', 'linux', 'android', 'ios']) {
-      const card = el('div', { className: `platform${key === os ? ' current' : ''}`, id: `p-${key}` }, [
-        el('h3', { textContent: PLATFORMS[key].name }),
+    const list = document.getElementById('platforms');
+    list.replaceChildren();
+    for (const key of orderFor(os)) {
+      const [first, ...rest] = links[key];
+      const about = el('div', { className: 'about' }, [
+        el('h3', {}, [PLATFORMS[key].name].concat(key === os ? [el('span', { className: 'tag', textContent: 'Your system' })] : [])),
         el('p', { className: 'muted', textContent: PLATFORMS[key].needs }),
       ]);
-      for (const [i, l] of links[key].entries()) card.append(linkNode(l, i === 0 ? 'button' : 'link'));
-      grid.append(card);
+      const get = el('div', { className: 'get-one' });
+      if (first.url && safeUrl(first.url)) {
+        get.append(buttonNode(first, key === os ? 'button primary' : 'button'));
+        if (rest.length) {
+          const others = el('p', { className: 'others' }, ['Also: ']);
+          rest.forEach((l, i) => {
+            if (i) others.append(' · ');
+            others.append(linkNode(l));
+          });
+          get.append(others);
+        }
+      } else {
+        get.append(el('p', { className: 'soon', textContent: first.label }));
+      }
+      list.append(el('li', { className: `platform${key === os ? ' current' : ''}`, id: `p-${key}` }, [about, get]));
     }
     document.getElementById('latest').textContent = version
       ? `The newest version is ${version}.`
@@ -167,7 +208,7 @@
     }
   }
 
-  const api = { detectOS, pickAssets, linksFor, versionOf, sizeText, safeUrl, RELEASES };
+  const api = { detectOS, pickAssets, linksFor, heroFor, orderFor, versionOf, sizeText, safeUrl, RELEASES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
     root.FerryDownload = api;
