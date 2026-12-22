@@ -48,6 +48,8 @@ pub struct App {
     cameras: tokio::sync::Mutex<HashMap<String, ferry_core::camera::CameraSession>>,
     /// The newer version a check found, shown in the tray as "Update to Ferry x.y.z…".
     update: Mutex<Option<UpdateInfo>>,
+    /// Phones whose sound plays here.
+    sounds: tokio::sync::Mutex<HashMap<String, ferry_core::audio::AudioSession>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -1248,6 +1250,48 @@ async fn camera_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
 }
 
 /// P9: where a computer sits beside this one ("" = nowhere).
+/// Plays a paired phone's sound here: audio records (core/src/audio.rs) go to the window, which
+/// plays them with Web Audio. Waits while the phone asks its person.
+#[tauri::command]
+async fn sound_start(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    audio: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    ended: tauri::ipc::Channel<String>,
+) -> CmdResult<()> {
+    let node = app.node()?;
+    if let Some(old) = app.sounds.lock().await.remove(&peer) {
+        old.stop().await;
+    }
+    let session = node
+        .open_audio(
+            &peer,
+            ferry_core::audio::AudioStart::default(),
+            move |r| {
+                let _ = audio.send(tauri::ipc::InvokeResponseBody::Raw(r.encode()));
+            },
+            move |why| {
+                let _ = ended.send(why);
+            },
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if let Some(old) = app.sounds.lock().await.insert(peer, session) {
+        old.stop().await;
+    }
+    Ok(())
+}
+
+/// Stops the phone's sound here (the phone stops capturing).
+#[tauri::command]
+async fn sound_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let s = app.sounds.lock().await.remove(&peer);
+    if let Some(s) = s {
+        s.stop().await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
     let mut s = app.settings();
@@ -1574,6 +1618,7 @@ pub fn run() {
                 remotes: Default::default(),
                 cameras: Default::default(),
                 update: Mutex::default(),
+                sounds: Default::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -1692,6 +1737,8 @@ pub fn run() {
             camera_start,
             camera_keyframe,
             camera_stop,
+            sound_start,
+            sound_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");
