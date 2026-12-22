@@ -111,6 +111,7 @@ Offer.items = 2 repeated FileItem
 Offer.transfer_id = 1 bytes
 OfferReply.items = 1 repeated ItemAccept
 PairConfirm.accepted = 1 bool
+PairConfirm.presence_key = 2 bytes
 PairHello.device_name = 1 string
 PairHello.presence_key = 3 bytes
 PairHello.proof = 2 bytes

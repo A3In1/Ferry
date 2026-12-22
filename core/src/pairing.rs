@@ -218,19 +218,60 @@ fn sas_code(conn: &Connection) -> Result<String> {
     ))
 }
 
+/// The presence key isn't in here: it goes in [`PairConfirm`], once this side has accepted.
 fn hello(me: &Me<'_>, proof: blake3::Hash) -> PairHello {
     PairHello {
         device_name: me.name.into(),
         proof: proof.as_bytes().to_vec(),
-        presence_key: me.presence_key.to_vec(),
+        presence_key: Vec::new(),
     }
 }
 
-pub(crate) fn peer_from(h: &PairHello) -> Result<PairedPeer> {
-    let presence_key =
-        <[u8; 32]>::try_from(h.presence_key.as_slice()).map_err(|_| anyhow!("bad presence key"))?;
-    Ok(PairedPeer {
+/// What the other side's PairHello tells us: its name, and the presence key an older peer
+/// (before 1.0.1) still sends there.
+pub(crate) struct HelloInfo {
+    pub name: String,
+    legacy_key: Option<[u8; 32]>,
+}
+
+pub(crate) fn hello_info(h: &PairHello) -> Result<HelloInfo> {
+    let legacy_key = match h.presence_key.len() {
+        0 => None,
+        _ => Some(
+            <[u8; 32]>::try_from(h.presence_key.as_slice())
+                .map_err(|_| anyhow!("bad presence key"))?,
+        ),
+    };
+    Ok(HelloInfo {
         name: clean_name(&h.device_name),
+        legacy_key,
+    })
+}
+
+/// Our answer: the presence key goes only with a yes, so a device that is turned down (or
+/// that the person never confirms) doesn't learn it.
+fn our_confirm(me: &Me<'_>, accepted: bool) -> PairConfirm {
+    PairConfirm {
+        accepted,
+        presence_key: if accepted {
+            me.presence_key.to_vec()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// The peer we store, from its hello and its accepting PairConfirm.
+pub(crate) fn peer_from(info: HelloInfo, confirm: &PairConfirm) -> Result<PairedPeer> {
+    let presence_key = match confirm.presence_key.len() {
+        0 => info
+            .legacy_key
+            .context("the other device sent no presence key")?,
+        _ => <[u8; 32]>::try_from(confirm.presence_key.as_slice())
+            .map_err(|_| anyhow!("bad presence key"))?,
+    };
+    Ok(PairedPeer {
+        name: info.name,
         presence_key,
     })
 }
@@ -266,9 +307,9 @@ pub(crate) async fn scan(
             proof_ok(&reply.proof, &proof(&ticket.secret, conn, LABEL_SHOWER)?),
             "the other device could not prove it holds the ticket"
         );
-        let peer = peer_from(&reply)?;
-        confirm_both(conn, send, recv, &peer.name, confirm).await?;
-        Ok(peer)
+        let info = hello_info(&reply)?;
+        let theirs = confirm_both(conn, send, recv, &info.name, me, confirm).await?;
+        peer_from(info, &theirs)
     }
     .await;
     conn.close(0u32.into(), b"done");
@@ -298,10 +339,10 @@ pub(crate) async fn show(
             conn.close(ERR_PAIR_FAILED.into(), REASON_BAD_PROOF);
             bail!("pairing attempt with an invalid, expired or used ticket");
         };
-        let peer = peer_from(&h)?;
+        let info = hello_info(&h)?;
         write_msg(&mut send, &hello(me, proof(&secret, conn, LABEL_SHOWER)?)).await?;
-        confirm_both(conn, send, recv, &peer.name, confirm).await?;
-        Ok(peer)
+        let theirs = confirm_both(conn, send, recv, &info.name, me, confirm).await?;
+        peer_from(info, &theirs)
     }
     .await;
     // the scanner closes once it has read everything; give it a moment
@@ -395,9 +436,9 @@ pub(crate) async fn type_code(conn: &Connection, code: &str, me: &Me<'_>) -> Res
             proof_ok(&reply.proof, &pake_mac(&key, conn, ROLE_SHOWER)?),
             "the other device could not prove it knows the code"
         );
-        let peer = peer_from(&reply)?;
-        exchange_accept(send, recv).await?;
-        Ok(peer)
+        let info = hello_info(&reply)?;
+        let theirs = exchange_accept(send, recv, me).await?;
+        peer_from(info, &theirs)
     }
     .await;
     conn.close(0u32.into(), b"done");
@@ -493,10 +534,10 @@ pub(crate) async fn show_code(
             }
         }
         let key = key.expect("right guess has a key");
-        let peer = peer_from(&h)?;
+        let info = hello_info(&h)?;
         write_msg(&mut send, &hello(me, pake_mac(&key, conn, ROLE_SHOWER)?)).await?;
-        exchange_accept(send, recv).await?;
-        Ok(peer)
+        let theirs = exchange_accept(send, recv, me).await?;
+        peer_from(info, &theirs)
     }
     .await;
     if res.is_ok() {
@@ -507,9 +548,14 @@ pub(crate) async fn show_code(
 }
 
 /// Typed-code pairing has no code to compare: both sides just say yes, so neither stores the
-/// other unless the other got this far too.
-async fn exchange_accept(mut send: SendStream, mut recv: RecvStream) -> Result<()> {
-    write_msg(&mut send, &PairConfirm { accepted: true }).await?;
+/// other unless the other got this far too. Each side has checked the other's key-confirmation
+/// MAC before this, so the presence key goes only to the device that knows the code.
+async fn exchange_accept(
+    mut send: SendStream,
+    mut recv: RecvStream,
+    me: &Me<'_>,
+) -> Result<PairConfirm> {
+    write_msg(&mut send, &our_confirm(me, true)).await?;
     send.finish()?;
     let theirs: PairConfirm = timeout(NET_TIMEOUT, read_msg(&mut recv))
         .await
@@ -517,16 +563,18 @@ async fn exchange_accept(mut send: SendStream, mut recv: RecvStream) -> Result<(
         .context("the other device went away")?;
     let _ = timeout(NET_TIMEOUT, send.stopped()).await;
     ensure!(theirs.accepted, "pairing declined on the other device");
-    Ok(())
+    Ok(theirs)
 }
 
+/// Both people compare the 6-digit code. Our presence key goes with our yes only.
 async fn confirm_both(
     conn: &Connection,
     mut send: SendStream,
     mut recv: RecvStream,
     peer_name: &str,
+    me: &Me<'_>,
     confirm: &ConfirmFn,
-) -> Result<()> {
+) -> Result<PairConfirm> {
     let code = sas_code(conn)?;
     let mine = timeout(
         CONFIRM_TIMEOUT,
@@ -537,7 +585,7 @@ async fn confirm_both(
     )
     .await
     .unwrap_or(false);
-    write_msg(&mut send, &PairConfirm { accepted: mine }).await?;
+    write_msg(&mut send, &our_confirm(me, mine)).await?;
     send.finish()?;
     let theirs: PairConfirm = timeout(CONFIRM_TIMEOUT + NET_TIMEOUT, read_msg(&mut recv))
         .await
@@ -547,7 +595,7 @@ async fn confirm_both(
     let _ = timeout(NET_TIMEOUT, send.stopped()).await;
     ensure!(mine, "pairing declined on this device");
     ensure!(theirs.accepted, "pairing declined on the other device");
-    Ok(())
+    Ok(theirs)
 }
 
 #[cfg(test)]
@@ -597,6 +645,49 @@ mod tests {
         for b in bad {
             assert!(b.parse::<Ticket>().is_err(), "accepted {b}");
         }
+    }
+
+    /// The presence key travels only with a yes, never in the hello; an older peer's hello key
+    /// is still read.
+    #[test]
+    fn presence_key_only_with_a_yes() {
+        let me = Me {
+            id: iroh::SecretKey::generate().public(),
+            name: "Mac",
+            presence_key: [9; 32],
+        };
+        assert!(hello(&me, blake3::hash(b"x")).presence_key.is_empty());
+        assert!(our_confirm(&me, false).presence_key.is_empty());
+        assert_eq!(our_confirm(&me, true).presence_key, vec![9; 32]);
+
+        let new_hello = PairHello {
+            device_name: "Phone".into(),
+            ..Default::default()
+        };
+        let yes = PairConfirm {
+            accepted: true,
+            presence_key: vec![4; 32],
+        };
+        let p = peer_from(hello_info(&new_hello).unwrap(), &yes).unwrap();
+        assert_eq!((p.name.as_str(), p.presence_key), ("Phone", [4; 32]));
+        let bare = PairConfirm {
+            accepted: true,
+            presence_key: vec![],
+        };
+        assert!(peer_from(hello_info(&new_hello).unwrap(), &bare).is_err());
+
+        let old_hello = PairHello {
+            device_name: "Old phone".into(),
+            presence_key: vec![5; 32],
+            ..Default::default()
+        };
+        let p = peer_from(hello_info(&old_hello).unwrap(), &bare).unwrap();
+        assert_eq!(p.presence_key, [5; 32]);
+        let short = PairHello {
+            presence_key: vec![5; 31],
+            ..Default::default()
+        };
+        assert!(hello_info(&short).is_err());
     }
 
     #[test]
@@ -698,6 +789,15 @@ mod tests {
         assert_eq!(a.len(), 1);
         assert_eq!(a, b, "both sides must show the same code");
         assert!(a[0].len() == 6 && a[0].bytes().all(|c| c.is_ascii_digit()));
+        // the presence keys swapped in the PairConfirms work: each recognises the other's tags
+        assert_eq!(
+            phone.node.match_presence(&mac.node.presence_txt()),
+            Some(mac.node.device_id())
+        );
+        assert_eq!(
+            mac.node.match_presence(&phone.node.presence_txt()),
+            Some(phone.node.device_id())
+        );
 
         // single use
         let err = phone
