@@ -43,7 +43,7 @@ enum class Grant(val key: String, val label: String, val short: String, val why:
 }
 
 // shortcut: grants are global, not per Mac, and don't expire after 30 days unused; make them
-// per-device (in the trust record) when multi-Mac matters.
+// per-device (in the trust record) when multi-Mac matters. Files is the exception: see FilesPeers.
 object Grants {
     private lateinit var prefs: SharedPreferences
     val on = MutableStateFlow<Set<Grant>>(emptySet())
@@ -55,6 +55,7 @@ object Grants {
     fun init(ctx: Context) {
         prefs = ctx.getSharedPreferences("grants", Context.MODE_PRIVATE)
         on.value = read(prefs::getBoolean)
+        FilesPeers.init(prefs)
     }
 
     operator fun contains(g: Grant) = g in on.value
@@ -64,9 +65,12 @@ object Grants {
         g in this && g.permissions.all(ctx::granted) && (g != Grant.FILES || PhoneFiles.accessGranted())
 
     fun set(ctx: Context, g: Grant, enabled: Boolean) {
+        val was = g in on.value
         prefs.edit { putBoolean(g.key, enabled) }
         on.value = read(prefs::getBoolean)
         if (!enabled) revoked(ctx, g) else when (g) {
+            // the computers paired now; one paired later starts off until it's allowed under Files
+            Grant.FILES -> if (!was) FilesPeers.replace(Ferry.peers.value.map { it.id })
             Grant.MEDIA -> FerryListener.instance?.refreshMedia()
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
@@ -89,8 +93,35 @@ object Grants {
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
             Grant.CAMERA -> PhoneCamera.apply(ctx)
+            Grant.FILES -> FilesPeers.replace(emptyList())
             else -> {}
         }
+    }
+}
+
+/**
+ * Which paired computers may browse and copy this phone's files while Files is on. Turning Files on
+ * allows the computers paired at that moment; a computer paired later can't browse until it's
+ * switched on under Files, and forgetting a computer drops it.
+ */
+object FilesPeers {
+    private const val KEY = "files_peers"
+    private var prefs: SharedPreferences? = null
+    val allowed = MutableStateFlow<Set<String>>(emptySet())
+
+    fun init(p: SharedPreferences) {
+        prefs = p
+        allowed.value = p.getStringSet(KEY, emptySet()).orEmpty().toSet()
+    }
+
+    operator fun contains(peerId: String) = peerId in allowed.value
+
+    fun set(peerId: String, on: Boolean) = replace(if (on) allowed.value + peerId else allowed.value - peerId)
+
+    fun replace(peers: Collection<String>) {
+        val s = peers.toSet()
+        prefs?.edit { putStringSet(KEY, s) }
+        allowed.value = s
     }
 }
 

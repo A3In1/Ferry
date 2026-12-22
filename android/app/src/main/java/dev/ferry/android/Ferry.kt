@@ -165,6 +165,7 @@ object Ferry {
             Log.w(TAG, "forget ${peer.name}: ${e.text()}")
             return toast(ctx, "Couldn't forget ${peer.name}. ${e.friendly()}")
         }
+        FilesPeers.set(peer.id, false)
         nearby.update { it - peer.id }
         usb.update { it - peer.id }
         if (ble.value == peer.id) Ble.stopBridge()
