@@ -390,3 +390,17 @@ async fn folders_keep_their_structure_and_never_mix() {
         ["Pics/2024/x.jpg", "Pics/y.jpg", "escape/z.jpg"]
     );
 }
+
+/// A node restarted in the same process gets a new Receiver while the old one's transfers may
+/// still be placing files: both must see the same partials in use.
+#[test]
+fn receivers_share_the_partials_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink: EventSink = Arc::new(|_| {});
+    let old = Receiver::new(dir.path().into(), accept_all(), sink.clone());
+    let new = Receiver::new(dir.path().into(), accept_all(), sink);
+    let part = dir.path().join(PARTIAL_DIR).join("v2-test-part");
+    old.parts_in_use.lock().unwrap().insert(part.clone());
+    assert!(new.parts_in_use.lock().unwrap().contains(&part));
+    old.parts_in_use.lock().unwrap().remove(&part);
+}

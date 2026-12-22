@@ -221,6 +221,16 @@ struct State {
 /// Partial files owned by a live transfer; two writers on one file would corrupt it.
 type PartsInUse = Arc<Mutex<HashSet<PathBuf>>>;
 
+/// One set for the whole process, not one per [`Receiver`]: when the node restarts in the same
+/// process (a setting changed, the app came back), the old receiver's transfers can still be
+/// hashing or placing a partial. A new receiver with a set of its own would truncate or rewrite
+/// that file under them, and a file whose hash was already checked would land in Downloads cut
+/// short.
+fn parts_in_use() -> PartsInUse {
+    static PARTS: std::sync::OnceLock<PartsInUse> = std::sync::OnceLock::new();
+    PARTS.get_or_init(PartsInUse::default).clone()
+}
+
 /// How long a new offer waits for a partial still held by a dying transfer (e.g. the
 /// sender crashed and reconnected) before falling back to a private, non-resumable one.
 const PART_WAIT: Duration = Duration::from_secs(5);
@@ -279,7 +289,7 @@ impl Receiver {
             accept,
             events,
             state: Mutex::default(),
-            parts_in_use: PartsInUse::default(),
+            parts_in_use: parts_in_use(),
             cancels: Cancels::default(),
             policy: manifest::Policy::default(),
         })
