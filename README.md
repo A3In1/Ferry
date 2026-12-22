@@ -14,6 +14,7 @@ ffi/     UniFFI bindings (Swift and Kotlin)
 mac/     menu-bar app (see mac/README.md)
 android/ Compose app (see android/README.md)
 scripts/ build-apple.sh, build-android.sh, bundle-mac.sh, release-mac.sh, udp-baseline.py
+site/    landing page: picks the visitor's system and offers that download from the latest release
 ```
 
 ## Build and test
@@ -28,6 +29,23 @@ cargo deny check && cargo audit         # licences, sources, advisories
 cargo build --release -p ferry-cli      # → target/release/ferry
 scripts/build-apple.sh && scripts/bundle-mac.sh && open mac/build/Ferry.app
 ```
+
+## Landing page (`site/`)
+
+Plain HTML, CSS and one script, no build step. `site/download.js` works out the visitor's system (client
+hints, then the user agent; an iPad asking for the desktop site still counts as an iPad), reads the newest
+published release from the GitHub API and leads with that system's file: the Mac zip, the Windows
+installer, the AppImage, the signed full APK. Every other system stays one click away. With no release
+yet, or when the API can't be reached, the buttons go to the releases page. Store links go in
+`PLAY_URL` and `APP_STORE_URL` at the top of the script once the apps are listed.
+
+```sh
+node --test 'site/*.test.mjs'            # detection and file picking (CI job "Landing page")
+npx http-server site                     # look at it locally
+```
+
+Publishing: turn on GitHub Pages with *GitHub Actions* as the source, then run the **Landing page**
+workflow (`.github/workflows/pages.yml`) by hand. It never runs on its own.
 
 ## Try it: two CLI peers on one Mac
 
