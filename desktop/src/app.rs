@@ -56,6 +56,8 @@ pub struct App {
     unlock_gate: Mutex<Option<ferry_core::unlock::Gate>>,
     #[allow(clippy::type_complexity)]
     unlock_wait: Mutex<Option<(Vec<u8>, oneshot::Sender<(bool, Vec<u8>, String)>)>>,
+    /// Used by the lock-screen socket, which only Linux has.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     started: std::time::Instant,
 }
 
@@ -461,7 +463,8 @@ impl App {
         }
     }
 
-    /// The lock screen asks: challenge the phone and wait for its signed answer.
+    /// The lock screen asks: challenge the phone and wait for its signed answer (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     async fn try_unlock(self: &Arc<Self>, account: String) -> Result<(), String> {
         use ferry_core::unlock::Refusal;
         if !self.settings().unlock {
