@@ -744,6 +744,134 @@ async fn continue_on_peer(app: &Arc<App>, peer: &str) -> CmdResult<String> {
     Ok(said.into())
 }
 
+// --- P13.3: sharing with anyone nearby ---
+
+/// Offers from devices that aren't paired: the window asks, every time.
+fn set_drop_handler(app: &Arc<App>, node: &Arc<Node>) {
+    let (a, e) = (app.clone(), app.clone());
+    node.set_drop_handler(
+        Arc::new(move |o: ferry_core::drop::DropOffer| {
+            let a = a.clone();
+            Box::pin(async move {
+                let (title, text) = logic::drop_question(&o);
+                a.ask(title, text, "Accept", "Decline").await
+            })
+        }),
+        Arc::new(move |ev| {
+            use ferry_core::drop::DropEvent;
+            match ev {
+                DropEvent::Saved { from, path } => {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    e.notify(&format!("Received from {from}"), &name);
+                    let _ = e.handle.emit(
+                        "drop-saved",
+                        serde_json::json!({ "from": from, "path": path, "name": name }),
+                    );
+                }
+                DropEvent::Failed { from, error } => {
+                    let _ = e.handle.emit(
+                        "notice",
+                        format!("A file from {from} didn't arrive: {error}"),
+                    );
+                }
+                DropEvent::Closed => {
+                    let _ = e.handle.emit("drop-window", serde_json::Value::Null);
+                }
+            }
+        }),
+    );
+}
+
+#[derive(Serialize)]
+pub struct DropView {
+    urls: Vec<String>,
+    until_unix_ms: u64,
+    shared: Vec<String>,
+    /// The first link's QR code (SVG), for a phone's camera.
+    qr: String,
+}
+
+fn drop_view(w: ferry_core::drop::DropWindow) -> DropView {
+    let qr = w
+        .urls
+        .first()
+        .map(|u| ticket_view(u).svg)
+        .unwrap_or_default();
+    DropView {
+        until_unix_ms: w.until_unix_ms,
+        shared: w.shared.into_iter().map(|f| f.name).collect(),
+        urls: w.urls,
+        qr,
+    }
+}
+
+/// Receive from anyone for 10 minutes (again = 10 more).
+#[tauri::command]
+async fn drop_open(app: State<'_, Arc<App>>) -> CmdResult<DropView> {
+    let w = app
+        .node()?
+        .open_drop()
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(drop_view(w))
+}
+
+#[tauri::command]
+fn drop_close(app: State<'_, Arc<App>>) -> CmdResult<()> {
+    app.node()?.close_drop();
+    Ok(())
+}
+
+#[tauri::command]
+fn drop_window(app: State<'_, Arc<App>>) -> CmdResult<Option<DropView>> {
+    Ok(app.node()?.drop_window().map(drop_view))
+}
+
+/// Shares files by link on the share page.
+#[tauri::command]
+async fn drop_share(app: State<'_, Arc<App>>, paths: Vec<PathBuf>) -> CmdResult<DropView> {
+    let w = app
+        .node()?
+        .share_files(&paths)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(drop_view(w))
+}
+
+/// Ferry devices nearby that receive from anyone now.
+#[tauri::command]
+fn drop_targets(app: State<'_, Arc<App>>) -> CmdResult<Vec<PairingDeviceView>> {
+    Ok(app
+        .node()?
+        .drop_targets()
+        .into_iter()
+        .map(|d| PairingDeviceView {
+            id: d.id,
+            name: d.name,
+            addrs: d.addrs.iter().map(ToString::to_string).collect(),
+        })
+        .collect())
+}
+
+/// Sends files to a device that isn't paired; its person says yes first.
+#[tauri::command]
+async fn drop_send(
+    app: State<'_, Arc<App>>,
+    id: String,
+    addrs: Vec<String>,
+    paths: Vec<PathBuf>,
+) -> CmdResult<Vec<String>> {
+    let addrs = addrs.iter().filter_map(|a| a.parse().ok()).collect();
+    app.node()?
+        .send_drop(&id, addrs, &paths)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 fn download_folder(s: &Settings) -> PathBuf {
     s.download_dir.clone().unwrap_or_else(|| {
         directories::UserDirs::new()
@@ -809,6 +937,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
         watch_phone_link(app.clone(), node.clone());
     }
     start_control(&app, &node);
+    set_drop_handler(&app, &node);
     watch_network(node);
     Ok(())
 }
@@ -1692,6 +1821,12 @@ pub fn run() {
             camera_start,
             camera_keyframe,
             camera_stop,
+            drop_open,
+            drop_close,
+            drop_window,
+            drop_share,
+            drop_targets,
+            drop_send,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

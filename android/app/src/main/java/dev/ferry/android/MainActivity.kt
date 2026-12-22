@@ -536,6 +536,7 @@ private fun Home(ui: HomeUi) {
                         ) { Switch(checked = allowed, onCheckedChange = null) }
                     }
                 }
+                Section("Share with anyone nearby") { NearbySection() }
                 ConnectionSection(ui.bluetooth, usb = Ferry.usbListening.collectAsStateWithLifecycle().value, running)
             }
 

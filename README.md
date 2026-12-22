@@ -359,6 +359,31 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## Sharing with anyone nearby (P13.3)
+
+For 10 minutes, off by default, a device takes files from devices it isn't paired with, and its
+person is asked about every offer before anything is saved (`core/src/drop.rs`).
+
+- **From Ferry**: the receiving device adds `r=1` to the pairing-mode mDNS record, so Ferry nearby
+  lists it; the sender dials it with ALPN `ferry/drop/1`. TLS encrypts it, but the key isn't
+  checked against the trust store (the sender is a stranger by design), and the connection is
+  capped like a pairing attempt. Nothing is paired by it.
+- **From a browser** (no app): a small page at `http://<device>:<port>/?k=<key>`, shown as a link
+  and a QR code. It sends files (each offer asked about, each accepted file uploaded once at
+  exactly its size) and downloads files shared by link. Every request needs the 128-bit key; the
+  page sends CSP, `nosniff` and `no-referrer`; chunked bodies are refused. It is plain HTTP on
+  the local network, which the window says.
+
+Received names are cleaned, never replace a file, and get the download mark (`ferry://device/anyone`).
+
+| Item | Result |
+|---|---|
+| Core: window, mDNS `r=1`, app offers, share page, link sharing, caps (2 offers waiting, 16 page connections, 1000 files, free space) | ✅ `core/src/drop.rs` tests, `cli/tests/share_nearby.rs` |
+| Windows and Linux: **Share with anyone nearby** (receive with QR code, share by link, send to someone nearby) | ✅ builds; ⏳ on devices |
+| Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** in the menu | ✅ builds; ⏳ on devices |
+| Android: **Share with anyone nearby** on the main screen; offers asked about in a notification | ✅ builds; ⏳ on devices |
+| Not here: iPhone and iPad (they can use the share page in Safari) | |
+
 ## Check for Updates
 
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release

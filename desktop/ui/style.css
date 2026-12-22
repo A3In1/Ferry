@@ -42,3 +42,7 @@ dialog { border-radius: 10px; border: 1px solid #8886; max-width: 380px; }
 button.pick { width: 100%; text-align: left; background: #8881; border-color: transparent; color: inherit; }
 button.pick.selected { outline: 2px solid var(--accent); }
 button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* sharing with anyone nearby */
+#dropQr svg { width: 200px; height: 200px; background: #fff; }
+#dropLinks li { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }

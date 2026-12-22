@@ -44,7 +44,12 @@ import java.net.Inet6Address
  * Lists devices showing a typed pairing code (mDNS TXT `p=1`, T16) while the "Type a code"
  * dialog is open. Holds the multicast lock only that long.
  */
-class PairingBrowse(ctx: Context, private val node: FerryNode) {
+class PairingBrowse(
+    ctx: Context,
+    private val node: FerryNode,
+    /** Which records to list: pairing mode by default; P13.3 passes `parseDropTxt`. */
+    private val parse: (List<FfiTxt>) -> FfiPairingDevice? = { node.parsePairingTxt(it) },
+) {
     private val nsd = ctx.getSystemService(NsdManager::class.java)
     private val multicast = ctx.applicationContext.getSystemService(WifiManager::class.java)
         .createMulticastLock("ferry-pairing").apply { setReferenceCounted(false) }
@@ -79,7 +84,7 @@ class PairingBrowse(ctx: Context, private val node: FerryNode) {
                 override fun onResolveFailed(info: NsdServiceInfo, err: Int) {}
                 override fun onServiceResolved(info: NsdServiceInfo) {
                     val txt = info.attributes.map { (k, v) -> FfiTxt(k, v?.decodeToString() ?: "") }
-                    val dev = node.parsePairingTxt(txt) ?: return
+                    val dev = parse(txt) ?: return
                     val hosts = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
                     val addrs = hosts.mapNotNull { a ->
                         a.hostAddress?.let { Tickets.hostPort(it, (a as? Inet6Address)?.scopeId ?: 0, info.port) }
