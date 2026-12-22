@@ -18,7 +18,7 @@ import java.io.File
 
 const val FILES_TAG = "FerryFiles"
 
-/** The Files grant: a paired Mac lists folders under shared storage and asks for files (FsListRequest / FsGet). */
+/** The Files grant: a paired Mac allowed in [FilesPeers] lists folders under shared storage and asks for files (FsListRequest / FsGet). */
 object PhoneFiles {
     const val MAX_ENTRIES = 2000
     /** Most files one folder download sends; past this the rest is left out (and the user told). */
@@ -120,23 +120,27 @@ object PhoneFiles {
 
     class Tree(val files: List<Pair<File, String>>, val refused: List<String>, val capped: Boolean)
 
-    /** Why a Mac's request is refused right now, or null. */
-    private fun refused(): String? = unavailable() ?: when {
-        Grant.FILES !in Grants -> "Turn on Files in Ferry on the phone"
-        !accessGranted() -> "Allow All files access for Ferry on the phone"
+    /** Why [peerId]'s request is refused right now, or null. */
+    fun refusal(unavailable: String?, filesOn: Boolean, peerAllowed: Boolean, access: Boolean): String? = unavailable ?: when {
+        !filesOn -> "Turn on Files in Ferry on the phone"
+        !peerAllowed -> "Allow this computer under Files in Ferry on the phone"
+        !access -> "Allow All files access for Ferry on the phone"
         else -> null
     }
+
+    private fun refused(peerId: String): String? =
+        refusal(unavailable(), Grant.FILES in Grants, peerId in FilesPeers, accessGranted())
 
     private fun root(): File = Environment.getExternalStorageDirectory()
 
     fun onList(peerId: String, rel: String) = Ferry.scope.launch(Dispatchers.IO) {
-        val answer = refused()?.let { FfiEvent.FsList(rel, emptyList(), it) } ?: list(root(), rel)
+        val answer = refused(peerId)?.let { FfiEvent.FsList(rel, emptyList(), it) } ?: list(root(), rel)
         if (answer.error.isNotEmpty()) Log.w(FILES_TAG, "list refused: ${answer.error}")
         Outbox.send(peerId, answer)
     }
 
     fun onGet(ctx: Context, peerId: String, paths: List<String>) = Ferry.scope.launch(Dispatchers.IO) {
-        refused()?.let { Log.w(FILES_TAG, "get refused: $it"); return@launch }
+        refused(peerId)?.let { Log.w(FILES_TAG, "get refused: $it"); return@launch }
         val peer = Ferry.peers.value.firstOrNull { it.id == peerId } ?: return@launch
         val root = root()
         val singles = paths.filter { resolve(root, it)?.isFile == true }

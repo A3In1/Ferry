@@ -449,6 +449,7 @@ private fun Home(ui: HomeUi) {
     val transfers by Transfers.cards.collectAsStateWithLifecycle()
     val pairing by Ferry.pairing.collectAsStateWithLifecycle()
     val on by Grants.on.collectAsStateWithLifecycle()
+    val filesPeers by FilesPeers.allowed.collectAsStateWithLifecycle()
     var forgetting by remember { mutableStateOf<FfiPeer?>(null) }
     val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble) }
     val running = node != null
@@ -525,6 +526,15 @@ private fun Home(ui: HomeUi) {
                 ScreenSection(ui.onControl)
                 Section("Files", "Files your Mac sends always land in Downloads/Ferry. Turn this on to use Browse Files on your Mac.") {
                     GrantItem(Grant.FILES, Grant.FILES in on, ui.onGrant, unavailable = PhoneFiles.unavailable())
+                    // per computer: only the ones switched on here can browse
+                    if (Grant.FILES in on) peers.forEach { p ->
+                        val allowed = p.id in filesPeers
+                        Item(
+                            p.name,
+                            if (allowed) "Can browse and copy this phone's files" else "Can't browse this phone's files",
+                            Modifier.toggleable(allowed, role = Role.Switch) { FilesPeers.set(p.id, it) },
+                        ) { Switch(checked = allowed, onCheckedChange = null) }
+                    }
                 }
                 ConnectionSection(ui.bluetooth, usb = Ferry.usbListening.collectAsStateWithLifecycle().value, running)
             }
