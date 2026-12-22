@@ -770,8 +770,9 @@ impl AudioFeed {
         self.0.is_closed()
     }
 
-    /// The app stopped on its own (the person ended sharing): the computer is told.
-    pub fn close(&self) {
+    /// The app stopped on its own (the person ended sharing): the computer is told. (Not
+    /// `close`: generated Kotlin objects already have that, for freeing them.)
+    pub fn finish(&self) {
         self.0.close()
     }
 }

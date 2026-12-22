@@ -154,7 +154,7 @@ object PhoneAudio : FfiAudioSource {
             projection.registerCallback(object : MediaProjection.Callback() {
                 // the person ended sharing from Android's own controls: the computer is told
                 override fun onStop() {
-                    if (open) feed.close()
+                    if (open) feed.finish()
                     PhoneAudio.stop()
                 }
             }, Handler(Looper.getMainLooper()))
