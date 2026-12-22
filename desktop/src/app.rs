@@ -257,7 +257,7 @@ impl App {
     }
 
     /// Events from paired devices.
-    fn event(&self, peer: String, ev: Event) {
+    fn event(self: &Arc<Self>, peer: String, ev: Event) {
         let s = self.settings();
         match ev.kind {
             Some(Kind::Clipboard(c)) if s.clipboard_sync => self.clip.set(&c.text),
