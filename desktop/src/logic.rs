@@ -60,6 +60,8 @@ pub struct Settings {
     pub clipboard_sync: bool,
     /// Show the phone's notifications here. Off by default on Windows, where Phone Link does it.
     pub phone_notifications: bool,
+    /// Unlocking this computer's lock screen with the phone (Linux). Off until turned on.
+    pub unlock: bool,
     /// Links sent from a phone open in the browser.
     pub open_links: bool,
     /// Devices whose direct Wi-Fi link may start without asking ("Always for this device").
@@ -80,6 +82,7 @@ impl Default for Settings {
             download_dir: None,
             clipboard_sync: true,
             phone_notifications: !cfg!(windows),
+            unlock: false,
             open_links: true,
             direct_always: Vec::new(),
             phone_link: HashMap::new(),

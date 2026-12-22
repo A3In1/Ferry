@@ -200,6 +200,10 @@ message Event {
     PhoneLinkState phone_link = 32;    // P8.4: Windows → phone, Phone Link handles this computer
     // 33 is kept for RemoteSession status (spec)
     MigrateReport migrate_report = 34; // P12: old phone → new phone, what moved and what couldn't
+    // Unlocking the computer with the phone (spec 12; Linux lock screens first)
+    UnlockEnroll unlock_enroll = 46;   // phone → computer
+    UnlockRequest unlock_request = 47; // computer → phone
+    UnlockAnswer unlock_answer = 48;   // phone → computer
   }
 }
 message NotifButton {
@@ -252,6 +256,23 @@ message Code {
 // computer (Phone Link does); files, clipboard, links and Continue on stay Ferry's.
 message PhoneLinkState {
   bool linked = 1;
+}
+// Unlocking the computer with the phone (spec 12). The phone signs each challenge with a P-256
+// key from the Android Keystore that works only right after its own fingerprint, face or screen
+// lock check; the computer checks the signature, the time and that the link is nearby.
+message UnlockEnroll { // the phone's public unlock key for this computer, SPKI DER; empty = withdrawn
+  bytes public_key = 1;
+}
+message UnlockRequest {
+  bytes challenge = 1; // 32 fresh random bytes
+  string account = 2;  // the account the lock screen is for
+  int64 time_ms = 3;   // the computer's clock, Unix ms
+}
+message UnlockAnswer {
+  bytes challenge = 1;
+  bool ok = 2;
+  bytes signature = 3; // ECDSA P-256 SHA-256, DER, over ferry_core::unlock::message
+  string detail = 4;   // why not, e.g. "Declined on the phone"
 }
 message MigrateReport { // P12: the end (or a stop) of a new-phone run
   repeated MigrateMoved moved = 1;

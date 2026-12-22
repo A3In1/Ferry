@@ -75,7 +75,8 @@ extension AppModel {
             }
             onChange()
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
-             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport:
+             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport,
+             .unlockEnroll, .unlockRequest, .unlockAnswer: // unlocking: Linux lock screens only for now
             break // computer → phone, or phone → phone
         }
     }

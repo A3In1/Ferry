@@ -1104,6 +1104,23 @@ pub enum FfiEvent {
     PhoneLinkState {
         linked: bool,
     },
+    /// Unlocking with the phone, phone → computer: its public unlock key (SPKI DER); empty = withdrawn.
+    UnlockEnroll {
+        public_key: Vec<u8>,
+    },
+    /// Computer → phone: please confirm and sign this challenge (see `unlock_message`).
+    UnlockRequest {
+        challenge: Vec<u8>,
+        account: String,
+        time_ms: i64,
+    },
+    /// Phone → computer: the signature, or why not.
+    UnlockAnswer {
+        challenge: Vec<u8>,
+        ok: bool,
+        signature: Vec<u8>,
+        detail: String,
+    },
     /// P12: old phone → new phone, the end (or a stop) of a new-phone run.
     MigrateReport {
         moved: Vec<FfiMigrateMoved>,
@@ -1435,6 +1452,20 @@ impl FfiEvent {
                 expire_s: c.expire_s,
             },
             Kind::PhoneLink(p) => Self::PhoneLinkState { linked: p.linked },
+            Kind::UnlockEnroll(e) => Self::UnlockEnroll {
+                public_key: e.public_key,
+            },
+            Kind::UnlockRequest(r) => Self::UnlockRequest {
+                challenge: r.challenge,
+                account: r.account,
+                time_ms: r.time_ms,
+            },
+            Kind::UnlockAnswer(a) => Self::UnlockAnswer {
+                challenge: a.challenge,
+                ok: a.ok,
+                signature: a.signature,
+                detail: a.detail,
+            },
             Kind::MigrateReport(r) => Self::MigrateReport {
                 moved: (r.moved.into_iter())
                     .map(|m| FfiMigrateMoved {
@@ -1631,6 +1662,29 @@ impl FfiEvent {
                 expire_s,
             }),
             Self::PhoneLinkState { linked } => Kind::PhoneLink(proto::PhoneLinkState { linked }),
+            Self::UnlockEnroll { public_key } => {
+                Kind::UnlockEnroll(proto::UnlockEnroll { public_key })
+            }
+            Self::UnlockRequest {
+                challenge,
+                account,
+                time_ms,
+            } => Kind::UnlockRequest(proto::UnlockRequest {
+                challenge,
+                account,
+                time_ms,
+            }),
+            Self::UnlockAnswer {
+                challenge,
+                ok,
+                signature,
+                detail,
+            } => Kind::UnlockAnswer(proto::UnlockAnswer {
+                challenge,
+                ok,
+                signature,
+                detail,
+            }),
             Self::MigrateReport {
                 moved,
                 skipped,
@@ -1656,6 +1710,24 @@ impl FfiEvent {
         };
         proto::Event { kind: Some(kind) }
     }
+}
+
+/// Unlocking with the phone: the bytes the phone signs for one challenge.
+#[uniffi::export]
+pub fn unlock_message(
+    computer_id: String,
+    phone_id: String,
+    account: String,
+    challenge: Vec<u8>,
+    time_ms: i64,
+) -> Vec<u8> {
+    ferry_core::unlock::message(&computer_id, &phone_id, &account, &challenge, time_ms)
+}
+
+/// Unlocking with the phone: the six digits both screens show for an unlock key.
+#[uniffi::export]
+pub fn unlock_code(public_key: Vec<u8>) -> String {
+    ferry_core::unlock::code(&public_key)
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -1996,6 +2068,11 @@ impl FerryNode {
         self.node.device_name()
     }
 
+    /// This device's id, as other devices know it (for `unlock_message`).
+    pub fn device_id(&self) -> String {
+        self.node.device_id()
+    }
+
     /// `ferry://pair?...` ticket for a QR code; valid 10 minutes, single use.
     pub fn new_pairing_ticket(&self) -> Result<String> {
         Ok(self.node.new_pairing_ticket()?)
@@ -2291,6 +2368,12 @@ impl FerryNode {
                 reason: c.reason,
             })
             .collect()
+    }
+
+    /// Unlocking with the phone: `peer_id` is reached over USB, Bluetooth or the same local
+    /// network right now (never only over the relay).
+    pub fn nearby(&self, peer_id: String) -> bool {
+        self.node.nearby(&peer_id)
     }
 
     /// The live session's view of `peer_id`; none while not connected.

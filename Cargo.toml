@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["proto", "core", "ffi", "cli", "relay"]
+members = ["proto", "core", "ffi", "cli", "relay", "pam"]
 # cargo-fuzz targets build on nightly with their own lockfile
 exclude = ["fuzz"]
 

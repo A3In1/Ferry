@@ -359,6 +359,29 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## Unlock the computer with the phone (Linux)
+
+A Linux lock screen unlocked by an Android phone after the person confirms on the phone, every time
+(`core/src/unlock.rs`, `pam/`, `desktop/src/unlock.rs`, `android/.../Unlock.kt`; the design is spec section 12).
+
+| Item | Result |
+|---|---|
+| Off on both sides until turned on: *Unlock this computer's lock screen with my phone* in the desktop settings, then *Unlock your computers* for that computer on the phone. The computer keeps the phone's key only after the person checks the same six-digit code on both screens | ✅ |
+| The phone's key: P-256 in the Android Keystore (StrongBox where the phone has it), usable only right after its own fingerprint, face or screen-lock check, every time; it stops working when a fingerprint or face is added. Android 11 or newer with a screen lock | ✅ code, `UnlockTest`; ⏳ with a phone |
+| Each try: a fresh 32-byte challenge; the phone signs it with both device ids, the account and the time; the computer accepts the answer once, within 30 s, only over USB, Bluetooth, the same local network or the same Wi-Fi access point (never the relay alone), and stops after 3 refused or failed tries or 72 hours after signing in to the session | ✅ `core/src/unlock.rs` tests |
+| `pam_ferry.so` answers only for the account whose socket it is (owned by that user, in their runtime folder), never for root, waits at most 25 s, and never returns a failure: anything but a signed yes falls through to the password. No Ferry running (after a restart, at the first sign-in) means the password | ✅ `pam/` tests, and checked with `pamtester` against a test socket |
+| Windows (needs the password kept encrypted to the phone) and the Mac (no public way) | not built |
+
+To use it, build the module with `cargo build -p pam-ferry --release`, copy `target/release/libpam_ferry.so` to your
+system's PAM folder as `pam_ferry.so` (`/usr/lib/x86_64-linux-gnu/security/` on Debian and Ubuntu,
+`/usr/lib64/security/` on Fedora), and add this as the first `auth` line of your screen locker's own PAM file only
+(`/etc/pam.d/gdm-password` on GNOME, `kde` on Plasma, `swaylock`, `xscreensaver`), never `common-auth`, `login`,
+`sudo` or `polkit-1`:
+
+```
+auth sufficient pam_ferry.so
+```
+
 ## Check for Updates
 
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release

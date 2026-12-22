@@ -110,6 +110,11 @@
     <label><input type="checkbox" id="setClip"> Share the clipboard with connected devices</label>
     <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
+    <div id="unlockBox" hidden>
+      <label><input type="checkbox" id="setUnlock"> Unlock this computer's lock screen with my phone</label>
+      <p id="unlockState" class="muted"></p>
+      <button id="unlockForget" class="quiet" type="button" hidden>Stop unlocking with this phone</button>
+    </div>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
     <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>

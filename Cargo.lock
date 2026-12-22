@@ -936,6 +936,7 @@ dependencies = [
  "mdns-sd",
  "prost",
  "rand",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
@@ -2644,6 +2645,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "pam-ferry"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -341,17 +341,35 @@ async function loadSettings() {
   $('setClip').checked = s.clipboard_sync;
   $('setLinks').checked = s.open_links;
   $('setNotif').checked = s.phone_notifications;
+  $('setUnlock').checked = s.unlock;
   $('setUpdates').checked = s.auto_update_check;
   $('dlDir').textContent = await invoke('download_dir');
   const save = async () => {
     s.clipboard_sync = $('setClip').checked;
     s.open_links = $('setLinks').checked;
     s.phone_notifications = $('setNotif').checked;
+    s.unlock = $('setUnlock').checked;
     s.auto_update_check = $('setUpdates').checked;
     await call('set_settings', { settings: s });
   };
-  for (const id of ['setClip', 'setLinks', 'setNotif', 'setUpdates']) $(id).onchange = save;
+  for (const id of ['setClip', 'setLinks', 'setNotif', 'setUnlock', 'setUpdates']) $(id).onchange = async () => { await save(); refreshUnlock(); };
+  refreshUnlock();
 }
+
+// --- Unlocking the lock screen with the phone (Linux) ---
+async function refreshUnlock() {
+  let linux = false, phone = null, code = null;
+  try { [linux, phone, code] = await invoke('unlock_state'); } catch { return; }
+  show($('unlockBox'), linux);
+  const on = $('setUnlock').checked;
+  $('unlockState').textContent = !on
+    ? 'Your phone asks for its fingerprint, face or screen lock each time. Your password always works too.'
+    : phone
+      ? `${phone} can unlock this computer (code ${code}). Add Ferry's line to your screen locker's PAM file as the README shows, if you haven't.`
+      : 'Now turn on Unlock for this computer in Ferry on your Android phone, and check that both show the same code.';
+  show($('unlockForget'), !!phone);
+}
+$('unlockForget').onclick = async () => { await call('unlock_forget'); refreshUnlock(); };
 
 // --- Check for Updates (GitHub releases; the download itself happens on the release page) ---
 function showUpdate(info) {

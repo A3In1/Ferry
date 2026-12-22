@@ -450,6 +450,7 @@ private fun Home(ui: HomeUi) {
     val pairing by Ferry.pairing.collectAsStateWithLifecycle()
     val on by Grants.on.collectAsStateWithLifecycle()
     val filesPeers by FilesPeers.allowed.collectAsStateWithLifecycle()
+    val unlockPeers by Unlock.allowed.collectAsStateWithLifecycle()
     var forgetting by remember { mutableStateOf<FfiPeer?>(null) }
     val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble) }
     val running = node != null
@@ -534,6 +535,25 @@ private fun Home(ui: HomeUi) {
                             if (allowed) "Can browse and copy this phone's files" else "Can't browse this phone's files",
                             Modifier.toggleable(allowed, role = Role.Switch) { FilesPeers.set(p.id, it) },
                         ) { Switch(checked = allowed, onCheckedChange = null) }
+                    }
+                }
+                // Unlock: Linux lock screens for now (spec 12)
+                val lockScreens = peers.filter { it.platform == "linux" }
+                if (lockScreens.isNotEmpty()) Section(
+                    "Unlock your computers",
+                    "A computer switched on here can ask this phone to unlock its lock screen. You confirm each time with your fingerprint, face or screen lock, only nearby, and its password always works too.",
+                ) {
+                    val unavailable = remember { Unlock.unavailable(ctx) }
+                    lockScreens.forEach { p ->
+                        val on = p.id in unlockPeers
+                        val code = remember(p.id, on) { if (on) Unlock.code(p.id) else null }
+                        Item(
+                            p.name,
+                            unavailable ?: if (on) "Can ask to unlock. Code ${code ?: "unknown"}: check the computer shows the same" else "Can't ask this phone to unlock it",
+                            Modifier.toggleable(on, enabled = unavailable == null, role = Role.Switch) {
+                                Unlock.set(ctx, p.id, it)?.let { why -> Ferry.toast(ctx, why) }
+                            },
+                        ) { Switch(checked = on, onCheckedChange = null, enabled = unavailable == null) }
                     }
                 }
                 ConnectionSection(ui.bluetooth, usb = Ferry.usbListening.collectAsStateWithLifecycle().value, running)
