@@ -248,8 +248,8 @@ class FerryService : Service() {
                 val via = joinAnd(linked.values.flatten().distinct())
                 val n = when {
                     linked.isNotEmpty() -> ongoing("Connected to ${joinAnd(linked.keys.toList())}", "Over $via", grants)
-                    peers.isEmpty() -> ongoing("No Mac paired yet", "Open Ferry to pair with your Mac", grants)
-                    else -> ongoing("Waiting for your Mac", "Connects over the same Wi-Fi, a USB cable or Bluetooth", grants)
+                    peers.isEmpty() -> ongoing("No computer paired yet", "Open Ferry to pair with your computer", grants)
+                    else -> ongoing("Waiting for your computer", "Connects over the same Wi-Fi, a USB cable or Bluetooth", grants)
                 }
                 Notifs.post(this, Notifs.ID_ONGOING, n)
                 sendBattery() // a Mac appeared or the grant changed: tell it now, not in 5 min

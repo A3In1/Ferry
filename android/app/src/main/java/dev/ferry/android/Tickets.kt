@@ -67,18 +67,18 @@ fun Throwable.text(): String = message ?: toString()
 fun Throwable.friendly(): String = Errors.friendly(text())
 
 object Errors {
-    private const val REACH = "Couldn't reach your Mac. Check that Ferry is open on it and both are on the same Wi-Fi, or plug in the USB cable."
+    private const val REACH = "Couldn't reach your computer. Check that Ferry is open on it and both are on the same Wi-Fi, or plug in the USB cable."
 
     /** (any of these, lowercase) → what to tell the user. First match wins. */
     private val known = listOf(
         listOf("invalid, expired or used ticket", "no ticket is shown", "rejected the ticket") to
-            "That QR code has expired or was already used. On your Mac, choose Pair Your Phone… (or Pair Another Phone…) to show a new one.",
+            "That QR code has expired or was already used. Show a new one in Ferry on your computer.",
         listOf("not a ferry pairing ticket", "bad ticket", "ticket has no", "malformed ticket", "ticket name", "percent escape") to
-            "That isn't a Ferry pairing code. On your Mac, choose Pair Your Phone… (or Pair Another Phone…) and scan the code it shows.",
+            "That isn't a Ferry pairing code. Scan the QR code that Ferry shows on your computer.",
         listOf("isn't showing a pairing code") to "That device isn't showing a code any more. Show a new code on it and try again.",
-        listOf("declined on the other device") to "Pairing was declined on your Mac.",
+        listOf("declined on the other device") to "Pairing was declined on the other device.",
         listOf("declined on this device") to "Pairing was cancelled on this phone.",
-        listOf("not paired") to "Your Mac doesn't recognise this phone any more. Forget it here, then pair again.",
+        listOf("not paired") to "Your computer doesn't recognise this phone any more. Forget it here, then pair again.",
         listOf("blake3 mismatch", "shorter than its resume", "shrank while sending", "ended after") to
             "The file changed or was damaged on the way. Try sending it again.",
         listOf("no space", "enospc", "disk full") to "There isn't enough free storage.",

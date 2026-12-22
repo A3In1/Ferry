@@ -114,9 +114,9 @@ class MainActivity : ComponentActivity() {
         lanAllowed = Lan.allowed(this)
         if (lanAllowed && !lanBefore) FerryService.instance?.readvertise() // start looking on the Wi-Fi now
         when {
-            !lanAllowed -> Ferry.toast(this, "Nearby devices stays off. Ferry still reaches your Mac over USB, and you can pick your Mac from Android's list.")
+            !lanAllowed -> Ferry.toast(this, "Nearby devices stays off. Ferry still reaches your computer over USB, and you can pick it from Android's list.")
             btAllowed -> Ble.sync(this)
-            Ble.supported -> Ferry.toast(this, "Bluetooth stays off. Ferry still reaches your Mac over Wi-Fi or USB.")
+            Ble.supported -> Ferry.toast(this, "Bluetooth stays off. Ferry still reaches your computer over Wi-Fi or USB.")
         }
     }
 
@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
     }
     private val associate = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         associated = Cdm.associated(this)
-        if (associated) Ferry.toast(this, "Ferry can now start by itself when your Mac is nearby")
+        if (associated) Ferry.toast(this, "Ferry can now start by itself when your computer is nearby")
     }
     /** Messages / Calls: the switch turns on only once Android grants all of the feature's permissions. */
     private val askGrant = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
@@ -470,7 +470,7 @@ private fun Home(ui: HomeUi) {
             if (peers.isEmpty()) {
                 PairCard(running, pairing, ui.onScan, ui.onPaste)
             } else {
-                Section(if (peers.size == 1) "Your Mac" else "Your Macs") {
+                Section(if (peers.size == 1) "Your computer" else "Your computers") {
                     peers.forEach { p ->
                         val via = links(p)
                         Item(p.name, if (via.isEmpty()) "Not connected right now" else "Connected over ${joinAnd(via)}") {
@@ -486,7 +486,7 @@ private fun Home(ui: HomeUi) {
                     Button(onClick = ui.onSend, enabled = running) { Text("Send files") }
                     // The app has focus here, so Android lets it read the clipboard.
                     OutlinedButton(onClick = { Clip.send(ctx, Clip.read(ctx)) }, enabled = running) { Text("Send clipboard") }
-                    TextButton(onClick = ui.onScan, enabled = running && !pairing) { Text("Pair another Mac") }
+                    TextButton(onClick = ui.onScan, enabled = running && !pairing) { Text("Pair another computer") }
                 }
             }
 
@@ -502,10 +502,10 @@ private fun Home(ui: HomeUi) {
 
             // Before pairing, only the pairing card matters; the switches appear once there's a Mac (or one is still on).
             if (peers.isNotEmpty() || on.isNotEmpty()) {
-                Section("Basics", "Everyday things your Mac can show or do. Everything starts off: turn on only what you want.") {
+                Section("Basics", "Everyday things your computers can show or do. Everything starts off: turn on only what you want.") {
                     BASICS.forEach { g -> GrantItem(g, g in on, ui.onGrant) }
                     if ((Grant.NOTIFICATIONS in on || Grant.MEDIA in on) && !ui.listenerOn) {
-                        Fix("Notification access is off, so notifications and media controls can't reach your Mac.") {
+                        Fix("Notification access is off, so notifications and media controls can't reach your computers.") {
                             ui.onFix(if (Grant.NOTIFICATIONS in on) Grant.NOTIFICATIONS else Grant.MEDIA)
                         }
                     }
@@ -513,7 +513,7 @@ private fun Home(ui: HomeUi) {
                         Fix("Do Not Disturb access is off, so your Mac can't change Do Not Disturb here.") { ui.onFix(Grant.DND) }
                     }
                 }
-                Section("Messages & calls", "Your texts and calls on your Mac. Android asks for permission when you turn these on.") {
+                Section("Messages & calls", "Your texts and calls on your computers. Android asks for permission when you turn these on.") {
                     MESSAGES_AND_CALLS.forEach { g -> GrantItem(g, g in on, ui.onGrant) }
                     if (Grant.CALLS in on) {
                         Text(
@@ -524,7 +524,7 @@ private fun Home(ui: HomeUi) {
                     }
                 }
                 ScreenSection(ui.onControl)
-                Section("Files", "Files your Mac sends always land in Downloads/Ferry. Turn this on to use Browse Files on your Mac.") {
+                Section("Files", "Files your computers send always land in Downloads/Ferry. Turn this on to use Browse Files on a Mac.") {
                     GrantItem(Grant.FILES, Grant.FILES in on, ui.onGrant, unavailable = PhoneFiles.unavailable())
                     // per computer: only the ones switched on here can browse
                     if (Grant.FILES in on) peers.forEach { p ->
@@ -565,7 +565,7 @@ private fun Home(ui: HomeUi) {
         AlertDialog(
             onDismissRequest = { forgetting = null },
             title = { Text("Forget ${p.name}?") },
-            text = { Text("This phone stops sharing with ${p.name}, and it can't connect any more. To use them together again, pair from your Mac.") },
+            text = { Text("This phone stops sharing with ${p.name}, and it can't connect any more. To use them together again, pair from the computer.") },
             confirmButton = { TextButton(onClick = { forgetting = null; Ferry.forget(ctx, p) }) { Text("Forget") } },
             dismissButton = { TextButton(onClick = { forgetting = null }) { Text("Cancel") } },
         )
@@ -584,11 +584,11 @@ private fun StatusHeader(status: String, running: Boolean, peers: List<FfiPeer>,
     val stopped = status == FerryService.STOPPED
     val (title, detail) = when {
         failed -> "Ferry couldn't start" to status.removePrefix(FerryService.FAILED)
-        stopped -> "Ferry is stopped" to "Your Mac can't reach this phone until you start Ferry again."
+        stopped -> "Ferry is stopped" to "Your computers can't reach this phone until you start Ferry again."
         !running -> "Starting Ferry…" to "This takes a moment."
-        peers.isEmpty() -> "No Mac paired yet" to "Pair once, and Ferry connects by itself from then on."
+        peers.isEmpty() -> "No computer paired yet" to "Pair once, and Ferry connects by itself from then on."
         linked.isNotEmpty() -> "Connected to ${joinAnd(linked.map { it.name })}" to "Over ${joinAnd(linked.flatMap(links).distinct())}"
-        else -> "Not connected" to "Ferry connects when your Mac is on the same Wi-Fi, plugged in with USB, or in Bluetooth range."
+        else -> "Not connected" to "Ferry connects when your computer is on the same Wi-Fi, plugged in with USB, or in Bluetooth range."
     }
     val scheme = MaterialTheme.colorScheme
     val (bg, fg) = when {
@@ -618,11 +618,11 @@ private fun StatusHeader(status: String, running: Boolean, peers: List<FfiPeer>,
 /** First run: one clear next step. */
 @Composable
 private fun PairCard(running: Boolean, pairing: Boolean, onScan: () -> Unit, onPaste: () -> Unit) {
-    Section("Pair with your Mac") {
+    Section("Pair with your computer") {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(
-                "On your Mac, open Ferry: click its icon in the menu bar.",
-                "Choose Pair Your Phone… to show a QR code.",
+                "On your computer, open Ferry: in the menu bar on a Mac, or from the system tray on Windows and Linux.",
+                "Show its QR code: choose Pair Your Phone… on a Mac, or Show QR code on Windows and Linux.",
                 "Tap Scan QR code below and point the camera at it.",
             ).forEachIndexed { i, step ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -633,7 +633,7 @@ private fun PairCard(running: Boolean, pairing: Boolean, onScan: () -> Unit, onP
             if (pairing) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text("Pairing with your Mac…", style = MaterialTheme.typography.bodyMedium)
+                    Text("Pairing with your computer…", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Button(onClick = onScan, enabled = running && !pairing, modifier = Modifier.fillMaxWidth()) {
@@ -641,7 +641,7 @@ private fun PairCard(running: Boolean, pairing: Boolean, onScan: () -> Unit, onP
             }
             TextButton(onClick = onPaste, enabled = running && !pairing, modifier = Modifier.fillMaxWidth()) { Text("Paste pairing link instead") }
             Text(
-                "Phone plugged into your Mac? Choose Pair over USB… in the Ferry menu instead. It needs USB debugging turned on.",
+                "Phone plugged into a Mac? Choose Pair over USB… in the Ferry menu instead. It needs USB debugging turned on.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -673,29 +673,29 @@ private fun ScreenSection(onControl: (Boolean) -> Unit) {
 
 @Composable
 private fun ConnectionSection(ui: BluetoothUi, usb: Boolean, running: Boolean) {
-    Section("Connection", "Ferry finds your Mac on the same Wi-Fi, over a USB cable, or over Bluetooth when neither is around.") {
+    Section("Connection", "Ferry finds your computer on the same Wi-Fi, over a USB cable, or over Bluetooth when neither is around.") {
         ui.lanAllowed?.let { lan ->
             Item(
                 "Wi-Fi",
-                if (lan) "On. Ferry finds your Mac on the same Wi-Fi."
-                else "Nearby devices is off, so Ferry can't look for your Mac on the Wi-Fi. Allow it, or pick your Mac from Android's list each time.",
+                if (lan) "On. Ferry finds your computer on the same Wi-Fi."
+                else "Nearby devices is off, so Ferry can't look for your computer on the Wi-Fi. Allow it, or pick your computer from Android's list each time.",
             ) {
                 if (!lan) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = ui.onFindMac, enabled = running) { Text("Find Mac") }
+                    TextButton(onClick = ui.onFindMac, enabled = running) { Text("Find computer") }
                     OutlinedButton(onClick = ui.onAllow) { Text("Allow") }
                 }
             }
         }
-        Item("USB cable", if (usb) "Ready. Plug into your Mac to connect (needs USB debugging)." else "Not available right now")
+        Item("USB cable", if (usb) "Ready. Plug into your computer to connect (needs USB debugging)." else "Not available right now")
         if (Ble.supported) {
             Item(
                 "Bluetooth",
-                if (ui.allowed) "On. A slow backup link when there's no shared Wi-Fi or cable." else "Off. Lets Ferry notice your Mac nearby and keep a slow backup link. Ferry doesn't use your location.",
+                if (ui.allowed) "On. A slow backup link when there's no shared Wi-Fi or cable." else "Off. Lets Ferry notice your computer nearby and keep a slow backup link. Ferry doesn't use your location.",
             ) { if (!ui.allowed) OutlinedButton(onClick = ui.onAllow) { Text("Allow") } }
             if (ui.canAssociate) Item(
                 "Start in the background",
-                if (ui.associated) "On. Android can start Ferry when your Mac comes into Bluetooth range."
-                else "Pick your Mac once, so Android can start Ferry when it comes into range. Needs Bluetooth and Location on.",
+                if (ui.associated) "On. Android can start Ferry when your computer comes into Bluetooth range."
+                else "Pick your computer once, so Android can start Ferry when it comes into range. Needs Bluetooth and Location on.",
             ) { if (!ui.associated) OutlinedButton(onClick = ui.onAssociate, enabled = running && ui.allowed) { Text("Set up") } }
         }
     }
@@ -794,8 +794,8 @@ private fun Scanner(onDone: () -> Unit, onPaste: () -> Unit, onType: () -> Unit)
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp).padding(bottom = 24.dp),
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Scan the QR code on your Mac", style = MaterialTheme.typography.titleMedium)
-                Text("In Ferry on your Mac, choose Pair Your Phone… (or Pair Another Phone…) and point the camera at the code.", style = MaterialTheme.typography.bodyMedium)
+                Text("Scan the QR code on your computer", style = MaterialTheme.typography.titleMedium)
+                Text("In Ferry on your computer, show a QR code (Pair Your Phone… on a Mac, Show QR code on Windows and Linux) and point the camera at it.", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDone) { Text("Cancel") }
                     TextButton(onClick = onPaste) { Text("Paste link instead") }
@@ -816,7 +816,7 @@ private fun PasteDialog(onDismiss: () -> Unit, onPair: (String) -> Unit) {
         title = { Text("Paste a pairing link") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("On your Mac, choose Pair Your Phone… and click Copy Pairing Link. Get the link to this phone, for example by emailing it to yourself, then paste it here.")
+                Text("On a Mac, choose Pair Your Phone… and click Copy Pairing Link. Get the link to this phone, for example by emailing it to yourself, then paste it here.")
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -833,7 +833,7 @@ private fun PasteDialog(onDismiss: () -> Unit, onPair: (String) -> Unit) {
     )
 }
 
-/** Picks the Mac to send to; skips the question when there is exactly one. */
+/** Picks the computer to send to; skips the question when there is exactly one. */
 @Composable
 fun PeerPicker(files: Int, onDismiss: () -> Unit, onPick: (FfiPeer) -> Unit) {
     val node by Ferry.node.collectAsStateWithLifecycle()
@@ -852,7 +852,7 @@ fun PeerPicker(files: Int, onDismiss: () -> Unit, onPick: (FfiPeer) -> Unit) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         Text("Starting Ferry…")
                     }
-                    peers.isEmpty() -> Text("No Mac is paired yet. Open Ferry and scan the QR code on your Mac first.")
+                    peers.isEmpty() -> Text("No computer is paired yet. Open Ferry and scan the QR code on your computer first.")
                     else -> peers.forEach { p -> TextButton(onClick = { onPick(p) }, modifier = Modifier.fillMaxWidth()) { Text(p.name) } }
                 }
             }

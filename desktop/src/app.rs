@@ -521,7 +521,7 @@ async fn pair_ticket(app: State<'_, Arc<App>>, ticket: String) -> CmdResult<Stri
             a.ask(
                 format!("Pair with {}?", p.peer_name),
                 format!("Check that {} shows the code {}.", p.peer_name, p.code),
-                "Codes Match",
+                "Codes match",
                 "Cancel",
             )
             .await
@@ -778,8 +778,8 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
                 a.ask(
                     format!("Pair with {}?", p.peer_name),
                     format!("Check that {} shows the code {}.", p.peer_name, p.code),
-                    "Codes Match",
-                    "Doesn't Match",
+                    "Codes match",
+                    "Doesn't match",
                 )
                 .await
             })

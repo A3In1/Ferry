@@ -52,8 +52,8 @@ class TicketsTest {
     @Test
     fun friendlyErrors() {
         assertTrue(Errors.friendly("the other device rejected the ticket (expired, already used, or not current)").startsWith("That QR code has expired"))
-        assertEquals("Pairing was declined on your Mac.", Errors.friendly("reason=pairing declined on the other device"))
-        assertTrue(Errors.friendly("reason=connect to the other device: timed out").startsWith("Couldn't reach your Mac"))
+        assertEquals("Pairing was declined on the other device.", Errors.friendly("reason=pairing declined on the other device"))
+        assertTrue(Errors.friendly("reason=connect to the other device: timed out").startsWith("Couldn't reach your computer"))
         assertTrue(Errors.friendly("pairing attempt with an invalid, expired or used ticket").startsWith("That QR code has expired"))
         assertEquals("Disk exploded", Errors.friendly("reason=disk exploded"))
         assertEquals("Something went wrong. Try again.", Errors.friendly("reason="))

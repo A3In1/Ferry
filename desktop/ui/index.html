@@ -12,7 +12,7 @@
     <span id="me"></span>
   </header>
   <p id="status" class="status"></p>
-  <p id="notice" class="notice" hidden></p>
+  <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
 
   <section id="controlled" class="panel" hidden>
     <p id="controlledText"></p>
@@ -28,7 +28,7 @@
       <button id="callDecline" class="quiet">Decline</button>
     </div>
     <div class="row" id="callReplyRow">
-      <input id="callReply" placeholder="Reply by text">
+      <input id="callReply" placeholder="Reply by text" aria-label="Reply by text">
       <button id="callReplySend" class="quiet">Decline and send</button>
     </div>
     <button id="callHang" class="quiet" hidden>End call</button>
@@ -56,7 +56,7 @@
       <h3 id="convTitle"></h3>
       <ul id="conv" class="conv"></ul>
       <div class="row">
-        <input id="replyInput" placeholder="Text message">
+        <input id="replyInput" placeholder="Text message" aria-label="Text message">
         <button id="replySend">Send</button>
       </div>
     </div>
@@ -81,11 +81,11 @@
       <button id="closeCode" class="quiet">Done</button>
     </div>
     <div id="typeBox" class="panel" hidden>
-      <p>Devices showing a code nearby:</p>
-      <ul id="nearby" class="list"></ul>
+      <p id="nearbyLabel">Pick the device showing a code:</p>
+      <ul id="nearby" class="list picks" aria-labelledby="nearbyLabel"></ul>
       <p id="nonearby" class="muted">Looking… On the other device, choose Show a code.</p>
       <div class="row">
-        <input id="codeInput" inputmode="numeric" maxlength="9" placeholder="8-digit code" disabled>
+        <input id="codeInput" inputmode="numeric" maxlength="9" placeholder="8-digit code" aria-label="8-digit code" disabled>
         <button id="pairCode" disabled>Pair</button>
       </div>
       <button id="closeType" class="quiet">Done</button>
@@ -93,7 +93,7 @@
     <details>
       <summary>Paste a pairing link</summary>
       <div class="row">
-        <input id="ticketInput" placeholder="ferry://pair?…">
+        <input id="ticketInput" placeholder="ferry://pair?…" aria-label="Pairing link">
         <button id="pairTicket">Pair</button>
       </div>
     </details>
