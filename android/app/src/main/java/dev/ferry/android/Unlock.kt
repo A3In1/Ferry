@@ -219,7 +219,9 @@ class UnlockActivity : Activity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val signed = try {
-                        result.cryptoObject.signature.run { update(message); sign() }
+                        val s = result.cryptoObject?.signature ?: error("no signature from the prompt")
+                        s.update(message)
+                        s.sign()
                     } catch (e: Exception) {
                         Log.w(FILES_TAG, "unlock sign failed: ${e.text()}")
                         return answer(false, ByteArray(0), "The phone couldn't sign")
