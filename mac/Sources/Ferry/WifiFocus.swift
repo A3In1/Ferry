@@ -51,9 +51,28 @@ extension AppModel {
         broadcast(.dnd(on: on), to: [peer], failure: "Do Not Disturb wasn't changed.")
     }
 
-    /// `ferry://focus?on=1|0` from the user's Shortcuts Focus automation: Mac Focus → phone.
+    /// The key `ferry://focus` links must carry (see FocusURL.swift), made the first time it's needed.
+    var focusKey: String {
+        if let k = UserDefaults.standard.string(forKey: "focusURLKey"), k.count >= 16 { return k }
+        let k = newFocusKey()
+        UserDefaults.standard.set(k, forKey: "focusURLKey")
+        return k
+    }
+
+    /// `ferry://focus?on=1|0&k=…` from the user's Shortcuts Focus automation: Mac Focus → phone.
     func openURL(_ url: URL) {
-        guard let on = focusState(from: url) else { return logger.info("ignored URL \(url, privacy: .private)") }
+        guard let on = focusState(from: url, key: focusKey) else {
+            if isFocusURL(url) && !focusLinkWarned {
+                // a page or app, or a Focus automation set up before links needed the key
+                focusLinkWarned = true
+                logger.notice("ignored a focus link without this Mac's key")
+                showAlert("Focus Sync needs its new links",
+                          "A link asked Ferry to change your phone's Do Not Disturb, but it isn't one of this Mac's Focus Sync links, "
+                              + "so nothing changed. If you set up Focus Sync in Shortcuts before, choose Set Up Focus Sync… in Ferry's menu "
+                              + "and put the new links in your two automations.")
+            }
+            return logger.info("ignored URL \(url, privacy: .private)")
+        }
         Task {
             await ready() // the URL can launch us
             refreshPeers()
@@ -65,12 +84,30 @@ extension AppModel {
     }
 
     func showFocusSetup() {
-        showAlert("Have your phone follow your Mac's Focus",
-                  "In the Shortcuts app, open Automation and add two Focus automations for Do Not Disturb "
-                      + "(or the Focus you use):\n\n• When turning on: Open URL ferry://focus?on=1\n"
-                      + "• When turning off: Open URL ferry://focus?on=0\n\n"
-                      + "Turn off “Ask Before Running” for both. Ferry then turns the phone's Do Not Disturb on and off "
-                      + "to match. On the phone, turn on Do Not Disturb in Ferry.")
+        let (onLink, offLink) = (focusURL(on: true, key: focusKey), focusURL(on: false, key: focusKey))
+        var copied = ""
+        while true {
+            let alert = NSAlert()
+            alert.messageText = "Have your phone follow your Mac's Focus"
+            alert.informativeText = "In the Shortcuts app, open Automation and add two Focus automations for Do Not Disturb "
+                + "(or the Focus you use):\n\n• When turning on: Open URL with the “on” link\n"
+                + "• When turning off: Open URL with the “off” link\n\n"
+                + "The links hold a key only this Mac knows, so a web page can't change your phone's Do Not Disturb. "
+                + "Turn off “Ask Before Running” for both. On the phone, turn on Do Not Disturb in Ferry."
+                + (copied.isEmpty ? "" : "\n\nCopied the “\(copied)” link.")
+            alert.addButton(withTitle: "Done")
+            alert.addButton(withTitle: "Copy “On” Link")
+            alert.addButton(withTitle: "Copy “Off” Link")
+            NSApp.activate()
+            let link: String
+            switch alert.runModal() {
+            case .alertSecondButtonReturn: (link, copied) = (onLink, "on")
+            case .alertThirdButtonReturn: (link, copied) = (offLink, "off")
+            default: return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(link, forType: .string)
+        }
     }
 
     /// The phone's Do Not Disturb changed: run the user's "Ferry Focus On/Off" Shortcut, if there is one.

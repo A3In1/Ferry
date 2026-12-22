@@ -74,6 +74,8 @@ final class AppModel {
     var phoneFiles: [String: PhoneFiles] = [:]
     var fileWindows: [String: FilesWindow] = [:]
     var phoneDnd: [String: Bool] = [:]
+    /// A `ferry://focus` link without this Mac's key was explained once this run (WifiFocus.swift).
+    var focusLinkWarned = false
     /// When each phone last sent us anything (a hint that it's reachable over the network).
     var lastHeard: [String: Date] = [:]
     /// Phones that said Ferry was stopped on them, until they say anything again.
