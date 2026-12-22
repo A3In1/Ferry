@@ -337,6 +337,19 @@ pub fn notification_text(app: &str, title: &str, text: &str) -> Option<(String, 
     Some((summary, text.trim().to_string()))
 }
 
+/// Text for a Linux notification's body. Notification servers read the body as markup (`<b>`,
+/// `<a href>`, `<img src>`), and a phone notification or text can carry anyone's words, so they
+/// are escaped to show as typed.
+pub fn notification_body(text: &str) -> String {
+    if cfg!(target_os = "linux") {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    } else {
+        text.to_string()
+    }
+}
+
 /// A conversation in the Texts panel.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ThreadView {
@@ -666,6 +679,19 @@ mod tests {
         assert!(x.contains("<name>DIRECT-Fy-a1b2c3</name>"));
         assert!(x.contains("<keyMaterial>ab&lt;c&amp;d</keyMaterial>"));
         assert!(x.contains("<connectionMode>manual</connectionMode>"));
+    }
+
+    #[test]
+    fn notification_bodies_show_as_typed() {
+        let b = notification_body("<a href=\"https://x.test\">tap</a> & <img src=x>");
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                b,
+                "&lt;a href=\"https://x.test\"&gt;tap&lt;/a&gt; &amp; &lt;img src=x&gt;"
+            );
+        } else {
+            assert!(b.starts_with("<a href"));
+        }
     }
 
     #[test]

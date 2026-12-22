@@ -162,7 +162,7 @@ impl App {
         let r = notify_rust::Notification::new()
             .appname("Ferry")
             .summary(summary)
-            .body(body)
+            .body(&logic::notification_body(body))
             .show();
         if let Err(e) = r {
             tracing::debug!("notification: {e}");
@@ -179,7 +179,7 @@ impl App {
                 let shown = notify_rust::Notification::new()
                     .appname("Ferry")
                     .summary(&summary)
-                    .body(&body)
+                    .body(&logic::notification_body(&body))
                     .action("copy", "Copy")
                     .timeout(notify_rust::Timeout::Milliseconds(
                         logic::SENSITIVE_EXPIRY_S * 1000,
