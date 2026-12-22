@@ -107,6 +107,12 @@
         </activity>
 
         <activity
+            android:name=".RemoteActivity"
+            android:exported="false"
+            android:label="Remote"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".NewPhoneActivity"
             android:exported="false"
             android:label="Moving to a new phone" />

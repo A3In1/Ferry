@@ -359,6 +359,20 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## The phone as a remote
+
+An Android phone works as a touchpad, keyboard, slide clicker and media remote for a paired
+computer, and runs commands saved on it (**Remote** beside the computer in Ferry on the phone).
+Input goes over FSP2 like another computer's mouse and keyboard, so the computer must allow the
+phone first (off by default), shows its indicator, and Ctrl+Alt+Esc (Control-Option-Escape on a
+Mac) stops it.
+
+| Item | Result |
+|---|---|
+| Touchpad (drag, tap, two-finger tap for right click, two-finger scroll), typing (US layout: `keymap::char_to_hid`, `text_keys` in the FFI), slides (arrows, F5, Esc), media (play/pause, next, previous, volume, mute) | ✅ keymap tests, Android unit tests; ⏳ with a phone |
+| Media keys: mute and volume are keyboard-page usages; play/pause, next and previous use Ferry's codes 0xF0 to 0xF2; Windows sends them as media virtual keys | ✅ tests; ⏳ on Windows and Linux; the Mac takes volume only |
+| Saved commands (`CommandListRequest`, `CommandList`, `RunCommand`, `CommandResult`, events 35 to 38): Windows and Linux run commands the person saved in Settings, for phones allowed under their More; the Mac runs the Shortcuts in the folder named “Ferry” for phones allowed with **Use as a Remote**. The phone names a command by id only; a notification says which phone ran what | ✅ `desktop/src/logic.rs` tests, proto vectors; ⏳ with a phone |
+
 ## Check for Updates
 
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release

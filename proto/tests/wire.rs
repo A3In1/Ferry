@@ -196,7 +196,8 @@ fn rust_roundtrip(name: &str, bytes: &[u8]) -> Vec<u8> {
         CallCommand CallDial CallLogRequest CallEntry CallLog FsListRequest FsEntry FsList FsGet
         WifiNetwork Dnd LinkInfo Control PeerSettings UpgradeRequest UpgradeOffer UpgradeResult
         UpgradeClose Manifest Entry ManifestReply EntryReply PackHeader EntryResult BatchDone Code ClipboardItem
-        Representation PhoneLinkState MigrateReport MigrateMoved MigrateSkipped)
+        Representation PhoneLinkState MigrateReport MigrateMoved MigrateSkipped CommandListRequest
+        SavedCommand CommandList RunCommand CommandResult)
 }
 
 fn vectors() -> serde_json::Value {

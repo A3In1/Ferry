@@ -296,6 +296,26 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
     }
 }
 
+/// A media key by its virtual-key code (volume, play/pause, next, previous).
+fn media_key(vk: u16, up: bool) -> INPUT {
+    let mut flags = KEYEVENTF_EXTENDEDKEY;
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
 fn key(scan: u16, up: bool) -> INPUT {
     let mut flags = KEYEVENTF_SCANCODE;
     if scan & 0xFF00 == 0xE000 {
@@ -375,7 +395,9 @@ impl Injector for Win {
             Action::Key {
                 hid_usage, down, ..
             } => {
-                if let Some(scan) = keymap::hid_to_win_scan(hid_usage) {
+                if let Some(vk) = keymap::hid_to_win_media_vk(hid_usage) {
+                    send(&[media_key(vk, !down)]);
+                } else if let Some(scan) = keymap::hid_to_win_scan(hid_usage) {
                     send(&[key(scan, !down)]);
                 }
             }

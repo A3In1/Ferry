@@ -118,6 +118,19 @@ async function refreshPeers(force = false) {
         el('label', {}, allow, ` ${p.name} can use my mouse and keyboard (Ctrl+Alt+Esc stops it)`),
       );
     }
+    // the phone as a remote: its touchpad and keyboard here, and the commands saved here
+    if (p.phone) {
+      const allow = el('input', { type: 'checkbox', checked: p.remote_input });
+      allow.dataset.key = `${p.id}:input`;
+      allow.onchange = () => call('set_remote_input', { peer: p.id, allowed: allow.checked });
+      const cmds = el('input', { type: 'checkbox', checked: p.run_commands });
+      cmds.dataset.key = `${p.id}:commands`;
+      cmds.onchange = () => call('set_command_peer', { peer: p.id, allowed: cmds.checked });
+      panel.append(
+        el('label', {}, allow, ` ${p.name} can be a touchpad and keyboard for this computer (Ctrl+Alt+Esc stops it)`),
+        el('label', {}, cmds, ` ${p.name} can run my saved commands`),
+      );
+    }
     // P8.4 (Windows): Phone Link shows this phone's notifications, texts and calls instead of Ferry
     if (p.phone_link !== null && p.phone_link !== undefined) {
       const box = el('input', { type: 'checkbox', checked: p.phone_link });
@@ -351,6 +364,26 @@ async function loadSettings() {
     await call('set_settings', { settings: s });
   };
   for (const id of ['setClip', 'setLinks', 'setNotif', 'setUpdates']) $(id).onchange = save;
+  // commands a phone may run (by name; the command line stays here)
+  const drawCommands = () => {
+    $('cmdList').replaceChildren(...s.commands.map((c, i) => {
+      const rm = el('button', { className: 'quiet', type: 'button', textContent: 'Remove' });
+      rm.setAttribute('aria-label', `Remove ${c.name}`);
+      rm.onclick = async () => { s.commands.splice(i, 1); await save(); drawCommands(); };
+      return el('li', {}, el('span', { className: 'grow' }, c.name, el('span', { className: 'sub', textContent: c.command })), rm);
+    }));
+  };
+  drawCommands();
+  $('cmdAdd').onclick = async () => {
+    const name = $('cmdName').value.trim();
+    const command = $('cmdLine').value.trim();
+    if (!name || !command) return notice('Give the command a name and the command line to run.');
+    s.commands.push({ id: crypto.randomUUID(), name, command });
+    await save();
+    $('cmdName').value = '';
+    $('cmdLine').value = '';
+    drawCommands();
+  };
 }
 
 // --- Check for Updates (GitHub releases; the download itself happens on the release page) ---

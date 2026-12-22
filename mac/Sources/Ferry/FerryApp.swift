@@ -174,6 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 .tip("Send this Mac's Wi-Fi network and its password to \(peer.name). Ferry asks first."),
             share,
             .separator(),
+            ClosureItem("Use as a Remote") { [weak self] in
+                guard let self else { return }
+                self.model.setPhoneRemote(!self.model.allowsRemote(peer.id), peer: peer)
+            }.symbol("hand.point.up.left").checked(model.allowsRemote(peer.id))
+                .tip("Let \(peer.name) work as a touchpad, keyboard and remote for this Mac, and run your “Ferry” Shortcuts"),
             ClosureItem("Ring Phone") { [weak self] in self?.model.ring(true, peer: peer.id) }.symbol("bell.and.waves.left.and.right")
                 .tip("Rings \(peer.name) at full volume, even when it's on silent"),
             ClosureItem("Stop Ringing") { [weak self] in self?.model.ring(false, peer: peer.id) }.symbol("bell.slash"),
@@ -524,6 +529,11 @@ extension NSMenuItem {
 
     func indented() -> Self {
         indentationLevel = 1
+        return self
+    }
+
+    func checked(_ on: Bool) -> Self {
+        state = on ? .on : .off
         return self
     }
 }

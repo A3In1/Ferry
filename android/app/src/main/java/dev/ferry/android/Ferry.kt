@@ -336,6 +336,10 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             is FfiEvent.Code -> {}
             // P12: the old phone's report, shown on the new-phone screen
             is FfiEvent.MigrateReport -> NewPhoneReport.last.value = e
+            // the phone as a remote: the computer's saved commands and how one went
+            is FfiEvent.CommandList -> PhoneRemote.onCommands(peerId, e)
+            is FfiEvent.CommandResult -> PhoneRemote.onResult(ctx, peerId, e)
+            is FfiEvent.CommandListRequest, is FfiEvent.RunCommand -> {}
         }
     }
 

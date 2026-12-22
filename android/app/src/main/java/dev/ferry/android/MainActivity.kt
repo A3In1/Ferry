@@ -474,7 +474,13 @@ private fun Home(ui: HomeUi) {
                     peers.forEach { p ->
                         val via = links(p)
                         Item(p.name, if (via.isEmpty()) "Not connected right now" else "Connected over ${joinAnd(via)}") {
-                            TextButton(onClick = { forgetting = p }, modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" }) { Text("Forget") }
+                            Row {
+                                // the phone as a touchpad, keyboard and remote for a computer
+                                if (p.platform in setOf("macos", "windows", "linux")) {
+                                    TextButton(onClick = { PhoneRemote.open(ctx, p.id) }, modifier = Modifier.semantics { contentDescription = "Use as a remote for ${p.name}" }) { Text("Remote") }
+                                }
+                                TextButton(onClick = { forgetting = p }, modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" }) { Text("Forget") }
+                            }
                         }
                     }
                     // P12: phone to phone, after setup

@@ -101,6 +101,8 @@ pub struct PeerView {
     side: String,
     /// It may use this computer's mouse and keyboard.
     remote_input: bool,
+    /// A phone that may run the commands saved here.
+    run_commands: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -297,6 +299,24 @@ impl App {
                     tracing::warn!("open link: {e}");
                 }
             }
+            // the phone as a remote: only an allowed phone, only commands saved here
+            Some(Kind::CommandListRequest(_)) => {
+                let list = logic::command_list(&s, &peer);
+                let app = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(node) = app.node() {
+                        let ev = Event {
+                            kind: Some(Kind::CommandList(list)),
+                        };
+                        let _ = node.send_event(&peer, &ev).await;
+                    }
+                });
+            }
+            Some(Kind::RunCommand(r)) => {
+                let cmd = logic::command_to_run(&s, &peer, &r.id).cloned();
+                let app = self.clone();
+                tauri::async_runtime::spawn(async move { app.run_command(peer, r.id, cmd).await });
+            }
             Some(Kind::SmsThreads(t)) => {
                 let threads: Vec<_> = t.threads.iter().map(logic::thread_view).collect();
                 let _ = self.handle.emit(
@@ -341,6 +361,60 @@ impl App {
             other => {
                 tracing::debug!(peer = %&peer[..peer.len().min(10)], "event not shown here: {other:?}")
             }
+        }
+    }
+
+    /// Runs a saved command for a phone (already checked: allowed phone, saved command) and
+    /// tells the phone how it went. A notification says which phone ran what.
+    async fn run_command(
+        self: &Arc<Self>,
+        peer: String,
+        id: String,
+        cmd: Option<logic::SavedCommand>,
+    ) {
+        let (ok, detail) = match &cmd {
+            None => (false, "Not allowed on the computer".to_string()),
+            Some(c) => {
+                let mut p = if cfg!(windows) {
+                    let mut p = tokio::process::Command::new("cmd");
+                    p.arg("/C").arg(&c.command);
+                    p
+                } else {
+                    let mut p = tokio::process::Command::new("sh");
+                    p.arg("-c").arg(&c.command);
+                    p
+                };
+                p.stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                match p.status().await {
+                    Ok(st) if st.success() => (true, String::new()),
+                    Ok(st) => (false, format!("It ended with {st}")),
+                    Err(e) => (false, format!("It couldn't start: {e}")),
+                }
+            }
+        };
+        if let Some(c) = &cmd {
+            let who = self
+                .node()
+                .ok()
+                .and_then(|n| n.peers().into_iter().find(|p| p.id == peer))
+                .map(|p| p.name)
+                .unwrap_or_else(|| "Your phone".into());
+            self.notify(
+                &format!("{who} ran “{}”", c.name),
+                "A command you saved in Ferry.",
+            );
+        }
+        if let Ok(node) = self.node() {
+            let ev = Event {
+                kind: Some(Kind::CommandResult(ferry_core::proto::CommandResult {
+                    id,
+                    ok,
+                    detail,
+                })),
+            };
+            let _ = node.send_event(&peer, &ev).await;
         }
     }
 
@@ -433,6 +507,7 @@ fn peers(app: State<'_, Arc<App>>) -> CmdResult<Vec<PeerView>> {
                 computer: matches!(plat, "macos" | "windows" | "linux"),
                 side: settings.layout.get(&p.id).cloned().unwrap_or_default(),
                 remote_input: settings.remote_input.contains(&p.id),
+                run_commands: settings.command_peers.contains(&p.id),
                 connected: s.is_some(),
                 phone,
                 phone_link: (cfg!(windows) && phone).then(|| {
@@ -598,7 +673,14 @@ fn get_settings(app: State<'_, Arc<App>>) -> Settings {
 }
 
 #[tauri::command]
-fn set_settings(app: State<'_, Arc<App>>, settings: Settings) -> CmdResult<()> {
+fn set_settings(app: State<'_, Arc<App>>, mut settings: Settings) -> CmdResult<()> {
+    // per-device choices are set by their own commands; the window's copy may be older
+    let now = app.settings();
+    settings.remote_input = now.remote_input;
+    settings.command_peers = now.command_peers;
+    settings.layout = now.layout;
+    settings.phone_link = now.phone_link;
+    settings.direct_always = now.direct_always;
     settings.save(&app.settings_path()).map_err(err)?;
     *app.settings.lock().unwrap() = settings;
     Ok(())
@@ -1248,6 +1330,19 @@ async fn camera_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
 }
 
 /// P9: where a computer sits beside this one ("" = nowhere).
+/// The phone as a remote: whether this phone may run the commands saved here.
+#[tauri::command]
+fn set_command_peer(app: State<'_, Arc<App>>, peer: String, allowed: bool) -> CmdResult<()> {
+    let mut s = app.settings();
+    s.command_peers.retain(|p| p != &peer);
+    if allowed {
+        s.command_peers.push(peer);
+    }
+    s.save(&app.settings_path()).map_err(err)?;
+    *app.settings.lock().unwrap() = s;
+    Ok(())
+}
+
 #[tauri::command]
 fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
     let mut s = app.settings();
@@ -1692,6 +1787,7 @@ pub fn run() {
             camera_start,
             camera_keyframe,
             camera_stop,
+            set_command_peer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");
