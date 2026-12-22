@@ -105,7 +105,8 @@ impl Clip {
         }
     }
 
-    /// The clipboard holds a password manager's copy (Windows marks those).
+    /// The clipboard holds a password manager's copy (Windows and Linux password managers mark
+    /// those).
     pub fn secret() -> bool {
         secret_on_clipboard()
     }
@@ -129,9 +130,85 @@ fn secret_on_clipboard() -> bool {
     }
 }
 
-/// Linux has no portable way to list the clipboard's types through arboard; password managers
-/// there usually clear their copy themselves.
-#[cfg(not(windows))]
+/// Password managers on Linux (KeePassXC, KDE's Klipper-aware apps) offer an extra
+/// `x-kde-passwordManagerHint` type on a secret they copy. arboard can't list types, so ask the
+/// X server (or XWayland) for the clipboard's TARGETS. With no X display this can't tell, and
+/// the copy is treated as ordinary text.
+#[cfg(target_os = "linux")]
+fn secret_on_clipboard() -> bool {
+    x11_clipboard_targets().is_some_and(|t| t.iter().any(|n| n == PASSWORD_HINT))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn secret_on_clipboard() -> bool {
     false
+}
+
+/// The clipboard type password managers on Linux add to a secret.
+#[cfg(target_os = "linux")]
+const PASSWORD_HINT: &str = "x-kde-passwordManagerHint";
+
+/// The type names the clipboard's owner offers, or `None` when there is no X display.
+#[cfg(target_os = "linux")]
+fn x11_clipboard_targets() -> Option<Vec<String>> {
+    use std::time::Instant;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
+
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let atom = |name: &[u8]| -> Option<u32> {
+        Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom)
+    };
+    let (clipboard, targets, prop) = (
+        atom(b"CLIPBOARD")?,
+        atom(b"TARGETS")?,
+        atom(b"FERRY_CLIPBOARD_TARGETS")?,
+    );
+    let win = conn.generate_id().ok()?;
+    conn.create_window(
+        0,
+        win,
+        root,
+        0,
+        0,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_ONLY,
+        0,
+        &CreateWindowAux::new(),
+    )
+    .ok()?;
+    let _ = conn.convert_selection(win, clipboard, targets, prop, x11rb::CURRENT_TIME);
+    let _ = conn.flush();
+    // the owner answers at once; a hung one must not hold up clipboard sync
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let answered = loop {
+        match conn.poll_for_event() {
+            Ok(Some(Event::SelectionNotify(e))) if e.requestor == win => {
+                break e.property != x11rb::NONE;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => break false,
+        }
+    };
+    let mut names = Vec::new();
+    if answered
+        && let Ok(Ok(reply)) = conn
+            .get_property(true, win, prop, AtomEnum::ATOM, 0, 1024)
+            .map(|c| c.reply())
+        && let Some(atoms) = reply.value32()
+    {
+        for a in atoms {
+            if let Ok(Ok(n)) = conn.get_atom_name(a).map(|c| c.reply()) {
+                names.push(String::from_utf8_lossy(&n.name).into_owned());
+            }
+        }
+    }
+    let _ = conn.destroy_window(win);
+    let _ = conn.flush();
+    Some(names)
 }
