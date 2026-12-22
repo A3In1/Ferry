@@ -437,8 +437,10 @@ then **Move Audio to Mac**, then **Hang Up**. Unpair the phone in Bluetooth sett
 - Universal build: arm64 only for now; see the comment in `scripts/build-apple.sh`.
 
 ### Mac Focus → phone
-Ferry handles `ferry://focus?on=1` / `ferry://focus?on=0`. In Shortcuts → Automation, add a Focus
-automation for Do Not Disturb: when turning on, Open URL `ferry://focus?on=1`; when turning off,
-`ferry://focus?on=0` (turn off "Ask Before Running"). The phone needs Do Not Disturb turned on in Ferry.
+Ferry handles `ferry://focus?on=1&k=<key>` / `ferry://focus?on=0&k=<key>`, where the key is random and made on
+each Mac, so a web page or another app can't change the phone's Do Not Disturb; a link without the key does nothing.
+Set Up Focus Sync… in the menu copies both links. In Shortcuts → Automation, add a Focus automation for Do Not
+Disturb: when turning on, Open URL with the "on" link; when turning off, the "off" link (turn off "Ask Before
+Running"). The phone needs Do Not Disturb turned on in Ferry.
 Menu → Settings → **Set Up Focus Sync…** shows these steps. A change that already matches a phone is not
 sent to it, so the phone → Mac "Ferry Focus On/Off" Shortcuts can't loop.
