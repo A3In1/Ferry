@@ -359,6 +359,22 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## Instant hotspot
+
+An Android phone's hotspot for a computer with no internet (`core/src/hotspot.rs`, `desktop/src/hotspot.rs`,
+`mac/Sources/Ferry/PhoneHotspot.swift`, `android/.../Hotspot.kt`). Android lets no app switch the hotspot on or read
+its name and password, so the person types them once in Ferry on the phone, and the phone turns the computer's ask
+into a one-tap notification that opens the hotspot setting. The computer then joins.
+
+| Item | Result |
+|---|---|
+| Off until the person turns it on, twice: the phone shares its hotspot only with computers switched on under *Instant hotspot* (and withdraws it when one is switched off or forgotten); the computer asks by itself only with *When the internet drops…* (Windows, Linux) or *Join Hotspot When Offline* (Mac) on | ✅ |
+| The password: sealed with the Android Keystore on the phone, in the Keychain on the Mac, in Credential Manager or the Secret Service on Windows and Linux (never in settings; with no Secret Service nothing is kept); sent only over the paired connection | ✅ `hotspot.rs` tests, `HotspotTest` |
+| When to ask: offline for 15 s (blips don't count), then ask and try to join every 10 s for 3 minutes; ask again after 5 minutes, at most 3 times per stretch offline; leaving by hand stops the automatic asks until the computer is back online another way. One rule set in the core for all three computers | ✅ `core/src/hotspot.rs` tests |
+| Asking over Bluetooth (the Mac and Linux keep a Bluetooth link to the phone with no Wi-Fi); Windows has no Bluetooth link yet, so it tries to join when the person turns the hotspot on | ✅ code; ⏳ with a phone |
+| Joining: Linux through NetworkManager (profile *Ferry phone hotspot*, never auto-connects), Windows through `netsh wlan` (same name, manual), the Mac through CoreWLAN (needs Location access to see network names, like Share Wi-Fi); **Use phone hotspot** and **Leave phone hotspot** by hand | ✅ code; ⏳ on each system with a phone |
+| iPhone: Apple's own Instant Hotspot covers it | – |
+
 ## Check for Updates
 
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release

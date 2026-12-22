@@ -12,6 +12,7 @@ pub mod control;
 pub mod direct;
 #[cfg(windows)]
 pub mod direct_windows;
+pub mod hotspot;
 #[cfg(windows)]
 pub mod input_windows;
 #[cfg(target_os = "linux")]

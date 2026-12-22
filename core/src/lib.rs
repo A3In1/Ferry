@@ -11,6 +11,7 @@ pub mod file;
 pub mod fsp2;
 #[cfg(feature = "fuzzing")]
 pub mod fuzz;
+pub mod hotspot;
 pub mod identity;
 pub mod keymap;
 pub mod keystore;

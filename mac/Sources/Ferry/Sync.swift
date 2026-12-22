@@ -60,6 +60,10 @@ extension AppModel {
             handleTexts(event, from: peer) // Messages.swift
         case let .fsList(path, entries, error):
             handleFiles(path: path, entries: entries, error: error, from: peer) // Files.swift
+        case let .hotspotDetails(ssid, password):
+            guard peer(peer)?.platform == "android" else { return } // only Android phones share one
+            phoneHotspot?.received(ssid: ssid, password: password, from: peer, name: peerName(peer) ?? "Your phone")
+            onChange()
         case let .dnd(on):
             phoneDndChanged(on, peer: peer) // WifiFocus.swift
         case let .phoneRunning(running):
@@ -75,7 +79,8 @@ extension AppModel {
             }
             onChange()
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
-             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport:
+             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport,
+             .hotspotRequest:
             break // computer → phone, or phone → phone
         }
     }

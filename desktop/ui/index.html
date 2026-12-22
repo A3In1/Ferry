@@ -43,6 +43,7 @@
     <h2>Devices</h2>
     <ul id="peers" class="list"></ul>
     <p id="nopeers" class="muted" hidden>No paired devices yet. Pair one below.</p>
+    <p id="hotspotBar" class="row" hidden><span id="hotspotText" class="grow"></span> <button id="leaveHotspot" class="quiet" type="button" hidden>Leave phone hotspot</button></p>
   </section>
 
   <section id="texts" hidden>
@@ -110,6 +111,7 @@
     <label><input type="checkbox" id="setClip"> Share the clipboard with connected devices</label>
     <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
+    <label><input type="checkbox" id="setHotspot"> When the internet drops, ask my phone to turn on its hotspot and join it</label>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
     <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>
