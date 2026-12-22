@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Ferry: files, clipboard and links between your devices</title>
+  <meta name="description" content="Ferry moves files, the clipboard, links, texts and calls between your phone and your computers. Mac, Windows, Linux, Android, iPhone and iPad.">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="download.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#"><img src="icon.png" alt="" width="28" height="28"> Ferry</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#all">Downloads</a>
+      <a href="#updates">Updates</a>
+      <a href="https://github.com/A3In1/ferry" rel="noopener">Source</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img src="icon.png" alt="" width="96" height="96">
+      <h1>Your phone and your computers, working as one</h1>
+      <p class="lead">Ferry moves files, the clipboard and links between your devices, and brings your phone’s
+        notifications, texts and calls to your computer. Over Wi-Fi, a USB cable or Bluetooth, with no account.</p>
+      <div id="get" class="get">
+        <a class="button primary" href="https://github.com/A3In1/ferry/releases/latest">Get Ferry</a>
+      </div>
+      <p id="getNote" class="muted"></p>
+      <p><a href="#all">Other systems</a></p>
+    </section>
+
+    <section id="features">
+      <h2>What Ferry does</h2>
+      <div class="features">
+        <div><h3>Send anything</h3><p>Files of any size go straight to your other device and pick up where they
+          stopped if the connection drops.</p></div>
+        <div><h3>One clipboard</h3><p>Copy on your phone, paste on your computer. Passwords are marked
+          sensitive and never kept in a history.</p></div>
+        <div><h3>Links follow you</h3><p>Share a page from your phone and it opens on your computer.</p></div>
+        <div><h3>Texts and calls</h3><p>See your Android phone’s notifications and texts on your computer, answer
+          calls, and copy one-time codes with a click.</p></div>
+        <div><h3>One mouse and keyboard</h3><p>Push the pointer past the edge of the screen and keep working on the
+          computer next to you.</p></div>
+        <div><h3>Your phone from your desk</h3><p>Use your Android phone from your computer, and move everything to a
+          new phone when you upgrade.</p></div>
+      </div>
+      <p class="muted">Pairing is done with a QR code or an 8-digit code, and everything between your devices is
+        encrypted. Some features depend on the system; the iPhone app sends files, links and the clipboard.</p>
+    </section>
+
+    <section id="all">
+      <h2>Downloads</h2>
+      <div id="platforms" class="platforms"></div>
+      <p class="muted">Every version, with its release notes, is on the
+        <a href="https://github.com/A3In1/ferry/releases" rel="noopener">releases page</a>.</p>
+    </section>
+
+    <section id="updates">
+      <h2>Already using Ferry?</h2>
+      <p id="latest"></p>
+      <ul class="steps">
+        <li><strong>Mac:</strong> click Ferry in the menu bar, then <em>Check for Updates…</em> Ferry also checks once a day.</li>
+        <li><strong>Windows and Linux:</strong> click Ferry in the system tray, then <em>Check for Updates…</em>, or use
+          the button under Settings in the Ferry window.</li>
+        <li><strong>Android, iPhone and iPad:</strong> the store updates Ferry. If you installed the APK, download the
+          newest one above.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="muted">
+    Ferry is open source under the MIT licence. <a href="https://github.com/A3In1/ferry" rel="noopener">Source code</a>
+  </footer>
+</body>
+</html>

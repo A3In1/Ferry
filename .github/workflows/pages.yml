@@ -1,0 +1,40 @@
+# Publishes site/ (the landing page) to GitHub Pages. Run it by hand from the Actions tab once Pages is
+# turned on for the repository (Settings → Pages → Source: GitHub Actions). It never runs by itself, so
+# nothing goes public until someone starts it.
+name: Landing page
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publish site/
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test 'site/*.test.mjs'
+      - name: Only the page's own files
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          cp site/index.html site/style.css site/download.js site/icon.png "$RUNNER_TEMP/site/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
