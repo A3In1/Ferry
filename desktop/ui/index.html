@@ -112,6 +112,13 @@
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
+    <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>
+    <div class="row">
+      <span id="version" class="muted"></span>
+      <button id="checkUpdates" class="quiet">Check for Updates…</button>
+      <button id="getUpdate" hidden>Download</button>
+    </div>
+    <p id="updateResult" class="muted" hidden></p>
   </section>
 
   <dialog id="prompt">

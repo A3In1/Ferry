@@ -18,6 +18,7 @@ pub mod input_windows;
 pub mod input_x11;
 pub mod keys;
 pub mod logic;
+pub mod updates;
 pub mod vcam;
 
 pub use app::run;

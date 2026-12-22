@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 
 use crate::clip::Clip;
 use crate::logic::{self, Settings, Transfers};
+use crate::updates::{self, UpdateInfo};
 
 /// Everything the commands share.
 pub struct App {
@@ -45,6 +46,8 @@ pub struct App {
     remotes: tokio::sync::Mutex<HashMap<String, ferry_core::remote::RemotePhone>>,
     /// P11: phone cameras shown here, by phone.
     cameras: tokio::sync::Mutex<HashMap<String, ferry_core::camera::CameraSession>>,
+    /// The newer version a check found, shown in the tray as "Update to Ferry x.y.z…".
+    update: Mutex<Option<UpdateInfo>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -1339,13 +1342,50 @@ fn hostname() -> String {
         .unwrap_or_else(|| "Computer".into())
 }
 
+/// The tray menu: Open, Continue on each device, Check for Updates (or the update found), Quit.
+fn tray_menu(
+    h: &AppHandle,
+    peers: &[(String, String)],
+    update: Option<&str>,
+) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(h)?;
+    menu.append(&MenuItem::with_id(
+        h,
+        "open",
+        "Open Ferry",
+        true,
+        None::<&str>,
+    )?)?;
+    if !peers.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(h)?)?;
+    }
+    for (id, name) in peers {
+        menu.append(&MenuItem::with_id(
+            h,
+            format!("continue:{id}"),
+            format!("Continue on {name}"),
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(h)?)?;
+    let label = match update {
+        Some(v) => format!("Update to Ferry {v}…"),
+        None => "Check for Updates…".to_string(),
+    };
+    menu.append(&MenuItem::with_id(h, "updates", label, true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(
+        h,
+        "quit",
+        "Quit Ferry",
+        true,
+        None::<&str>,
+    )?)?;
+    Ok(menu)
+}
+
 fn tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
-    let open = MenuItem::with_id(handle, "open", "Open Ferry", true, None::<&str>)?;
-    let quit = MenuItem::with_id(handle, "quit", "Quit Ferry", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        handle,
-        &[&open, &PredefinedMenuItem::separator(handle)?, &quit],
-    )?;
+    let menu = tray_menu(handle, &[], None)?;
     let a = app.clone();
     let tray = TrayIconBuilder::with_id("ferry")
         .tooltip("Ferry")
@@ -1354,6 +1394,10 @@ fn tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
         .on_menu_event(move |h, e| match e.id.as_ref() {
             "open" => show_window(h),
             "quit" => h.exit(0),
+            "updates" => {
+                let a = a.clone();
+                tauri::async_runtime::spawn(async move { check_and_tell(&a).await });
+            }
             id if id.starts_with("continue:") => {
                 let peer = id.trim_start_matches("continue:").to_string();
                 let a = a.clone();
@@ -1367,51 +1411,22 @@ fn tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
             _ => {}
         })
         .build(handle)?;
-    // rebuild "Continue on <device>" items as devices come and go
+    // rebuild the menu as devices come and go, and when a check finds a new version
     let (h, a) = (handle.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
-        let mut shown: Vec<(String, String)> = Vec::new();
+        let mut shown: (Vec<(String, String)>, Option<String>) = (Vec::new(), None);
         loop {
             tokio::time::sleep(Duration::from_secs(3)).await;
-            let Ok(node) = a.node() else { continue };
-            let peers: Vec<(String, String)> =
-                node.peers().into_iter().map(|p| (p.id, p.name)).collect();
-            if peers == shown {
+            let peers: Vec<(String, String)> = match a.node() {
+                Ok(node) => node.peers().into_iter().map(|p| (p.id, p.name)).collect(),
+                Err(_) => Vec::new(),
+            };
+            let update = a.update_found().and_then(|u| u.latest);
+            if (&peers, &update) == (&shown.0, &shown.1) {
                 continue;
             }
-            shown = peers;
-            let r = (|| -> tauri::Result<Menu<tauri::Wry>> {
-                let menu = Menu::new(&h)?;
-                menu.append(&MenuItem::with_id(
-                    &h,
-                    "open",
-                    "Open Ferry",
-                    true,
-                    None::<&str>,
-                )?)?;
-                if !shown.is_empty() {
-                    menu.append(&PredefinedMenuItem::separator(&h)?)?;
-                }
-                for (id, name) in &shown {
-                    menu.append(&MenuItem::with_id(
-                        &h,
-                        format!("continue:{id}"),
-                        format!("Continue on {name}"),
-                        true,
-                        None::<&str>,
-                    )?)?;
-                }
-                menu.append(&PredefinedMenuItem::separator(&h)?)?;
-                menu.append(&MenuItem::with_id(
-                    &h,
-                    "quit",
-                    "Quit Ferry",
-                    true,
-                    None::<&str>,
-                )?)?;
-                Ok(menu)
-            })();
-            match r {
+            shown = (peers, update);
+            match tray_menu(&h, &shown.0, shown.1.as_deref()) {
                 Ok(m) => {
                     let _ = tray.set_menu(Some(m));
                 }
@@ -1420,6 +1435,112 @@ fn tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
         }
     });
     Ok(())
+}
+
+// --- Check for Updates ---
+
+impl App {
+    fn update_found(&self) -> Option<UpdateInfo> {
+        self.update.lock().unwrap().clone()
+    }
+
+    /// Asks GitHub and remembers a newer version for the tray and the window.
+    async fn check_updates(&self) -> Result<UpdateInfo, String> {
+        let info = updates::check().await?;
+        *self.update.lock().unwrap() = info.newer.then(|| info.clone());
+        Ok(info)
+    }
+
+    /// Opens the release page of the version found (only ever a page of Ferry's own releases).
+    fn open_update_page(&self) {
+        let url = self
+            .update_found()
+            .map(|u| u.url)
+            .unwrap_or_else(|| updates::RELEASES_PAGE.to_string());
+        if let Err(e) = self.handle.opener().open_url(&url, None::<&str>) {
+            tracing::warn!("open release page: {e}");
+        }
+    }
+}
+
+/// The tray's Check for Updates…: the answer in a dialog, with Download when there's a new version.
+async fn check_and_tell(app: &Arc<App>) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let result = app.check_updates().await;
+    let dialog = app.handle.dialog();
+    match result {
+        Ok(info) => {
+            let (title, text, offer) = updates::describe(&info);
+            let d = dialog.message(text).title(title);
+            if offer {
+                let a = app.clone();
+                d.kind(MessageDialogKind::Info)
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        "Download".into(),
+                        "Later".into(),
+                    ))
+                    .show(move |download| {
+                        if download {
+                            a.open_update_page();
+                        }
+                    });
+            } else {
+                d.kind(MessageDialogKind::Info).show(|_| {});
+            }
+        }
+        Err(e) => dialog
+            .message(e)
+            .title("Couldn't check for updates")
+            .kind(MessageDialogKind::Warning)
+            .show(|_| {}),
+    }
+}
+
+/// The daily check (Settings → Check for updates automatically): a notification once per new version.
+async fn check_updates_daily(app: Arc<App>) {
+    tokio::time::sleep(updates::FIRST_CHECK_AFTER).await;
+    let mut told: Option<String> = None;
+    loop {
+        if app.settings().auto_update_check {
+            match app.check_updates().await {
+                Ok(UpdateInfo {
+                    newer: true,
+                    latest: Some(v),
+                    ..
+                }) if told.as_ref() != Some(&v) => {
+                    app.notify(
+                        &format!("Ferry {v} is available"),
+                        "Choose Update to Ferry in the tray menu, or open Ferry's Settings, to download it.",
+                    );
+                    let _ = app.handle.emit("update-found", app.update_found());
+                    told = Some(v);
+                }
+                Ok(_) => {}
+                Err(e) => tracing::info!("update check: {e}"),
+            }
+        }
+        tokio::time::sleep(updates::CHECK_EVERY).await;
+    }
+}
+
+#[tauri::command]
+fn app_version() -> &'static str {
+    updates::CURRENT
+}
+
+#[tauri::command]
+async fn check_updates(app: State<'_, Arc<App>>) -> CmdResult<UpdateInfo> {
+    app.check_updates().await
+}
+
+#[tauri::command]
+fn update_found(app: State<'_, Arc<App>>) -> Option<UpdateInfo> {
+    app.update_found()
+}
+
+#[tauri::command]
+fn open_update(app: State<'_, Arc<App>>) {
+    app.open_update_page();
 }
 
 pub fn run() {
@@ -1452,11 +1573,13 @@ pub fn run() {
                 serving: Arc::default(),
                 remotes: Default::default(),
                 cameras: Default::default(),
+                update: Mutex::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
                 tracing::warn!("no tray icon: {e}");
             }
+            tauri::async_runtime::spawn(check_updates_daily(app.clone()));
             // clipboard sync (P6.4)
             let (a1, a2) = (app.clone(), app.clone());
             app.clip.watch(
@@ -1528,6 +1651,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            app_version,
+            check_updates,
+            update_found,
+            open_update,
             device_name,
             peers,
             new_ticket,

@@ -1,6 +1,8 @@
 # P8.6: builds every app for a version tag (v1.0.0) and puts them on a draft GitHub release.
 # Nothing is published: the draft, the store uploads (App Store, Play) and Flathub stay manual.
 # Signing happens only when its secrets are set; without them the builds come out unsigned.
+# With FERRY_SPARKLE_ED_KEY set, the Mac build gets an update feed and the release carries appcast.xml:
+# Check for Updates… on a Mac reads it from the newest published release.
 name: Release
 
 on:
@@ -173,6 +175,26 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k ferry "$KC"
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           echo "FERRY_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Update feed (only when the Sparkle key secret is set)
+        # Check for Updates… reads appcast.xml from the newest published release. The key is the base64 seed
+        # from `generate_keys --account ferry -x` (mac/README.md → Updates); without it the build has no feed
+        # and the menu says updates aren't set up, rather than offering updates it can't verify.
+        env:
+          ED_KEY: ${{ secrets.FERRY_SPARKLE_ED_KEY }}
+        run: |
+          [ -n "$ED_KEY" ] && [ "$GITHUB_REF_TYPE" = tag ] || { echo "No Sparkle key or not a tag: no update feed"; exit 0; }
+          umask 077
+          printf '%s\n' "$ED_KEY" > "$RUNNER_TEMP/ed-key.txt"
+          SHIPPED="$(sed -n 's/^PUBLIC_ED_KEY="${FERRY_PUBLIC_ED_KEY:-\(.*\)}"$/\1/p' scripts/bundle-mac.sh)"
+          DERIVED="$(swift -e 'import CryptoKit; import Foundation
+            let seed = Data(base64Encoded: readLine()!.trimmingCharacters(in: .whitespaces))!
+            print((try? Curve25519.Signing.PrivateKey(rawRepresentation: seed))?.publicKey.rawRepresentation.base64EncodedString() ?? "")' \
+            < "$RUNNER_TEMP/ed-key.txt")"
+          if [ -z "$SHIPPED" ] || [ "$DERIVED" != "$SHIPPED" ]; then
+            echo "::error::FERRY_SPARKLE_ED_KEY doesn't match PUBLIC_ED_KEY in scripts/bundle-mac.sh"; exit 1
+          fi
+          echo "FERRY_FEED_URL=https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml" >> "$GITHUB_ENV"
+          echo "FERRY_ED_KEY_FILE=$RUNNER_TEMP/ed-key.txt" >> "$GITHUB_ENV"
       - run: scripts/bundle-mac.sh
       - name: Zip and notarise
         env:
@@ -191,10 +213,31 @@ jobs:
           else
             echo "No notarisation secrets: the zip is not notarised"
           fi
+      - name: Sign the zip for Sparkle and write appcast.xml
+        if: env.FERRY_ED_KEY_FILE != ''
+        run: |
+          VERSION="$(tr -d '[:space:]' < mac/VERSION)"
+          ZIP="Ferry-$VERSION.zip"
+          BIN=mac/.build/artifacts/sparkle/Sparkle/bin
+          ATTRS="$("$BIN/sign_update" --ed-key-file "$FERRY_ED_KEY_FILE" "$ZIP")"
+          SIGNATURE="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$ATTRS")"
+          LENGTH="$(sed -n 's/.*length="\([0-9]*\)".*/\1/p' <<<"$ATTRS")"
+          [ -n "$SIGNATURE" ] && [ -n "$LENGTH" ] || { echo "sign_update gave no signature"; exit 1; }
+          "$BIN/sign_update" --ed-key-file "$FERRY_ED_KEY_FILE" --verify "$ZIP" "$SIGNATURE"
+          rm -f "$FERRY_ED_KEY_FILE"
+          python3 -I scripts/appcast.py appcast.xml "$VERSION" \
+            "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$ZIP" \
+            "$LENGTH" "$SIGNATURE" "https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ed-key.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: mac
-          path: Ferry-*.zip
+          path: |
+            Ferry-*.zip
+            appcast.xml
+          if-no-files-found: error
 
   draft:
     name: Draft release
