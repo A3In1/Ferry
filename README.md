@@ -359,6 +359,19 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## Phone extras on Windows and Linux
+
+The Mac app's phone extras, in the Windows and Linux window (`desktop/src/phone.rs`, `desktop/src/dnd.rs`).
+They use the existing events, so the Android app needs no change.
+
+| Item | Result |
+|---|---|
+| Phone notifications with the phone's own buttons and **Dismiss** (dismissed on the phone too), in the window and as desktop notifications; reply buttons open a reply box in the window (desktop notifications here can't take text); removed from the desktop when the phone removes them (Linux) | ✅ `phone.rs` tests; ⏳ on a desktop with a phone |
+| Find my phone: **Ring** under More, stopped from the window or the phone | ✅; ⏳ with a phone |
+| Battery in the device row; what the phone plays, with previous, play/pause and next | ✅ `phone.rs` tests; ⏳ with a phone |
+| Phone files: **Files** under More lists the phone's shared storage (Files must be on for this computer in Ferry on the phone), downloads picked files and folders, uploads to Download/Ferry; paths with `.` or `..` are refused here as on the Mac | ✅ `phone.rs` tests; ⏳ with a phone |
+| Do Not Disturb: the phone's switch under More; *Settings → Do Not Disturb follows my phone* (off by default) syncs both ways without echoes, through GNOME's banner switch, KDE Plasma's notification inhibition, or a Windows 11 Focus session | ✅ `dnd.rs` tests; ⏳ on GNOME, Plasma and Windows 11 |
+
 ## Check for Updates
 
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release

@@ -72,6 +72,8 @@ pub struct Settings {
     pub layout: HashMap<String, String>,
     /// Look for a new version of Ferry once a day (on by default, like the Mac app).
     pub auto_update_check: bool,
+    /// Do Not Disturb follows the phone's, and the phone follows this computer's (off by default).
+    pub dnd_sync: bool,
 }
 
 impl Default for Settings {
@@ -86,6 +88,7 @@ impl Default for Settings {
             remote_input: Vec::new(),
             layout: HashMap::new(),
             auto_update_check: true,
+            dnd_sync: false,
         }
     }
 }
@@ -396,6 +399,16 @@ pub fn text_view(m: &ferry_core::proto::SmsMessage) -> TextView {
 }
 
 /// A reply must have text and fit one event; the phone splits long texts itself.
+/// The end of "… wasn't sent." when the phone can't be reached, for the window's note.
+pub fn reach_error(e: &anyhow::Error) -> String {
+    let t = format!("{e:#}");
+    if t.contains("not a paired device") {
+        "It isn't paired any more.".into()
+    } else {
+        "Make sure the phone is nearby with Ferry running, then try again.".into()
+    }
+}
+
 pub fn reply_ok(body: &str) -> bool {
     !body.trim().is_empty() && body.len() <= 16 << 10
 }
@@ -566,7 +579,7 @@ mod tests {
         // fields added later take their defaults
         std::fs::write(&p, br#"{"clipboard_sync": false}"#).unwrap();
         let l = Settings::load(&p);
-        assert!(!l.clipboard_sync && l.open_links && l.auto_update_check);
+        assert!(!l.clipboard_sync && l.open_links && l.auto_update_check && !l.dnd_sync);
         // a damaged file doesn't stop the app
         std::fs::write(&p, b"{not json").unwrap();
         assert_eq!(Settings::load(&p), Settings::default());
@@ -669,6 +682,8 @@ mod tests {
         };
         assert_eq!(thread_view(&named).who, "Ana");
         assert!(reply_ok("on my way"));
+        assert!(reach_error(&anyhow::anyhow!("not a paired device: x")).contains("isn't paired"));
+        assert!(reach_error(&anyhow::anyhow!("timed out")).contains("nearby"));
         assert!(!reply_ok("  "));
         assert!(!reply_ok(&"x".repeat(17 << 10)));
     }

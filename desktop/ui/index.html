@@ -45,6 +45,23 @@
     <p id="nopeers" class="muted" hidden>No paired devices yet. Pair one below.</p>
   </section>
 
+  <section id="notifs" hidden>
+    <h2>Phone notifications</h2>
+    <ul id="notifList" class="list"></ul>
+  </section>
+
+  <section id="files" hidden>
+    <h2 id="filesTitle">Files</h2>
+    <nav id="crumbs" class="row crumbs" aria-label="Folder"></nav>
+    <ul id="fileList" class="list" aria-label="Files and folders"></ul>
+    <p id="filesNote" class="muted" aria-live="polite"></p>
+    <div class="row">
+      <button id="filesDownload" disabled>Download</button>
+      <button id="filesUpload" class="quiet">Upload…</button>
+      <button id="closeFiles" class="quiet">Close</button>
+    </div>
+  </section>
+
   <section id="texts" hidden>
     <h2 id="textsTitle">Texts</h2>
     <div id="threadsBox">
@@ -110,6 +127,7 @@
     <label><input type="checkbox" id="setClip"> Share the clipboard with connected devices</label>
     <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
+    <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
     <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>
