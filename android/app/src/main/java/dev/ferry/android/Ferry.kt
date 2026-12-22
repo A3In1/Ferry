@@ -166,6 +166,7 @@ object Ferry {
             return toast(ctx, "Couldn't forget ${peer.name}. ${e.friendly()}")
         }
         FilesPeers.set(peer.id, false)
+        Photos.set(peer.id, false)
         nearby.update { it - peer.id }
         usb.update { it - peer.id }
         if (ble.value == peer.id) Ble.stopBridge()
@@ -330,10 +331,14 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             is FfiEvent.FsGet -> PhoneFiles.onGet(ctx, peerId, e.paths)
             is FfiEvent.WifiNetwork -> Wifi.fromMac(ctx, from, e.ssid, e.password) // Android's own dialog is the consent
             is FfiEvent.Dnd -> if (Grant.DND in Grants) Dnd.fromMac(ctx, from, e.on)
+            // Photos and scans: answered (with a note) when the computer isn't allowed under Photos and scans
+            is FfiEvent.PhotoListRequest -> Photos.onList(ctx, peerId, e.limit)
+            is FfiEvent.PhotoGet -> Photos.onGet(ctx, peerId, e.ids)
+            is FfiEvent.CaptureRequest -> Photos.onCapture(ctx, peerId, from, e.scan, e.id, e.name)
             // Phone → Mac kinds; a Mac shouldn't send them.
             is FfiEvent.Notification, is FfiEvent.NotificationRemoved, is FfiEvent.NowPlaying, is FfiEvent.Battery,
             is FfiEvent.SmsThreads, is FfiEvent.SmsMessages, is FfiEvent.SmsNew, is FfiEvent.SmsRead, is FfiEvent.Call, is FfiEvent.CallLog, is FfiEvent.FsList, is FfiEvent.PhoneRunning,
-            is FfiEvent.Code -> {}
+            is FfiEvent.Code, is FfiEvent.PhotoList, is FfiEvent.CaptureResult -> {}
             // P12: the old phone's report, shown on the new-phone screen
             is FfiEvent.MigrateReport -> NewPhoneReport.last.value = e
         }

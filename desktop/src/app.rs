@@ -10,8 +10,9 @@ use std::time::Duration;
 use ferry_core::file::FileEvent;
 use ferry_core::node::{LocalLink, Node, NodeConfig, Notice};
 use ferry_core::proto::{
-    CallCommand, Event, Link, PhoneLinkState, SmsMarkRead, SmsMessagesRequest, SmsSend,
-    SmsThreadsRequest, call, call_command, event::Kind,
+    CallCommand, CaptureRequest, Event, Link, PhoneLinkState, PhotoGet, PhotoListRequest,
+    SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest, call, call_command,
+    capture_request, event::Kind,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -48,6 +49,8 @@ pub struct App {
     cameras: tokio::sync::Mutex<HashMap<String, ferry_core::camera::CameraSession>>,
     /// The newer version a check found, shown in the tray as "Update to Ferry x.y.z…".
     update: Mutex<Option<UpdateInfo>>,
+    /// Photos and scans asked of a phone and not here yet: (file name, request id, asked at).
+    captures: Mutex<Vec<(String, String, std::time::Instant)>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -247,6 +250,9 @@ impl App {
     }
 
     fn file_event(&self, e: FileEvent) {
+        if let FileEvent::Saved { path, .. } = &e {
+            self.capture_arrived(path);
+        }
         if self.transfers.lock().unwrap().apply(&e) {
             let _ = self
                 .handle
@@ -254,10 +260,61 @@ impl App {
         }
     }
 
+    /// Photos and scans: a received file that is a photo or scan asked for opens in its app.
+    fn capture_arrived(&self, path: &std::path::Path) {
+        let Some(saved) = path.file_name().and_then(|n| n.to_str()) else {
+            return;
+        };
+        let wait = Duration::from_secs(ferry_core::photos::CAPTURE_WAIT_S);
+        let found = {
+            let mut c = self.captures.lock().unwrap();
+            c.retain(|(_, _, at)| at.elapsed() < wait);
+            let i = c
+                .iter()
+                .position(|(name, _, _)| ferry_core::photos::is_capture(saved, name));
+            i.map(|i| c.remove(i))
+        };
+        if found.is_none() {
+            return;
+        }
+        self.notify(saved, "It's in your downloads folder. Ferry opened it.");
+        if let Err(e) = self
+            .handle
+            .opener()
+            .open_path(path.to_string_lossy(), None::<&str>)
+        {
+            tracing::debug!("open capture: {e}");
+        }
+    }
+
     /// Events from paired devices.
     fn event(&self, peer: String, ev: Event) {
         let s = self.settings();
         match ev.kind {
+            Some(Kind::PhotoList(l)) => {
+                let l = ferry_core::photos::clean_list(l);
+                let photos: Vec<_> = l.photos.iter().map(logic::photo_view).collect();
+                let _ = self.handle.emit(
+                    "photo-list",
+                    serde_json::json!({ "peer": peer, "photos": photos, "note": l.note }),
+                );
+            }
+            Some(Kind::CaptureResult(r)) if !r.ok => {
+                let asked = {
+                    let mut c = self.captures.lock().unwrap();
+                    let before = c.len();
+                    c.retain(|(_, id, _)| *id != r.id);
+                    before != c.len()
+                };
+                if asked {
+                    let detail = if r.detail.is_empty() {
+                        "The phone didn't send it.".to_string()
+                    } else {
+                        r.detail.chars().take(200).collect()
+                    };
+                    self.notify("No photo from the phone", &detail);
+                }
+            }
             Some(Kind::Clipboard(c)) if s.clipboard_sync => self.clip.set(&c.text),
             Some(Kind::ClipboardItem(c)) if s.clipboard_sync => {
                 if let Some(text) = logic::item_text(&c) {
@@ -1319,6 +1376,80 @@ fn watch_phone_link(app: Arc<App>, node: Arc<Node>) {
     });
 }
 
+/// Photos and scans: ask the phone for its recent photos (they come back as "photo-list").
+#[tauri::command]
+async fn photos_list(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let ev = Event {
+        kind: Some(Kind::PhotoListRequest(PhotoListRequest {
+            limit: ferry_core::photos::MAX_PHOTOS as u32,
+        })),
+    };
+    app.node()?
+        .send_event(&peer, &ev)
+        .await
+        .map_err(|e| format!("The phone didn't get the request. {e}"))
+}
+
+/// Photos and scans: copy these photos here (an ordinary transfer into the downloads folder).
+#[tauri::command]
+async fn photos_get(app: State<'_, Arc<App>>, peer: String, ids: Vec<String>) -> CmdResult<()> {
+    let ids: Vec<String> = ids
+        .into_iter()
+        .take(ferry_core::photos::MAX_PHOTOS)
+        .collect();
+    let ev = Event {
+        kind: Some(Kind::PhotoGet(PhotoGet { ids })),
+    };
+    app.node()?
+        .send_event(&peer, &ev)
+        .await
+        .map_err(|e| format!("The phone didn't get the request. {e}"))
+}
+
+/// Photos and scans: ask the phone to take a photo or scan a document for this computer.
+/// `time`: the window's local time ("18.20.31"), for the file name.
+#[tauri::command]
+async fn capture(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    scan: bool,
+    time: String,
+) -> CmdResult<String> {
+    let node = app.node()?;
+    let phone = (node.peers().into_iter())
+        .find(|p| p.id == peer)
+        .map(|p| p.name)
+        .unwrap_or_else(|| "phone".into());
+    let time: String = time
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .take(12)
+        .collect();
+    let name = ferry_core::photos::capture_name(scan, &phone, &time);
+    let id = hex::encode(rand::random::<[u8; 8]>());
+    let kind = if scan {
+        capture_request::Kind::Scan
+    } else {
+        capture_request::Kind::Photo
+    };
+    let ev = Event {
+        kind: Some(Kind::CaptureRequest(CaptureRequest {
+            kind: kind as i32,
+            id: id.clone(),
+            name: name.clone(),
+        })),
+    };
+    node.send_event(&peer, &ev)
+        .await
+        .map_err(|e| format!("The phone didn't get the request. {e}"))?;
+    (app.captures.lock().unwrap()).push((name, id, std::time::Instant::now()));
+    Ok(if scan {
+        format!("Scan the document on {phone}. It opens here when it arrives.")
+    } else {
+        format!("Take the photo on {phone}. It opens here when it arrives.")
+    })
+}
+
 /// Calls `network_changed` when this computer's addresses change (T6), checked every 5 s.
 fn watch_network(node: Arc<Node>) {
     tauri::async_runtime::spawn(async move {
@@ -1574,6 +1705,7 @@ pub fn run() {
                 remotes: Default::default(),
                 cameras: Default::default(),
                 update: Mutex::default(),
+                captures: Mutex::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -1657,6 +1789,9 @@ pub fn run() {
             open_update,
             device_name,
             peers,
+            photos_list,
+            photos_get,
+            capture,
             new_ticket,
             cancel_ticket,
             start_code,

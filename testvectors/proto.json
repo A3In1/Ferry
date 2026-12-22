@@ -81,6 +81,24 @@
       "message": "CallLogRequest"
     },
     {
+      "hex": "080112056964c2b7321a076e616d65c2b733",
+      "json": {
+        "id": "id·2",
+        "kind": "SCAN",
+        "name": "name·3"
+      },
+      "message": "CaptureRequest"
+    },
+    {
+      "hex": "0a056964c2b73110011a0964657461696cc2b733",
+      "json": {
+        "detail": "detail·3",
+        "id": "id·1",
+        "ok": true
+      },
+      "message": "CaptureResult"
+    },
+    {
       "hex": "0a0774657874c2b731",
       "json": {
         "text": "text·1"
@@ -721,6 +739,79 @@
       "message": "Event"
     },
     {
+      "case": "photo_list_request",
+      "hex": "ca02020865",
+      "json": {
+        "photoListRequest": {
+          "limit": 101
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "photo_list",
+      "hex": "d202550a240a056964c2b73112076e616d65c2b7321883d095ffbc312084a094a58d1d2a04050505050a240a056964c2b73112076e616d65c2b7321883d095ffbc312084a094a58d1d2a040505050512076e6f7465c2b732",
+      "json": {
+        "photoList": {
+          "note": "note·2",
+          "photos": [
+            {
+              "id": "id·1",
+              "name": "name·2",
+              "preview": "BQUFBQ==",
+              "size": "1000000000004",
+              "takenMs": "1700000000003"
+            },
+            {
+              "id": "id·1",
+              "name": "name·2",
+              "preview": "BQUFBQ==",
+              "size": "1000000000004",
+              "takenMs": "1700000000003"
+            }
+          ]
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "photo_get",
+      "hex": "da02100a06696473c2b7310a06696473c2b731",
+      "json": {
+        "photoGet": {
+          "ids": [
+            "ids·1",
+            "ids·1"
+          ]
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "capture_request",
+      "hex": "e20212080112056964c2b7321a076e616d65c2b733",
+      "json": {
+        "captureRequest": {
+          "id": "id·2",
+          "kind": "SCAN",
+          "name": "name·3"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "capture_result",
+      "hex": "ea02140a056964c2b73110011a0964657461696cc2b733",
+      "json": {
+        "captureResult": {
+          "detail": "detail·3",
+          "id": "id·1",
+          "ok": true
+        }
+      },
+      "message": "Event"
+    },
+    {
       "hex": "0a076e616d65c2b7311082a094a58d1d1883d095ffbc312209666f6c646572c2b734",
       "json": {
         "folder": "folder·4",
@@ -1124,6 +1215,57 @@
         "running": true
       },
       "message": "PhoneRunning"
+    },
+    {
+      "hex": "0a056964c2b73112076e616d65c2b7321883d095ffbc312084a094a58d1d2a0405050505",
+      "json": {
+        "id": "id·1",
+        "name": "name·2",
+        "preview": "BQUFBQ==",
+        "size": "1000000000004",
+        "takenMs": "1700000000003"
+      },
+      "message": "Photo"
+    },
+    {
+      "hex": "0a06696473c2b7310a06696473c2b731",
+      "json": {
+        "ids": [
+          "ids·1",
+          "ids·1"
+        ]
+      },
+      "message": "PhotoGet"
+    },
+    {
+      "hex": "0a240a056964c2b73112076e616d65c2b7321883d095ffbc312084a094a58d1d2a04050505050a240a056964c2b73112076e616d65c2b7321883d095ffbc312084a094a58d1d2a040505050512076e6f7465c2b732",
+      "json": {
+        "note": "note·2",
+        "photos": [
+          {
+            "id": "id·1",
+            "name": "name·2",
+            "preview": "BQUFBQ==",
+            "size": "1000000000004",
+            "takenMs": "1700000000003"
+          },
+          {
+            "id": "id·1",
+            "name": "name·2",
+            "preview": "BQUFBQ==",
+            "size": "1000000000004",
+            "takenMs": "1700000000003"
+          }
+        ]
+      },
+      "message": "PhotoList"
+    },
+    {
+      "hex": "0865",
+      "json": {
+        "limit": 101
+      },
+      "message": "PhotoListRequest"
     },
     {
       "hex": "0a076d696d65c2b731120402020202",

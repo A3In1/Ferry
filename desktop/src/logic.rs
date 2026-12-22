@@ -47,6 +47,50 @@ pub fn wlan_profile(ssid: &str, passphrase: &str) -> String {
     )
 }
 
+/// Standard base64, for the photo previews the window shows as `data:` URLs.
+pub fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= c.len() {
+                out.push(T[(n >> shift) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Photos and scans: one of the phone's recent photos as the window shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PhotoView {
+    pub id: String,
+    pub name: String,
+    pub taken_ms: i64,
+    pub size: u64,
+    /// A `data:image/jpeg` URL, or "" without a preview.
+    pub preview: String,
+}
+
+pub fn photo_view(p: &ferry_core::proto::Photo) -> PhotoView {
+    PhotoView {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        taken_ms: p.taken_ms,
+        size: p.size,
+        preview: if p.preview.is_empty() {
+            String::new()
+        } else {
+            format!("data:image/jpeg;base64,{}", base64(&p.preview))
+        },
+    }
+}
+
 /// The name of the temporary Wi-Fi profile on every desktop.
 pub const DIRECT_PROFILE: &str = "Ferry direct link";
 
@@ -671,6 +715,16 @@ mod tests {
         assert!(reply_ok("on my way"));
         assert!(!reply_ok("  "));
         assert!(!reply_ok(&"x".repeat(17 << 10)));
+    }
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[0xFF, 0xD8, 0xFF]), "/9j/");
     }
 
     #[test]

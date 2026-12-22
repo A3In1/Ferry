@@ -92,6 +92,12 @@ async function refreshPeers(force = false) {
       acts.append(action(p, 'camera', 'Camera', () => call('open_camera', { peer: p.id }),
         'Use this phone as a camera (turn on Camera in Ferry on the phone)'));
     }
+    // Photos and scans from an Android phone (allowed per computer in Ferry on the phone)
+    if (p.platform === 'android' && p.connected) {
+      acts.append(action(p, 'photos', 'Recent photos', () => openPhotos(p)));
+      acts.append(action(p, 'photo', 'Take photo', () => takeCapture(p, false), 'Take a photo on the phone; it opens here'));
+      acts.append(action(p, 'scan', 'Scan document', () => takeCapture(p, true), 'Scan a document on the phone; the PDF opens here'));
+    }
     acts.append(action(p, 'continue', 'Continue on', async () => notice(await call('continue_on', { peer: p.id })),
       'Send the link or text on the clipboard'));
     acts.append(action(p, 'forget', 'Forget', async () => {
@@ -214,6 +220,49 @@ function when(ms) {
   const d = new Date(ms);
   return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString();
 }
+// --- Photos and scans from the phone ---
+let photosPeer = null;
+const pickedPhotos = new Set();
+async function openPhotos(p) {
+  photosPeer = p;
+  pickedPhotos.clear();
+  $('photosTitle').textContent = `Recent photos on ${p.name}`;
+  $('photosNote').textContent = 'Asking the phone…';
+  show($('photosNote'), true);
+  $('photoGrid').replaceChildren();
+  $('photosGet').disabled = true;
+  show($('photos'), true);
+  await call('photos_list', { peer: p.id });
+}
+async function takeCapture(p, scan) {
+  const time = new Date().toLocaleTimeString([], { hour12: false }).replace(/:/g, '.');
+  notice(await call('capture', { peer: p.id, scan, time }));
+}
+$('closePhotos').onclick = () => { show($('photos'), false); photosPeer = null; };
+$('photosGet').onclick = async () => {
+  if (!photosPeer || pickedPhotos.size === 0) return;
+  await call('photos_get', { peer: photosPeer.id, ids: [...pickedPhotos] });
+  notice(`Copying ${pickedPhotos.size === 1 ? 'the photo' : `${pickedPhotos.size} photos`} to your downloads folder.`);
+};
+listen('photo-list', (e) => {
+  if (!photosPeer || e.payload.peer !== photosPeer.id) return;
+  const { photos, note } = e.payload;
+  $('photosNote').textContent = note || (photos.length ? '' : 'No photos on the phone.');
+  show($('photosNote'), !!$('photosNote').textContent);
+  const ul = $('photoGrid');
+  ul.replaceChildren();
+  for (const ph of photos) {
+    const box = el('input', { type: 'checkbox' });
+    box.setAttribute('aria-label', ph.name);
+    box.onchange = () => {
+      if (box.checked) pickedPhotos.add(ph.id); else pickedPhotos.delete(ph.id);
+      $('photosGet').disabled = pickedPhotos.size === 0;
+    };
+    const pic = ph.preview ? el('img', { src: ph.preview, alt: '' }) : el('span', {});
+    ul.append(el('li', {}, el('label', { title: `${ph.name}${ph.taken_ms ? ` · ${when(ph.taken_ms)}` : ''}` }, pic, box, el('span', { className: 'name', textContent: ph.name }))));
+  }
+});
+
 async function openTexts(p) {
   textsPeer = p;
   openThread = null;

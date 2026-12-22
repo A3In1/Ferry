@@ -16,6 +16,9 @@ pub const EVENTS_ORDERED: &str = "events.ordered/1";
 pub const FILE_MANIFEST: &str = "file.manifest/1";
 /// Direct Wi-Fi upgrade (P5); offered only when the app gave the core its radios.
 pub const LINK_UPGRADE: &str = "link.upgrade/1";
+/// Photos and scans from the phone: recent photos, and a photo or a scan taken for a computer
+/// (PhotoListRequest, PhotoList, PhotoGet, CaptureRequest, CaptureResult).
+pub const MEDIA_PHOTOS: &str = "media.photos/1";
 /// The Phone Link rule (P8.4): PhoneLinkState from a Windows computer.
 pub const PHONELINK: &str = "phonelink/1";
 /// Cursor and keyboard over datagrams between computers (P9).
@@ -30,6 +33,7 @@ pub const SUPPORTED: &[&str] = &[
     EVENTS_ORDERED,
     FILE_MANIFEST,
     LINK_UPGRADE,
+    MEDIA_PHOTOS,
     PHONELINK,
     SCREEN_FSP2,
     MEDIA_CAMERA,
@@ -150,6 +154,14 @@ const ROWS: &[Row] = &[
         // neither Apple device can host; two of them use AWDL natively instead
         pair_ok: |a, b| !(is_apple(a) && is_apple(b)),
         pair_reason: "two Apple devices use AirDrop's own direct link instead",
+    },
+    Row {
+        id: "phone_photos",
+        label: "Photos and scans from the phone",
+        needs: &[MEDIA_PHOTOS],
+        // an iPhone has Apple's own Continuity Camera with a Mac
+        pair_ok: |a, b| (a == "android" && is_computer(b)) || (b == "android" && is_computer(a)),
+        pair_reason: "needs an Android phone with a computer",
     },
     Row {
         id: "camera",

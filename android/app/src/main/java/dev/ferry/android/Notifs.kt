@@ -24,6 +24,7 @@ class FerryApplication : Application() {
         super.onCreate()
         Grants.init(this)
         PhoneLink.load(this)
+        Photos.init(this)
         Notifs.createChannels(this)
         Transfers.start(this)
     }
@@ -49,6 +50,7 @@ object Notifs {
     const val ID_SCREEN = 4
     const val ID_WIFI = 6
     const val ID_DND = 7
+    const val ID_CAPTURE = 10
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -63,7 +65,7 @@ object Notifs {
                 // The ringer plays its own alarm sound; the channel stays silent.
                 ch(CH_RING, "Find my phone", NotificationManager.IMPORTANCE_HIGH, "Shows while your Mac rings this phone, with a Stop button").apply { setSound(null, null) },
                 ch(CH_LINKS, "Links from your computer", NotificationManager.IMPORTANCE_HIGH, "Links sent from your computer, ready to open"),
-                ch(CH_ASK, "Requests from your Mac", NotificationManager.IMPORTANCE_HIGH, "Wi-Fi networks and Do Not Disturb changes your Mac sends"),
+                ch(CH_ASK, "Requests from your Mac", NotificationManager.IMPORTANCE_HIGH, "Wi-Fi networks, Do Not Disturb changes and photo requests from your computers"),
             ),
         )
     }

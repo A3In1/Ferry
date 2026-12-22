@@ -60,6 +60,10 @@ extension AppModel {
             handleTexts(event, from: peer) // Messages.swift
         case let .fsList(path, entries, error):
             handleFiles(path: path, entries: entries, error: error, from: peer) // Files.swift
+        case let .photoList(photos, note):
+            photoList(photos, note: note, from: peer) // PhonePhotos.swift
+        case let .captureResult(id, ok, detail):
+            captureResult(id: id, ok: ok, detail: detail)
         case let .dnd(on):
             phoneDndChanged(on, peer: peer) // WifiFocus.swift
         case let .phoneRunning(running):
@@ -75,7 +79,8 @@ extension AppModel {
             }
             onChange()
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
-             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport:
+             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport,
+             .photoListRequest, .photoGet, .captureRequest:
             break // computer → phone, or phone → phone
         }
     }

@@ -34,6 +34,10 @@ final class AppModel {
     private var startTask: Task<Void, Never>?
     private var bluetooth: Bluetooth?
     private var networkWatch: NetworkWatch?
+    /// Photos and scans (PhonePhotos.swift): open Recent Photos windows by phone, and photos or
+    /// scans asked for and not here yet.
+    var photoWindows: [String: PhotosWindow] = [:]
+    var pendingCaptures: [PendingCapture] = []
     /// "Bluetooth off" etc. while Bluetooth should run but can't.
     private(set) var bluetoothNote: String?
     // UNUserNotificationCenter traps outside an app bundle (`swift run`).
@@ -315,6 +319,7 @@ final class AppModel {
             guard !t.outgoing else { return }
             let url = URL(filePath: path)
             quarantine(url)
+            captureSaved(url) // PhonePhotos.swift
             t.saved.append(url)
             finishIfDone(t)
         case let .failed(tid, index, error):

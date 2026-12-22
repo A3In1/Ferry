@@ -359,6 +359,18 @@ only they move messages, call history and app data, and the report says so.
 | P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
+## Photos and scans from the phone
+
+An Android phone's recent photos on a computer, and a photo or a document scan taken on the phone for it
+(`core/src/photos.rs`, `android/.../Photos.kt`, `mac/Sources/Ferry/PhonePhotos.swift`, the desktop window).
+
+| Item | Result |
+|---|---|
+| Off until the person allows each computer under *Photos and scans* on the phone (Android then asks for photo access, or the photos picked on Android 14+); a computer that isn't allowed gets a note saying so | ✅ `PhotosTest` |
+| **Recent photos**: the 24 newest with previews (256 px, at most 32 KiB each, checked again on the computer); the ones picked come as an ordinary transfer into Downloads; the computer names photos only by the phone's own ids, which must be digits | ✅ `photos.rs` and `PhotosTest` tests; ⏳ with a phone |
+| **Take photo** and **Scan document**: the phone shows a notification (or opens the camera at once while Ferry is open), the person takes it with the phone's camera app, and it comes under the name the computer asked for. A scan is a one-page PDF, greyscale with more contrast (no edge finding yet). On the Mac it goes on the clipboard, ready to paste, like Continuity Camera; on Windows and Linux it opens in its app. Cancelling on the phone tells the computer | ✅ code; ⏳ with a phone |
+| iPhone: Apple's own Continuity Camera covers a Mac | – |
+
 ## Check for Updates
 
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release
