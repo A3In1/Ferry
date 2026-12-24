@@ -708,6 +708,132 @@ impl CameraSession {
     }
 }
 
+/// Phone audio, phone side: the app's capture (Android: AudioPlaybackCapture after the person
+/// allows it). Called off the network task; it may wait for the person's answer.
+#[uniffi::export(foreign)]
+pub trait FfiAudioSource: Send + Sync {
+    /// Start capturing and push into `feed`. Return "" when started, else the reason shown on
+    /// the computer.
+    fn start(
+        &self,
+        peer_id: String,
+        sample_rate: u32,
+        channels: u8,
+        feed: Arc<AudioFeed>,
+    ) -> String;
+    fn stop(&self);
+}
+
+struct AudioSourceAdapter(Arc<dyn FfiAudioSource>);
+
+impl ferry_core::audio::AudioSource for AudioSourceAdapter {
+    fn start(
+        &self,
+        peer: &str,
+        req: &ferry_core::audio::AudioStart,
+        feed: Arc<ferry_core::audio::AudioFeed>,
+    ) -> std::result::Result<(), String> {
+        let why = self.0.start(
+            peer.to_string(),
+            req.sample_rate,
+            req.channels,
+            Arc::new(AudioFeed(feed)),
+        );
+        if why.is_empty() { Ok(()) } else { Err(why) }
+    }
+    fn stop(&self) {
+        self.0.stop()
+    }
+}
+
+/// Phone audio, phone side: where captured samples go. Each call returns false once the
+/// session has ended: stop capturing.
+#[derive(uniffi::Object)]
+pub struct AudioFeed(Arc<ferry_core::audio::AudioFeed>);
+
+#[uniffi::export]
+impl AudioFeed {
+    /// Signed 16-bit little-endian PCM, interleaved; before the first chunk and on a change.
+    pub fn format(&self, sample_rate: u32, channels: u8) -> bool {
+        self.0.format(ferry_core::audio::Format {
+            sample_rate,
+            channels,
+            encoding: ferry_core::audio::PCM_S16LE,
+        })
+    }
+
+    pub fn chunk(&self, pts_us: u64, data: Vec<u8>) -> bool {
+        self.0.chunk(ferry_core::audio::Chunk { pts_us, data })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    /// The app stopped on its own (the person ended sharing): the computer is told. (Not
+    /// `close`: generated Kotlin objects already have that, for freeing them.)
+    pub fn finish(&self) {
+        self.0.close()
+    }
+}
+
+/// Phone audio, computer side: the phone's sound, record by record, and why it ended.
+#[uniffi::export(foreign)]
+pub trait FfiAudioSink: Send + Sync {
+    /// Signed 16-bit little-endian PCM, interleaved.
+    fn on_format(&self, sample_rate: u32, channels: u8);
+    fn on_chunk(&self, pts_us: u64, data: Vec<u8>);
+    /// The phone ended it; not called after `stop`.
+    fn on_end(&self, reason: String);
+}
+
+/// Phone audio, computer side: the phone's sound playing here.
+#[derive(uniffi::Object)]
+pub struct AudioSession(ferry_core::audio::AudioSession);
+
+#[uniffi::export(async_runtime = "tokio")]
+impl AudioSession {
+    pub async fn stop(&self) {
+        self.0.stop().await
+    }
+}
+
+/// P13.3, receiving from anyone: the app asks its person about each offer and hears what was
+/// saved. Called from Rust worker threads.
+#[uniffi::export(foreign)]
+#[async_trait::async_trait]
+pub trait FfiDropHandler: Send + Sync {
+    /// `from` is the name the sender typed (unverified); `browser` = sent from the share page.
+    /// Names are already cleaned. No answer in 2 minutes counts as no.
+    async fn ask(&self, from: String, browser: bool, names: Vec<String>, total_bytes: u64) -> bool;
+    fn on_saved(&self, from: String, path: String);
+    fn on_failed(&self, from: String, error: String);
+    /// The window closed (time up or turned off).
+    fn on_closed(&self);
+}
+
+/// P13.3: the open window: links for a browser, when it closes, files shared by link.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiDropWindow {
+    pub urls: Vec<String>,
+    pub until_unix_ms: u64,
+    pub shared: Vec<String>,
+    pub port: u16,
+    pub key: String,
+}
+
+impl From<ferry_core::drop::DropWindow> for FfiDropWindow {
+    fn from(w: ferry_core::drop::DropWindow) -> Self {
+        Self {
+            urls: w.urls,
+            until_unix_ms: w.until_unix_ms,
+            shared: w.shared.into_iter().map(|f| f.name).collect(),
+            port: w.port,
+            key: w.key,
+        }
+    }
+}
+
 /// P10: the remote-phone video, record by record (core/src/media.rs).
 #[uniffi::export(foreign)]
 pub trait FfiRemoteVideo: Send + Sync {
@@ -2049,6 +2175,90 @@ impl FerryNode {
         })
     }
 
+    /// P13.3: a natively discovered TXT record, if its device receives from anyone (addrs left
+    /// empty).
+    pub fn parse_drop_txt(&self, txt: Vec<FfiTxt>) -> Option<FfiPairingDevice> {
+        let get = |k: &str| txt.iter().find(|t| t.key == k).map(|t| t.value.as_str());
+        let (id, name) = ferry_core::discovery::parse_drop_txt(get)?;
+        (id.to_z32() != self.node.device_id()).then(|| FfiPairingDevice {
+            id: id.to_z32(),
+            name,
+            addrs: Vec::new(),
+        })
+    }
+
+    /// P13.3: devices the core's own mDNS saw receiving from anyone (Mac).
+    pub fn drop_targets(&self) -> Vec<FfiPairingDevice> {
+        self.node
+            .drop_targets()
+            .into_iter()
+            .map(|d| FfiPairingDevice {
+                id: d.id,
+                name: d.name,
+                addrs: d.addrs.iter().map(ToString::to_string).collect(),
+            })
+            .collect()
+    }
+
+    /// P13.3: who decides about offers from devices that aren't paired.
+    pub fn set_drop_handler(&self, handler: Arc<dyn FfiDropHandler>) {
+        let (a, e) = (handler.clone(), handler);
+        self.node.set_drop_handler(
+            Arc::new(move |o: ferry_core::drop::DropOffer| {
+                let a = a.clone();
+                Box::pin(async move {
+                    a.ask(
+                        o.from,
+                        o.via == ferry_core::drop::Via::Browser,
+                        o.files.into_iter().map(|f| f.name).collect(),
+                        o.total,
+                    )
+                    .await
+                })
+            }),
+            Arc::new(move |ev| match ev {
+                ferry_core::drop::DropEvent::Saved { from, path } => {
+                    e.on_saved(from, path.to_string_lossy().into_owned())
+                }
+                ferry_core::drop::DropEvent::Failed { from, error } => e.on_failed(from, error),
+                ferry_core::drop::DropEvent::Closed => e.on_closed(),
+            }),
+        );
+    }
+
+    /// P13.3: receive from anyone for 10 minutes (again = 10 more). Register the pairing-mode
+    /// record (`pairing_txt`, which now carries `r=1`) while it's open, where discovery is native.
+    pub async fn open_drop(&self) -> Result<FfiDropWindow> {
+        Ok(self.node.open_drop().await?.into())
+    }
+
+    pub fn close_drop(&self) {
+        self.node.close_drop()
+    }
+
+    pub fn drop_window(&self) -> Option<FfiDropWindow> {
+        self.node.drop_window().map(Into::into)
+    }
+
+    /// P13.3: share files on the share page (opens the window if needed).
+    pub async fn share_files(&self, paths: Vec<String>) -> Result<FfiDropWindow> {
+        let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        Ok(self.node.share_files(&paths).await?.into())
+    }
+
+    /// P13.3: send files to a device receiving from anyone; its person says yes first. Returns
+    /// the names it saved them as.
+    pub async fn send_drop(
+        &self,
+        peer_id: String,
+        addrs: Vec<String>,
+        paths: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let addrs = addrs.iter().filter_map(|a| a.parse().ok()).collect();
+        let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        Ok(self.node.send_drop(&peer_id, addrs, &paths).await?)
+    }
+
     /// Devices the core's own mDNS saw in pairing mode (Mac); Android lists them natively.
     pub fn pairing_devices(&self) -> Vec<FfiPairingDevice> {
         self.node
@@ -2428,6 +2638,44 @@ impl FerryNode {
                 .collect(),
             bytes: r.bytes,
         })
+    }
+
+    /// Phone audio, phone side: the app's capture; `None` ends a running session.
+    pub fn set_audio_source(&self, source: Option<Arc<dyn FfiAudioSource>>) {
+        self.node.set_audio_source(
+            source.map(|s| {
+                Arc::new(AudioSourceAdapter(s)) as Arc<dyn ferry_core::audio::AudioSource>
+            }),
+        );
+    }
+
+    /// Phone audio, phone side: the computers with Sound turned on (off by default).
+    pub fn set_audio_peers(&self, peer_ids: Vec<String>) {
+        self.node.set_audio_peers(peer_ids);
+    }
+
+    /// Phone audio, computer side: play a paired phone's sound here (48 kHz stereo asked; the
+    /// first `on_format` says what comes). Waits while the phone asks its person.
+    pub async fn open_audio(
+        &self,
+        peer_id: String,
+        sink: Arc<dyn FfiAudioSink>,
+    ) -> Result<Arc<AudioSession>> {
+        use ferry_core::audio::Record;
+        let samples = sink.clone();
+        let s = self
+            .node
+            .open_audio(
+                &peer_id,
+                ferry_core::audio::AudioStart::default(),
+                move |r| match r {
+                    Record::Format(f) => samples.on_format(f.sample_rate, f.channels),
+                    Record::Chunk(c) => samples.on_chunk(c.pts_us, c.data),
+                },
+                move |why| sink.on_end(why),
+            )
+            .await?;
+        Ok(Arc::new(AudioSession(s)))
     }
 
     /// P11, phone: the computers with Camera turned on (off by default).

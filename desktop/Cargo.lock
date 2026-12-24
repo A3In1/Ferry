@@ -1492,6 +1492,7 @@ dependencies = [
  "bytes",
  "ferry-proto",
  "hex",
+ "httparse",
  "iroh",
  "libc",
  "mdns-sd",

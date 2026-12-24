@@ -95,6 +95,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             .tip(!running ? notRunning : model.usbUnavailable ? "Pairing over USB needs Android platform-tools (adb) on this Mac"
                 : "Plug your phone into this Mac with a USB cable, then choose this to pair without scanning"))
 
+        // P13.3: devices that aren't paired
+        let receiving = model.dropWindow != nil
+        menu.addItem(ClosureItem(receiving ? "Receiving from Anyone…" : "Receive from Anyone for 10 Minutes") { [weak self] in
+            guard let self else { return }
+            if receiving { self.model.showDropWindow() } else { self.model.openDrop() }
+        }.symbol("person.2.wave.2").enabled(running)
+            .tip("Let devices that aren't paired send you files, from Ferry or a web browser. You're asked about each."))
+        let targets = running ? model.dropTargets() : []
+        menu.addItem(submenu("Send to Someone Nearby", targets.isEmpty
+                ? [ClosureItem("Nobody nearby is receiving") {}.enabled(false)]
+                : targets.map { d in ClosureItem("\(d.name)…") { [weak self] in self?.model.sendDrop(to: d) } })
+            .symbol("paperplane.circle"))
         menu.addItem(.separator())
         menu.addItem(submenu("Settings", settingsItems()).symbol("gearshape"))
         menu.addItem(ClosureItem("About Ferry") { [weak self] in self?.showAbout() })
@@ -165,6 +177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                     + "and Remote phone turned on in Ferry there."),
             ClosureItem("Use as Camera…") { [weak self] in self?.model.openPhoneCamera(peer) }.symbol("camera")
                 .tip("Show \(peer.name)'s camera here. Turn on Camera in Ferry on the phone first."),
+            ClosureItem(model.phoneSounds[peer.id] == nil ? "Play Phone Sound" : "Stop Phone Sound") { [weak self] in
+                self?.model.togglePhoneSound(peer)
+            }.symbol("speaker.wave.2")
+                .tip("Play \(peer.name)'s music and video sound on this Mac. Turn on Sound in Ferry on the phone first; Android asks there."),
             .separator(),
             ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane")
                 .tip("You can also drop files on the Ferry icon in the menu bar"),

@@ -117,6 +117,34 @@
   </section>
 
   <section>
+    <h2>Share with anyone nearby</h2>
+    <p class="muted">For devices that aren't paired. You say yes to every file sent to you.</p>
+    <div class="row">
+      <button id="dropOpen">Receive from anyone for 10 minutes</button>
+      <button id="dropShare" class="quiet">Share files by link…</button>
+      <button id="dropSend" class="quiet">Send to someone nearby…</button>
+    </div>
+    <div id="dropBox" class="panel" hidden>
+      <p id="dropUntil"></p>
+      <p>Ferry on a nearby device lists this computer. A phone or computer without Ferry can scan this code or open the link in a browser, on the same network:</p>
+      <div id="dropQr"></div>
+      <ul id="dropLinks" class="list"></ul>
+      <p class="muted">The page is plain HTTP on your network: someone who can watch its traffic could see what is sent.</p>
+      <div id="dropSharedBox" hidden>
+        <h3>Shared by link</h3>
+        <ul id="dropShared" class="list"></ul>
+      </div>
+      <button id="dropClose" class="quiet">Stop receiving</button>
+    </div>
+    <div id="dropSendBox" class="panel" hidden>
+      <p id="dropTargetsLabel">Devices receiving from anyone right now:</p>
+      <ul id="dropTargets" class="list picks" aria-labelledby="dropTargetsLabel"></ul>
+      <p id="noDropTargets" class="muted">Looking… On the other device, turn on Receive from anyone.</p>
+      <button id="dropSendClose" class="quiet">Done</button>
+    </div>
+  </section>
+
+  <section>
     <h2>Transfers</h2>
     <ul id="transfers" class="list"></ul>
     <p id="notransfers" class="muted">Nothing sent or received yet.</p>
@@ -148,6 +176,7 @@
     </div>
   </dialog>
 
+  <script src="sound.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

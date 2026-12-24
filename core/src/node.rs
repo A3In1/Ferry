@@ -284,6 +284,9 @@ pub struct Node {
     pairing_mdns: Mutex<Option<String>>,
     /// Devices seen in pairing mode by our own mDNS browse: id → (name, addrs, seen).
     pairing_seen: Mutex<HashMap<EndpointId, SeenPairing>>,
+    /// P13.3: devices seen receiving from anyone (mDNS `r=1`), and our own window.
+    drop_seen: Mutex<HashMap<EndpointId, SeenPairing>>,
+    drop: crate::drop::SharedDrop,
     lookup: MemoryLookup,
     /// Only live USB shim addresses; iroh merges it with `lookup`.
     pub(crate) usb_lookup: MemoryLookup,
@@ -313,6 +316,9 @@ pub struct Node {
     /// P11: the phone's camera settings, and the desktop's open camera sessions.
     camera: crate::camera::SharedCamera,
     camera_sinks: crate::camera::Sinks,
+    /// Phone audio: the phone's sound settings, and the computer's open sound sessions.
+    audio: crate::audio::SharedAudio,
+    audio_sinks: crate::audio::Sinks,
     /// P12: new-phone ledgers (`<data dir>/migrate`).
     migrate_dir: PathBuf,
     /// P13.1: the user's own relay, when set.
@@ -395,6 +401,7 @@ impl Node {
                     ALPN_SESSION.to_vec(),
                     ALPN_PAIR.to_vec(),
                     ALPN_PAIR_CODE.to_vec(),
+                    crate::drop::ALPN_DROP.to_vec(),
                 ])
                 .portmapper_config(PortmapperConfig::Disabled)
                 .address_lookup(lookup.clone())
@@ -453,6 +460,13 @@ impl Node {
             node: camera_node.clone(),
             sinks: camera_sinks.clone(),
         }));
+        let audio = crate::audio::SharedAudio::default();
+        let audio_sinks = crate::audio::Sinks::default();
+        services.register(Arc::new(crate::audio::AudioService {
+            config: audio.clone(),
+            node: camera_node.clone(),
+            sinks: audio_sinks.clone(),
+        }));
         let mut device = cfg.device;
         if device.platform.is_empty() {
             device.platform = capabilities::this_platform().into();
@@ -468,6 +482,8 @@ impl Node {
                 #[cfg(feature = "mdns")]
                 pairing_mdns: Mutex::new(None),
                 pairing_seen: Mutex::default(),
+                drop_seen: Mutex::default(),
+                drop: Default::default(),
                 lookup,
                 usb_lookup,
                 usb: Mutex::default(),
@@ -487,6 +503,8 @@ impl Node {
                 tunnel,
                 camera,
                 camera_sinks,
+                audio,
+                audio_sinks,
                 migrate_dir,
                 relay_url,
                 services,
@@ -667,13 +685,20 @@ impl Node {
             .insert(id, (name, addrs, Instant::now()));
     }
 
-    /// The pairing-mode record is up while a QR ticket or a typed code is shown.
-    #[cfg(feature = "mdns")]
-    fn refresh_pairing_advert(&self) {
+    /// Pairing mode: a QR ticket or a typed code is shown now.
+    fn pairing_live(&self) -> bool {
         let now = Instant::now();
         let ticket = (self.ticket.lock().unwrap().as_ref()).is_some_and(|t| now < t.expires);
         let code = (self.code.lock().unwrap().as_ref()).is_some_and(|c| now < c.expires);
-        self.advertise_pairing(ticket || code);
+        ticket || code
+    }
+
+    /// The pairing-mode record is up while a QR ticket or a typed code is shown, or while
+    /// receiving from anyone (P13.3) is on.
+    #[cfg(feature = "mdns")]
+    fn refresh_pairing_advert(&self) {
+        let on = self.pairing_live() || self.drop.lock().unwrap().is_open();
+        self.advertise_pairing(on);
     }
 
     #[cfg(feature = "mdns")]
@@ -685,9 +710,121 @@ impl Node {
         *cur = m.pairing(self, on, old);
     }
 
-    /// The TXT record of our pairing-mode advert: `v=1`, `p=1`, our id and name.
+    /// The TXT record of our pairing-mode advert: `v=1`, `p=1` while pairing, `r=1` while
+    /// receiving from anyone, our id and name.
     pub fn pairing_txt(&self) -> Vec<(String, String)> {
-        discovery::pairing_txt(&self.endpoint.id(), &self.name)
+        let receiving = self.drop.lock().unwrap().is_open();
+        let mut txt = discovery::pairing_txt(&self.endpoint.id(), &self.name);
+        if receiving {
+            txt.push(("r".into(), "1".into()));
+            if !self.pairing_live() {
+                txt.retain(|(k, _)| k != "p");
+            }
+        }
+        txt
+    }
+
+    // --- P13.3: sharing with anyone nearby ---
+
+    /// What happens when someone offers files: `ask` decides (the app asks its person; no
+    /// answer in 2 minutes = no), `events` hears what was saved.
+    pub fn set_drop_handler(&self, ask: crate::drop::AskDropFn, events: crate::drop::DropEventFn) {
+        crate::drop::set_handler(&self.drop, ask, events);
+    }
+
+    /// Receive from anyone for 10 minutes (again = 10 more): Ferry apps nearby can offer files,
+    /// and a browser can use the share page at the window's links.
+    pub async fn open_drop(self: &Arc<Self>) -> Result<crate::drop::DropWindow> {
+        crate::drop::open(self, &self.drop).await?;
+        #[cfg(feature = "mdns")]
+        self.refresh_pairing_advert();
+        self.drop_window().context("the window closed at once")
+    }
+
+    /// Stops receiving from anyone; shared links stop working.
+    pub fn close_drop(&self) {
+        crate::drop::close(&self.drop);
+        #[cfg(feature = "mdns")]
+        self.refresh_pairing_advert();
+    }
+
+    /// The open window, if any.
+    pub fn drop_window(&self) -> Option<crate::drop::DropWindow> {
+        crate::drop::window(&self.drop.lock().unwrap(), &self.local_addrs())
+    }
+
+    /// Shares files by link on the share page (opens the window if it's closed).
+    pub async fn share_files(
+        self: &Arc<Self>,
+        paths: &[PathBuf],
+    ) -> Result<crate::drop::DropWindow> {
+        if !self.drop.lock().unwrap().is_open() {
+            self.open_drop().await?;
+        }
+        crate::drop::share(&self.drop, paths)?;
+        self.drop_window().context("the window closed")
+    }
+
+    /// Devices nearby receiving from anyone, seen in the last minute (mdns feature; apps with
+    /// native discovery read `r=1` with [`discovery::parse_drop_txt`]).
+    pub fn drop_targets(&self) -> Vec<PairingDevice> {
+        let mut seen = self.drop_seen.lock().unwrap();
+        seen.retain(|_, (_, _, at)| at.elapsed() < Duration::from_mins(1));
+        let mut v: Vec<PairingDevice> = seen
+            .iter()
+            .filter(|(id, _)| **id != self.endpoint.id())
+            .map(|(id, (name, addrs, _))| PairingDevice {
+                id: id.to_z32(),
+                name: name.clone(),
+                addrs: addrs.clone(),
+            })
+            .collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    }
+
+    #[cfg_attr(not(feature = "mdns"), allow(dead_code))]
+    pub(crate) fn saw_drop_target(&self, id: EndpointId, name: String, addrs: Vec<SocketAddr>) {
+        self.drop_seen
+            .lock()
+            .unwrap()
+            .insert(id, (name, addrs, Instant::now()));
+    }
+
+    /// Sends files to a device that isn't paired but is receiving from anyone; its person says
+    /// yes first. Returns the names it saved them as.
+    pub async fn send_drop(
+        &self,
+        peer_id: &str,
+        addrs: Vec<SocketAddr>,
+        paths: &[PathBuf],
+    ) -> Result<Vec<String>> {
+        let id = identity::parse_device_id(peer_id)?;
+        ensure!(id != self.endpoint.id(), "that is this device");
+        crate::drop::send_app(self, id, addrs, paths).await
+    }
+
+    pub(crate) async fn connect_drop(
+        &self,
+        id: EndpointId,
+        mut addrs: Vec<SocketAddr>,
+    ) -> Result<Connection> {
+        addrs.truncate(MAX_TICKET_ADDRS * 2);
+        if let Some((_, seen, _)) = self.drop_seen.lock().unwrap().get(&id) {
+            for a in seen {
+                if !addrs.contains(a) {
+                    addrs.push(*a);
+                }
+            }
+        }
+        timeout(
+            NET_TIMEOUT,
+            self.endpoint
+                .connect(addr_of(id, &addrs), crate::drop::ALPN_DROP),
+        )
+        .await
+        .context("connecting to the other device timed out")?
+        .context("connect to the other device")
     }
 
     /// Scanner side: pair with the device that showed `ticket`.
@@ -1398,6 +1535,39 @@ impl Node {
         .await
     }
 
+    /// Phone: the app's sound capture (`None` = none; a running session ends).
+    pub fn set_audio_source(&self, source: Option<Arc<dyn crate::audio::AudioSource>>) {
+        self.audio.lock().unwrap().source = source;
+        crate::audio::enforce(&self.audio);
+    }
+
+    /// Phone: the computers with Sound turned on (off by default); a running session for a
+    /// computer that was removed ends.
+    pub fn set_audio_peers(&self, peers: impl IntoIterator<Item = String>) {
+        self.audio.lock().unwrap().allowed = peers.into_iter().collect();
+        crate::audio::enforce(&self.audio);
+    }
+
+    /// Computer: play a paired phone's sound here. Records arrive in `on_record` (from the
+    /// network task: hand them off quickly); `on_end` gets the phone's reason if it ends there.
+    pub async fn open_audio(
+        self: &Arc<Self>,
+        peer_id: &str,
+        req: crate::audio::AudioStart,
+        on_record: impl FnMut(crate::audio::Record) + Send + 'static,
+        on_end: impl FnOnce(String) + Send + 'static,
+    ) -> Result<crate::audio::AudioSession> {
+        crate::audio::AudioSession::open(
+            self,
+            self.audio_sinks.clone(),
+            peer_id,
+            req,
+            on_record,
+            on_end,
+        )
+        .await
+    }
+
     /// A uni stream to a paired peer (the caller writes the prefix).
     pub async fn open_uni_on(self: &Arc<Self>, peer_id: &str) -> Result<SendStream> {
         let id = self.trusted(peer_id)?;
@@ -1776,6 +1946,18 @@ impl Node {
             } else {
                 self.handle_pair_code(conn, from).await
             }
+        } else if conn.alpn() == crate::drop::ALPN_DROP {
+            // P13.3: a stranger's offer, only while receiving from anyone is on; capped like
+            // pairing, and nothing is saved before the person says yes.
+            if !self.drop.lock().unwrap().is_open() {
+                conn.close(ERR_NOT_PAIRED.into(), b"not receiving");
+                return Ok(());
+            }
+            let Some(_slot) = UnauthSlot::take(&self.unauth, from, Stage::Pairing) else {
+                conn.close(ERR_LIMIT.into(), b"too many offers");
+                bail!("too many drop connections");
+            };
+            crate::drop::handle_app(&self, &self.drop, conn).await
         } else {
             bail!("unexpected ALPN") // TLS only negotiates the ALPNs we configured
         }

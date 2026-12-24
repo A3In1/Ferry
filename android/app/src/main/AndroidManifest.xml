@@ -31,6 +31,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Sound: AudioPlaybackCapture needs it, and a mediaProjection service to run in -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Find my phone. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Bluetooth (API 31+ only; the feature is hidden below): presence scan + L2CAP bridge to the Mac.
@@ -174,6 +177,11 @@
             android:name=".TransferCancel"
             android:exported="false" />
 
+        <!-- P13.3: Accept or Decline on an offer from a device that isn't paired. -->
+        <receiver
+            android:name=".DropAnswer"
+            android:exported="false" />
+
         <!-- After a reboot or an update: re-arm the Bluetooth presence scan, no app opening needed. -->
         <receiver
             android:name=".BootReceiver"
@@ -236,5 +244,18 @@
             android:name=".CameraForegroundService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+
+        <!-- Sound: the phone's audio on a computer, after Android's capture prompt. -->
+        <service
+            android:name=".AudioForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <activity
+            android:name=".SoundConsentActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

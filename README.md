@@ -371,6 +371,45 @@ They use the existing events, so the Android app needs no change.
 | Battery in the device row; what the phone plays, with previous, play/pause and next | ✅ `phone.rs` tests; ⏳ with a phone |
 | Phone files: **Files** under More lists the phone's shared storage (Files must be on for this computer in Ferry on the phone), downloads picked files and folders, uploads to Download/Ferry; paths with `.` or `..` are refused here as on the Mac | ✅ `phone.rs` tests; ⏳ with a phone |
 | Do Not Disturb: the phone's switch under More; *Settings → Do Not Disturb follows my phone* (off by default) syncs both ways without echoes, through GNOME's banner switch, KDE Plasma's notification inhibition, or a Windows 11 Focus session | ✅ `dnd.rs` tests; ⏳ on GNOME, Plasma and Windows 11 |
+## Phone sound on a computer (`media.audio/1`)
+
+What an Android phone plays (music, video, games; never calls), heard on a paired computer. The
+computer asks over channel 0x06 (`core/src/audio.rs`); the phone needs **Sound** on for that
+computer (off by default, never turned on by "Turn on all sharing"), and Android shows its own
+capture prompt each session. The sound is 48 kHz stereo 16-bit PCM in 10 ms chunks (1.5 Mbit/s); the
+phone drops what has waited more than 200 ms, so it never drifts behind.
+
+| Item | Result |
+|---|---|
+| Core: Start/Started/Refused/Stop/Stopped, the audio record format, a time-bounded queue, one computer at a time, Sound turned off ends it | ✅ `core/src/audio.rs` tests, `cli/tests/phone_audio.rs` |
+| Android: AudioPlaybackCapture after the capture prompt (opened directly, or from a notification when Android doesn't let it open), in a mediaProjection foreground service with its own notification; stopping from Android's own controls tells the computer | ✅ unit tests; ⏳ on a phone |
+| Windows and Linux: **Play phone sound here** under More, and **Phone sound here** in the remote-phone viewer (Web Audio) | ✅ builds; ⏳ with a phone |
+| Mac: **Play Phone Sound** in the phone's menu (AVAudioEngine) | ✅ builds; ⏳ with a phone |
+| Not here: iPhone (iOS lets no app share other apps' sound); call audio (Android never shares calls this way: it needs Bluetooth hands-free, which the Mac trial and Phone Link use) | |
+## Sharing with anyone nearby (P13.3)
+
+For 10 minutes, off by default, a device takes files from devices it isn't paired with, and its
+person is asked about every offer before anything is saved (`core/src/drop.rs`).
+
+- **From Ferry**: the receiving device adds `r=1` to the pairing-mode mDNS record, so Ferry nearby
+  lists it; the sender dials it with ALPN `ferry/drop/1`. TLS encrypts it, but the key isn't
+  checked against the trust store (the sender is a stranger by design), and the connection is
+  capped like a pairing attempt. Nothing is paired by it.
+- **From a browser** (no app): a small page at `http://<device>:<port>/?k=<key>`, shown as a link
+  and a QR code. It sends files (each offer asked about, each accepted file uploaded once at
+  exactly its size) and downloads files shared by link. Every request needs the 128-bit key; the
+  page sends CSP, `nosniff` and `no-referrer`; chunked bodies are refused. It is plain HTTP on
+  the local network, which the window says.
+
+Received names are cleaned, never replace a file, and get the download mark (`ferry://device/anyone`).
+
+| Item | Result |
+|---|---|
+| Core: window, mDNS `r=1`, app offers, share page, link sharing, caps (2 offers waiting, 16 page connections, 1000 files, free space) | ✅ `core/src/drop.rs` tests, `cli/tests/share_nearby.rs` |
+| Windows and Linux: **Share with anyone nearby** (receive with QR code, share by link, send to someone nearby) | ✅ builds; ⏳ on devices |
+| Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** in the menu | ✅ builds; ⏳ on devices |
+| Android: **Share with anyone nearby** on the main screen; offers asked about in a notification | ✅ builds; ⏳ on devices |
+| Not here: iPhone and iPad (they can use the share page in Safari) | |
 
 ## Check for Updates
 

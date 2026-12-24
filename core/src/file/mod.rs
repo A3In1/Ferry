@@ -324,6 +324,28 @@ impl Receiver {
         *self.policy.mark.lock().unwrap() = f;
     }
 
+    /// Where received files go.
+    pub fn dest_dir(&self) -> &Path {
+        &self.dest_dir
+    }
+
+    /// P13.3: places a file received from a device that isn't paired (already written to `part`
+    /// in the destination folder): its name cleaned, never replacing a file, with the download
+    /// mark naming `origin`.
+    pub fn place_unpaired(&self, part: &Path, name: &str, origin: &str) -> Result<PathBuf> {
+        let path = place(part, &self.dest_dir, &sanitize::file_name(name), 0)?;
+        if let Some(mark) = self.policy.mark.lock().unwrap().clone() {
+            mark(
+                &path,
+                &manifest::DownloadOrigin {
+                    peer_id: origin.to_string(),
+                    origin: crate::proto::manifest::Origin::User,
+                },
+            );
+        }
+        Ok(path)
+    }
+
     /// Live transfers in both directions; pass to [`send_named`] so [`cancel`] finds sends too.
     pub fn cancels(&self) -> &Cancels {
         &self.cancels

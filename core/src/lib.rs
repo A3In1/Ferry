@@ -2,11 +2,13 @@
 
 #[cfg(not(target_os = "android"))]
 pub mod adb;
+pub mod audio;
 pub mod camera;
 pub mod capabilities;
 pub mod channel;
 pub mod codes;
 pub mod discovery;
+pub mod drop;
 pub mod file;
 pub mod fsp2;
 #[cfg(feature = "fuzzing")]

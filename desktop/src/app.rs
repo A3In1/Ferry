@@ -57,6 +57,8 @@ pub struct App {
     /// Desktop notifications showing a phone's notification, by (phone, key): the id to close
     /// it with when the phone removes it (Linux).
     shown: Mutex<HashMap<(String, String), u32>>,
+    /// Phones whose sound plays here.
+    sounds: tokio::sync::Mutex<HashMap<String, ferry_core::audio::AudioSession>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -1136,6 +1138,134 @@ async fn watch_dnd(app: Arc<App>) {
     }
 }
 
+// --- P13.3: sharing with anyone nearby ---
+
+/// Offers from devices that aren't paired: the window asks, every time.
+fn set_drop_handler(app: &Arc<App>, node: &Arc<Node>) {
+    let (a, e) = (app.clone(), app.clone());
+    node.set_drop_handler(
+        Arc::new(move |o: ferry_core::drop::DropOffer| {
+            let a = a.clone();
+            Box::pin(async move {
+                let (title, text) = logic::drop_question(&o);
+                a.ask(title, text, "Accept", "Decline").await
+            })
+        }),
+        Arc::new(move |ev| {
+            use ferry_core::drop::DropEvent;
+            match ev {
+                DropEvent::Saved { from, path } => {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    e.notify(&format!("Received from {from}"), &name);
+                    let _ = e.handle.emit(
+                        "drop-saved",
+                        serde_json::json!({ "from": from, "path": path, "name": name }),
+                    );
+                }
+                DropEvent::Failed { from, error } => {
+                    let _ = e.handle.emit(
+                        "notice",
+                        format!("A file from {from} didn't arrive: {error}"),
+                    );
+                }
+                DropEvent::Closed => {
+                    let _ = e.handle.emit("drop-window", serde_json::Value::Null);
+                }
+            }
+        }),
+    );
+}
+
+#[derive(Serialize)]
+pub struct DropView {
+    urls: Vec<String>,
+    until_unix_ms: u64,
+    shared: Vec<String>,
+    /// The first link's QR code (SVG), for a phone's camera.
+    qr: String,
+}
+
+fn drop_view(w: ferry_core::drop::DropWindow) -> DropView {
+    let qr = w
+        .urls
+        .first()
+        .map(|u| ticket_view(u).svg)
+        .unwrap_or_default();
+    DropView {
+        until_unix_ms: w.until_unix_ms,
+        shared: w.shared.into_iter().map(|f| f.name).collect(),
+        urls: w.urls,
+        qr,
+    }
+}
+
+/// Receive from anyone for 10 minutes (again = 10 more).
+#[tauri::command]
+async fn drop_open(app: State<'_, Arc<App>>) -> CmdResult<DropView> {
+    let w = app
+        .node()?
+        .open_drop()
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(drop_view(w))
+}
+
+#[tauri::command]
+fn drop_close(app: State<'_, Arc<App>>) -> CmdResult<()> {
+    app.node()?.close_drop();
+    Ok(())
+}
+
+#[tauri::command]
+fn drop_window(app: State<'_, Arc<App>>) -> CmdResult<Option<DropView>> {
+    Ok(app.node()?.drop_window().map(drop_view))
+}
+
+/// Shares files by link on the share page.
+#[tauri::command]
+async fn drop_share(app: State<'_, Arc<App>>, paths: Vec<PathBuf>) -> CmdResult<DropView> {
+    let w = app
+        .node()?
+        .share_files(&paths)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(drop_view(w))
+}
+
+/// Ferry devices nearby that receive from anyone now.
+#[tauri::command]
+fn drop_targets(app: State<'_, Arc<App>>) -> CmdResult<Vec<PairingDeviceView>> {
+    Ok(app
+        .node()?
+        .drop_targets()
+        .into_iter()
+        .map(|d| PairingDeviceView {
+            id: d.id,
+            name: d.name,
+            addrs: d.addrs.iter().map(ToString::to_string).collect(),
+        })
+        .collect())
+}
+
+/// Sends files to a device that isn't paired; its person says yes first.
+#[tauri::command]
+async fn drop_send(
+    app: State<'_, Arc<App>>,
+    id: String,
+    addrs: Vec<String>,
+    paths: Vec<PathBuf>,
+) -> CmdResult<Vec<String>> {
+    let addrs = addrs.iter().filter_map(|a| a.parse().ok()).collect();
+    app.node()?
+        .send_drop(&id, addrs, &paths)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 fn download_folder(s: &Settings) -> PathBuf {
     s.download_dir.clone().unwrap_or_else(|| {
         directories::UserDirs::new()
@@ -1202,6 +1332,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     }
     start_control(&app, &node);
     tauri::async_runtime::spawn(watch_dnd(app.clone()));
+    set_drop_handler(&app, &node);
     watch_network(node);
     Ok(())
 }
@@ -1641,6 +1772,48 @@ async fn camera_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
 }
 
 /// P9: where a computer sits beside this one ("" = nowhere).
+/// Plays a paired phone's sound here: audio records (core/src/audio.rs) go to the window, which
+/// plays them with Web Audio. Waits while the phone asks its person.
+#[tauri::command]
+async fn sound_start(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    audio: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    ended: tauri::ipc::Channel<String>,
+) -> CmdResult<()> {
+    let node = app.node()?;
+    if let Some(old) = app.sounds.lock().await.remove(&peer) {
+        old.stop().await;
+    }
+    let session = node
+        .open_audio(
+            &peer,
+            ferry_core::audio::AudioStart::default(),
+            move |r| {
+                let _ = audio.send(tauri::ipc::InvokeResponseBody::Raw(r.encode()));
+            },
+            move |why| {
+                let _ = ended.send(why);
+            },
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if let Some(old) = app.sounds.lock().await.insert(peer, session) {
+        old.stop().await;
+    }
+    Ok(())
+}
+
+/// Stops the phone's sound here (the phone stops capturing).
+#[tauri::command]
+async fn sound_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    let s = app.sounds.lock().await.remove(&peer);
+    if let Some(s) = s {
+        s.stop().await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
     let mut s = app.settings();
@@ -1970,6 +2143,7 @@ pub fn run() {
                 phones: Mutex::default(),
                 dnd: Mutex::default(),
                 shown: Mutex::default(),
+                sounds: Default::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -2097,6 +2271,14 @@ pub fn run() {
             dnd_mechanism,
             fs_list,
             fs_get,
+            sound_start,
+            sound_stop,
+            drop_open,
+            drop_close,
+            drop_window,
+            drop_share,
+            drop_targets,
+            drop_send,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");

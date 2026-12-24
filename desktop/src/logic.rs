@@ -409,6 +409,25 @@ pub fn reach_error(e: &anyhow::Error) -> String {
     }
 }
 
+/// P13.3: the question for an offer from a device that isn't paired.
+pub fn drop_question(o: &ferry_core::drop::DropOffer) -> (String, String) {
+    let what = match o.files.as_slice() {
+        [one] => format!("“{}” ({})", one.name, human_bytes(o.total)),
+        many => format!("{} files ({})", many.len(), human_bytes(o.total)),
+    };
+    let how = match o.via {
+        ferry_core::drop::Via::Browser => "from a web browser on your network",
+        ferry_core::drop::Via::App => "from Ferry on a device nearby that isn't paired",
+    };
+    (
+        format!("{} wants to send you {what}", o.from),
+        format!(
+            "It comes {how}. The name is what they typed, so only accept if you expect it. \
+             Files go to your Ferry downloads folder."
+        ),
+    )
+}
+
 pub fn reply_ok(body: &str) -> bool {
     !body.trim().is_empty() && body.len() <= 16 << 10
 }
@@ -684,6 +703,18 @@ mod tests {
         assert!(reply_ok("on my way"));
         assert!(reach_error(&anyhow::anyhow!("not a paired device: x")).contains("isn't paired"));
         assert!(reach_error(&anyhow::anyhow!("timed out")).contains("nearby"));
+        let offer = ferry_core::drop::DropOffer {
+            from: "Sam".into(),
+            via: ferry_core::drop::Via::Browser,
+            files: vec![ferry_core::drop::DropFile {
+                name: "a.jpg".into(),
+                size: 2_000_000,
+            }],
+            total: 2_000_000,
+        };
+        let (t, x) = drop_question(&offer);
+        assert_eq!(t, "Sam wants to send you “a.jpg” (2.0 MB)");
+        assert!(x.contains("web browser"));
         assert!(!reply_ok("  "));
         assert!(!reply_ok(&"x".repeat(17 << 10)));
     }
