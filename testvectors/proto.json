@@ -914,6 +914,41 @@
       "message": "Event"
     },
     {
+      "case": "unlock_enroll",
+      "hex": "f202060a0401010101",
+      "json": {
+        "unlockEnroll": {
+          "publicKey": "AQEBAQ=="
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "unlock_request",
+      "hex": "fa02190a0401010101120a6163636f756e74c2b7321883d095ffbc31",
+      "json": {
+        "unlockRequest": {
+          "account": "account·2",
+          "challenge": "AQEBAQ==",
+          "timeMs": "1700000000003"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "unlock_answer",
+      "hex": "8203190a040101010110011a0403030303220964657461696cc2b734",
+      "json": {
+        "unlockAnswer": {
+          "challenge": "AQEBAQ==",
+          "detail": "detail·4",
+          "ok": true,
+          "signature": "AwMDAw=="
+        }
+      },
+      "message": "Event"
+    },
+    {
       "hex": "0a076e616d65c2b7311082a094a58d1d1883d095ffbc312209666f6c646572c2b734",
       "json": {
         "folder": "folder·4",
@@ -1526,6 +1561,32 @@
         "limit": -1
       },
       "message": "SmsThreadsRequest"
+    },
+    {
+      "hex": "0a040101010110011a0403030303220964657461696cc2b734",
+      "json": {
+        "challenge": "AQEBAQ==",
+        "detail": "detail·4",
+        "ok": true,
+        "signature": "AwMDAw=="
+      },
+      "message": "UnlockAnswer"
+    },
+    {
+      "hex": "0a0401010101",
+      "json": {
+        "publicKey": "AQEBAQ=="
+      },
+      "message": "UnlockEnroll"
+    },
+    {
+      "hex": "0a0401010101120a6163636f756e74c2b7321883d095ffbc31",
+      "json": {
+        "account": "account·2",
+        "challenge": "AQEBAQ==",
+        "timeMs": "1700000000003"
+      },
+      "message": "UnlockRequest"
     },
     {
       "hex": "",

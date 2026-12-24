@@ -12,7 +12,7 @@ use ferry_core::node::{LocalLink, Node, NodeConfig, Notice};
 use ferry_core::proto::{
     CallCommand, CaptureRequest, Dnd, Event, FsGet, FsListRequest, HotspotRequest, Link,
     MediaCommand, NotificationAction, PhoneLinkState, PhotoGet, PhotoListRequest, Ring,
-    SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest, call, call_command,
+    SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest, UnlockRequest, call, call_command,
     capture_request, event::Kind,
 };
 use serde::Serialize;
@@ -72,6 +72,12 @@ pub struct App {
     started: std::time::Instant,
     /// Photos and scans asked of a phone and not here yet: (file name, request id, asked at).
     captures: Mutex<Vec<(String, String, std::time::Instant)>>,
+    /// Unlocking with the phone (spec 12): the enrolled phone, its rules, and the lock screen
+    /// waiting for the phone's answer to a challenge.
+    unlock_phone: Mutex<Option<crate::unlock::Enrolled>>,
+    unlock_gate: Mutex<Option<ferry_core::unlock::Gate>>,
+    #[allow(clippy::type_complexity)]
+    unlock_wait: Mutex<Option<(Vec<u8>, oneshot::Sender<(bool, Vec<u8>, String)>)>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -330,6 +336,23 @@ impl App {
         }
         match ev.kind {
             Some(Kind::HotspotDetails(h)) => self.hotspot_details(peer, h.ssid, h.password),
+            Some(Kind::UnlockEnroll(e)) => self.unlock_enroll(peer, e.public_key),
+            Some(Kind::UnlockAnswer(a)) => {
+                let phone = self
+                    .unlock_phone
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|e| e.phone.clone());
+                if phone.as_deref() == Some(peer.as_str()) {
+                    let mut w = self.unlock_wait.lock().unwrap();
+                    if w.as_ref().is_some_and(|(c, _)| *c == a.challenge)
+                        && let Some((_, tx)) = w.take()
+                    {
+                        let _ = tx.send((a.ok, a.signature, a.detail));
+                    }
+                }
+            }
             Some(Kind::PhotoList(l)) => {
                 let l = ferry_core::photos::clean_list(l);
                 let photos: Vec<_> = l.photos.iter().map(logic::photo_view).collect();
@@ -739,6 +762,154 @@ impl App {
                 &format!("{phone} shared its hotspot"),
                 "Choose Use phone hotspot under the phone in Ferry when there's no internet here.",
             );
+        }
+    }
+
+    /// Unlocking with the phone: a phone offers (or withdraws) its unlock key. Kept only after
+    /// the person checks the same code on both screens, and only while the switch is on here.
+    fn unlock_enroll(self: &Arc<Self>, peer: String, key: Vec<u8>) {
+        let Ok(node) = self.node() else { return };
+        if node
+            .peer_session(&peer)
+            .is_none_or(|s| s.platform != "android")
+        {
+            return;
+        }
+        let phone = (node.peers().into_iter())
+            .find(|p| p.id == peer)
+            .map(|p| p.name)
+            .unwrap_or_else(|| "Your phone".into());
+        if key.is_empty() {
+            let was = self
+                .unlock_phone
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|e| e.phone == peer);
+            if was {
+                self.set_unlock_phone(None);
+                self.notify(
+                    &format!("{phone} no longer unlocks this computer"),
+                    "It was turned off on the phone.",
+                );
+            }
+            return;
+        }
+        if !cfg!(target_os = "linux") {
+            return self.notify(
+                "Unlocking with the phone isn't available here",
+                "For now it works on Linux lock screens.",
+            );
+        }
+        if !self.settings().unlock {
+            return self.notify(
+                &format!("{phone} offered to unlock this computer"),
+                "Turn on Unlock with my phone in Ferry's settings here first, then turn it on again on the phone.",
+            );
+        }
+        if ferry_core::unlock::p256_point(&key).is_none() {
+            return;
+        }
+        let same = (self.unlock_phone.lock().unwrap().as_ref())
+            .is_some_and(|e| e.phone == peer && e.key == key);
+        if same {
+            return; // offered again on reconnecting: already kept
+        }
+        let code = ferry_core::unlock::code(&key);
+        let app = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let yes = app
+                .ask(
+                    format!("Let {phone} unlock this computer?"),
+                    format!(
+                        "Check that {phone} shows the code {code}. Each time, the phone asks for its own fingerprint, \
+                         face or screen lock first. Your password always works too."
+                    ),
+                    "Codes match",
+                    "Doesn't match",
+                )
+                .await;
+            if yes {
+                app.set_unlock_phone(Some(crate::unlock::Enrolled { phone: peer, key }));
+                app.notify(
+                    &format!("{phone} can unlock this computer"),
+                    "Add Ferry to your lock screen as Ferry's settings show, if you haven't yet.",
+                );
+            }
+        });
+    }
+
+    /// Keeps (or forgets) the enrolled phone in the key store and resets the rules.
+    fn set_unlock_phone(&self, e: Option<crate::unlock::Enrolled>) {
+        let node_id = self.node().map(|n| n.device_id()).unwrap_or_default();
+        // the session started when the app did (the person had just signed in)
+        *self.unlock_gate.lock().unwrap() = e
+            .as_ref()
+            .map(|e| ferry_core::unlock::Gate::new(&node_id, &e.phone, e.key.clone(), 0));
+        *self.unlock_phone.lock().unwrap() = e.clone();
+        if let Some(store) = self.keys.get().cloned().flatten() {
+            std::thread::spawn(move || {
+                if let Err(err) = crate::unlock::save(store.as_ref(), e.as_ref()) {
+                    tracing::warn!("unlock key: {err:#}");
+                }
+            });
+        }
+    }
+
+    /// The lock screen asks: challenge the phone and wait for its signed answer (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    async fn try_unlock(self: &Arc<Self>, account: String) -> Result<(), String> {
+        use ferry_core::unlock::Refusal;
+        if !self.settings().unlock {
+            return Err("Unlocking with the phone is off in Ferry.".into());
+        }
+        let node = self.node()?;
+        let phone = (self.unlock_phone.lock().unwrap().as_ref())
+            .map(|e| e.phone.clone())
+            .ok_or_else(|| Refusal::NotEnrolled.text())?;
+        let now = || self.started.elapsed().as_millis() as u64;
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let req = {
+            let mut g = self.unlock_gate.lock().unwrap();
+            let g = g.as_mut().ok_or_else(|| Refusal::NotEnrolled.text())?;
+            g.start(&account, node.nearby(&phone), now(), wall)
+                .map_err(|r| r.text())?
+        };
+        let (tx, rx) = oneshot::channel();
+        *self.unlock_wait.lock().unwrap() = Some((req.challenge.clone(), tx));
+        let ev = Event {
+            kind: Some(Kind::UnlockRequest(UnlockRequest {
+                challenge: req.challenge.clone(),
+                account: req.account,
+                time_ms: req.time_ms,
+            })),
+        };
+        let cancel = || {
+            *self.unlock_wait.lock().unwrap() = None;
+            if let Some(g) = self.unlock_gate.lock().unwrap().as_mut() {
+                g.cancel();
+            }
+        };
+        if node.send_event(&phone, &ev).await.is_err() {
+            cancel();
+            return Err("The phone didn't get the question.".into());
+        }
+        match tokio::time::timeout(Duration::from_secs(24), rx).await {
+            Ok(Ok((ok, sig, detail))) => {
+                let nearby = node.nearby(&phone);
+                let mut g = self.unlock_gate.lock().unwrap();
+                let g = g.as_mut().ok_or_else(|| Refusal::NotEnrolled.text())?;
+                let r = g.finish(&req.challenge, ok, &sig, &detail, nearby, now());
+                tracing::info!(unlocked = r.is_ok(), "unlock with the phone");
+                r.map_err(|r| r.text())
+            }
+            _ => {
+                cancel();
+                Err("The phone didn't answer.".into())
+            }
         }
     }
 
@@ -1551,6 +1722,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     tauri::async_runtime::spawn(watch_dnd(app.clone()));
     set_drop_handler(&app, &node);
     watch_hotspot(app.clone(), node.clone());
+    start_unlock(&app, &node).await;
     watch_network(node);
     Ok(())
 }
@@ -2326,6 +2498,59 @@ async fn capture(
     })
 }
 
+/// Unlocking with the phone: loads the enrolled phone and, on Linux, listens for the lock screen.
+async fn start_unlock(app: &Arc<App>, node: &Arc<Node>) {
+    if let Some(store) = app.keys.get().cloned().flatten() {
+        let e = tokio::task::spawn_blocking(move || crate::unlock::load(store.as_ref()))
+            .await
+            .ok()
+            .flatten();
+        if let Some(e) = e {
+            let id = node.device_id();
+            *app.unlock_gate.lock().unwrap() = Some(ferry_core::unlock::Gate::new(
+                &id,
+                &e.phone,
+                e.key.clone(),
+                0,
+            ));
+            *app.unlock_phone.lock().unwrap() = Some(e);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let a = app.clone();
+        let try_unlock: crate::unlock::socket::TryFn = Arc::new(move |account| {
+            let a = a.clone();
+            Box::pin(async move { a.try_unlock(account).await })
+        });
+        tauri::async_runtime::spawn(crate::unlock::socket::serve(try_unlock));
+    }
+}
+
+/// Unlocking with the phone, for the settings: (available here, the phone's name, its code).
+#[tauri::command]
+fn unlock_state(app: State<'_, Arc<App>>) -> (bool, Option<String>, Option<String>) {
+    let e = app.unlock_phone.lock().unwrap().clone();
+    let name = e.as_ref().map(|e| {
+        (app.node
+            .get()
+            .map(|n| n.peers())
+            .unwrap_or_default()
+            .into_iter())
+        .find(|p| p.id == e.phone)
+        .map(|p| p.name)
+        .unwrap_or_else(|| "A phone".into())
+    });
+    let code = e.map(|e| ferry_core::unlock::code(&e.key));
+    (cfg!(target_os = "linux"), name, code)
+}
+
+/// Unlocking with the phone: stop using the enrolled phone.
+#[tauri::command]
+fn unlock_forget(app: State<'_, Arc<App>>) {
+    app.set_unlock_phone(None);
+}
+
 /// Calls `network_changed` when this computer's addresses change (T6), checked every 5 s.
 fn watch_network(node: Arc<Node>) {
     tauri::async_runtime::spawn(async move {
@@ -2592,6 +2817,9 @@ pub fn run() {
                 hotspot_busy: Arc::default(),
                 started: std::time::Instant::now(),
                 captures: Mutex::default(),
+                unlock_phone: Mutex::default(),
+                unlock_gate: Mutex::default(),
+                unlock_wait: Mutex::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -2675,6 +2903,8 @@ pub fn run() {
             open_update,
             device_name,
             peers,
+            unlock_state,
+            unlock_forget,
             use_hotspot,
             leave_hotspot,
             hotspot_state,

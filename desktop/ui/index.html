@@ -168,6 +168,11 @@
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
     <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
     <label><input type="checkbox" id="setHotspot"> When the internet drops, ask my phone to turn on its hotspot and join it</label>
+    <div id="unlockBox" hidden>
+      <label><input type="checkbox" id="setUnlock"> Unlock this computer's lock screen with my phone</label>
+      <p id="unlockState" class="muted"></p>
+      <button id="unlockForget" class="quiet" type="button" hidden>Stop unlocking with this phone</button>
+    </div>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
     <h3>Commands your phone can run</h3>

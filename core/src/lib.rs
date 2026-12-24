@@ -29,6 +29,7 @@ pub mod sanitize;
 pub mod services;
 pub mod trust;
 pub mod tunnel;
+pub mod unlock;
 pub mod upgrade;
 pub mod usb;
 #[cfg(test)]

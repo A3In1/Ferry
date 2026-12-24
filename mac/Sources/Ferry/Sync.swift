@@ -88,7 +88,8 @@ extension AppModel {
             runPhoneCommand(id, from: peer)
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
              .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport, .commandList, .commandResult,
-             .hotspotRequest, .photoListRequest, .photoGet, .captureRequest:
+             .hotspotRequest, .photoListRequest, .photoGet, .captureRequest,
+             .unlockEnroll, .unlockRequest, .unlockAnswer: // unlocking: Linux lock screens only for now
             break // computer → phone, or phone → phone
         }
     }

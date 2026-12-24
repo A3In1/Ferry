@@ -146,6 +146,8 @@ pub struct Settings {
     /// Instant hotspot: when the internet drops, ask the phone that shared its hotspot to turn
     /// it on, and join it. Off until the person turns it on.
     pub instant_hotspot: bool,
+    /// Unlocking this computer's lock screen with the phone (Linux). Off until turned on.
+    pub unlock: bool,
     /// Links sent from a phone open in the browser.
     pub open_links: bool,
     /// Devices whose direct Wi-Fi link may start without asking ("Always for this device").
@@ -217,6 +219,7 @@ impl Default for Settings {
             clipboard_sync: true,
             phone_notifications: !cfg!(windows),
             instant_hotspot: false,
+            unlock: false,
             open_links: true,
             direct_always: Vec::new(),
             phone_link: HashMap::new(),

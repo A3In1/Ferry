@@ -1,0 +1,20 @@
+[package]
+name = "pam-ferry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# pam_ferry.so: lets a Linux lock screen ask Ferry whether the person confirmed on their phone.
+[lib]
+name = "pam_ferry"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
