@@ -313,6 +313,9 @@ pub struct Node {
     /// P11: the phone's camera settings, and the desktop's open camera sessions.
     camera: crate::camera::SharedCamera,
     camera_sinks: crate::camera::Sinks,
+    /// Phone audio: the phone's sound settings, and the computer's open sound sessions.
+    audio: crate::audio::SharedAudio,
+    audio_sinks: crate::audio::Sinks,
     /// P12: new-phone ledgers (`<data dir>/migrate`).
     migrate_dir: PathBuf,
     /// P13.1: the user's own relay, when set.
@@ -453,6 +456,13 @@ impl Node {
             node: camera_node.clone(),
             sinks: camera_sinks.clone(),
         }));
+        let audio = crate::audio::SharedAudio::default();
+        let audio_sinks = crate::audio::Sinks::default();
+        services.register(Arc::new(crate::audio::AudioService {
+            config: audio.clone(),
+            node: camera_node.clone(),
+            sinks: audio_sinks.clone(),
+        }));
         let mut device = cfg.device;
         if device.platform.is_empty() {
             device.platform = capabilities::this_platform().into();
@@ -487,6 +497,8 @@ impl Node {
                 tunnel,
                 camera,
                 camera_sinks,
+                audio,
+                audio_sinks,
                 migrate_dir,
                 relay_url,
                 services,
@@ -1390,6 +1402,39 @@ impl Node {
         crate::camera::CameraSession::open(
             self,
             self.camera_sinks.clone(),
+            peer_id,
+            req,
+            on_record,
+            on_end,
+        )
+        .await
+    }
+
+    /// Phone: the app's sound capture (`None` = none; a running session ends).
+    pub fn set_audio_source(&self, source: Option<Arc<dyn crate::audio::AudioSource>>) {
+        self.audio.lock().unwrap().source = source;
+        crate::audio::enforce(&self.audio);
+    }
+
+    /// Phone: the computers with Sound turned on (off by default); a running session for a
+    /// computer that was removed ends.
+    pub fn set_audio_peers(&self, peers: impl IntoIterator<Item = String>) {
+        self.audio.lock().unwrap().allowed = peers.into_iter().collect();
+        crate::audio::enforce(&self.audio);
+    }
+
+    /// Computer: play a paired phone's sound here. Records arrive in `on_record` (from the
+    /// network task: hand them off quickly); `on_end` gets the phone's reason if it ends there.
+    pub async fn open_audio(
+        self: &Arc<Self>,
+        peer_id: &str,
+        req: crate::audio::AudioStart,
+        on_record: impl FnMut(crate::audio::Record) + Send + 'static,
+        on_end: impl FnOnce(String) + Send + 'static,
+    ) -> Result<crate::audio::AudioSession> {
+        crate::audio::AudioSession::open(
+            self,
+            self.audio_sinks.clone(),
             peer_id,
             req,
             on_record,

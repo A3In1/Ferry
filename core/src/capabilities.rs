@@ -22,6 +22,8 @@ pub const PHONELINK: &str = "phonelink/1";
 pub const SCREEN_FSP2: &str = "screen.fsp2/1";
 /// Later phases; listed so the table and tests know their names. Not spoken by this build.
 pub const MEDIA_CAMERA: &str = "media.camera/1";
+/// Phone audio played on a computer (PCM over channel 0x06).
+pub const MEDIA_AUDIO: &str = "media.audio/1";
 pub const MIGRATE: &str = "migrate/1";
 
 /// Features this build speaks, advertised in every Hello.
@@ -33,6 +35,7 @@ pub const SUPPORTED: &[&str] = &[
     PHONELINK,
     SCREEN_FSP2,
     MEDIA_CAMERA,
+    MEDIA_AUDIO,
     MIGRATE,
 ];
 
@@ -157,6 +160,14 @@ const ROWS: &[Row] = &[
         needs: &[MEDIA_CAMERA],
         pair_ok: |a, b| (is_phone(a) && is_computer(b)) || (is_phone(b) && is_computer(a)),
         pair_reason: "needs a phone with a computer",
+    },
+    Row {
+        id: "phone_audio",
+        label: "Phone sound on a computer",
+        needs: &[MEDIA_AUDIO],
+        // Android shares other apps' sound (AudioPlaybackCapture); iOS lets no app do that
+        pair_ok: |a, b| (a == "android" && is_computer(b)) || (b == "android" && is_computer(a)),
+        pair_reason: "needs an Android phone with a computer",
     },
     Row {
         id: "new_phone",

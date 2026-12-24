@@ -132,7 +132,21 @@ $('home').onclick = () => input({ kind: 'button', button: 1 });
 $('recents').onclick = () => input({ kind: 'button', button: 2 });
 $('power').onclick = () => input({ kind: 'button', button: 3 });
 $('screenOff').onchange = () => input({ kind: 'screen', on: !$('screenOff').checked });
+$('sound').onchange = async () => {
+  const box = $('sound');
+  if (!box.checked) return FerrySound.stop(peer);
+  say('Allow it on the phone: Android asks before sharing its sound.');
+  try {
+    await FerrySound.start(peer, (why) => { box.checked = false; say(why); });
+    say('');
+  } catch (e) {
+    box.checked = false;
+    say(String(e));
+  }
+};
 $('end').onclick = async () => {
+  $('sound').checked = false;
+  await FerrySound.stop(peer);
   await invoke('remote_stop', { peer });
   say('Session ended. Wireless debugging is off on the phone.');
 };

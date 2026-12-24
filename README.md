@@ -371,6 +371,21 @@ They use the existing events, so the Android app needs no change.
 | Battery in the device row; what the phone plays, with previous, play/pause and next | ✅ `phone.rs` tests; ⏳ with a phone |
 | Phone files: **Files** under More lists the phone's shared storage (Files must be on for this computer in Ferry on the phone), downloads picked files and folders, uploads to Download/Ferry; paths with `.` or `..` are refused here as on the Mac | ✅ `phone.rs` tests; ⏳ with a phone |
 | Do Not Disturb: the phone's switch under More; *Settings → Do Not Disturb follows my phone* (off by default) syncs both ways without echoes, through GNOME's banner switch, KDE Plasma's notification inhibition, or a Windows 11 Focus session | ✅ `dnd.rs` tests; ⏳ on GNOME, Plasma and Windows 11 |
+## Phone sound on a computer (`media.audio/1`)
+
+What an Android phone plays (music, video, games; never calls), heard on a paired computer. The
+computer asks over channel 0x06 (`core/src/audio.rs`); the phone needs **Sound** on for that
+computer (off by default, never turned on by "Turn on all sharing"), and Android shows its own
+capture prompt each session. The sound is 48 kHz stereo 16-bit PCM in 10 ms chunks (1.5 Mbit/s); the
+phone drops what has waited more than 200 ms, so it never drifts behind.
+
+| Item | Result |
+|---|---|
+| Core: Start/Started/Refused/Stop/Stopped, the audio record format, a time-bounded queue, one computer at a time, Sound turned off ends it | ✅ `core/src/audio.rs` tests, `cli/tests/phone_audio.rs` |
+| Android: AudioPlaybackCapture after the capture prompt (opened directly, or from a notification when Android doesn't let it open), in a mediaProjection foreground service with its own notification; stopping from Android's own controls tells the computer | ✅ unit tests; ⏳ on a phone |
+| Windows and Linux: **Play phone sound here** under More, and **Phone sound here** in the remote-phone viewer (Web Audio) | ✅ builds; ⏳ with a phone |
+| Mac: **Play Phone Sound** in the phone's menu (AVAudioEngine) | ✅ builds; ⏳ with a phone |
+| Not here: iPhone (iOS lets no app share other apps' sound); call audio (Android never shares calls this way: it needs Bluetooth hands-free, which the Mac trial and Phone Link use) | |
 
 ## Check for Updates
 

@@ -708,6 +708,96 @@ impl CameraSession {
     }
 }
 
+/// Phone audio, phone side: the app's capture (Android: AudioPlaybackCapture after the person
+/// allows it). Called off the network task; it may wait for the person's answer.
+#[uniffi::export(foreign)]
+pub trait FfiAudioSource: Send + Sync {
+    /// Start capturing and push into `feed`. Return "" when started, else the reason shown on
+    /// the computer.
+    fn start(
+        &self,
+        peer_id: String,
+        sample_rate: u32,
+        channels: u8,
+        feed: Arc<AudioFeed>,
+    ) -> String;
+    fn stop(&self);
+}
+
+struct AudioSourceAdapter(Arc<dyn FfiAudioSource>);
+
+impl ferry_core::audio::AudioSource for AudioSourceAdapter {
+    fn start(
+        &self,
+        peer: &str,
+        req: &ferry_core::audio::AudioStart,
+        feed: Arc<ferry_core::audio::AudioFeed>,
+    ) -> std::result::Result<(), String> {
+        let why = self.0.start(
+            peer.to_string(),
+            req.sample_rate,
+            req.channels,
+            Arc::new(AudioFeed(feed)),
+        );
+        if why.is_empty() { Ok(()) } else { Err(why) }
+    }
+    fn stop(&self) {
+        self.0.stop()
+    }
+}
+
+/// Phone audio, phone side: where captured samples go. Each call returns false once the
+/// session has ended: stop capturing.
+#[derive(uniffi::Object)]
+pub struct AudioFeed(Arc<ferry_core::audio::AudioFeed>);
+
+#[uniffi::export]
+impl AudioFeed {
+    /// Signed 16-bit little-endian PCM, interleaved; before the first chunk and on a change.
+    pub fn format(&self, sample_rate: u32, channels: u8) -> bool {
+        self.0.format(ferry_core::audio::Format {
+            sample_rate,
+            channels,
+            encoding: ferry_core::audio::PCM_S16LE,
+        })
+    }
+
+    pub fn chunk(&self, pts_us: u64, data: Vec<u8>) -> bool {
+        self.0.chunk(ferry_core::audio::Chunk { pts_us, data })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    /// The app stopped on its own (the person ended sharing): the computer is told. (Not
+    /// `close`: generated Kotlin objects already have that, for freeing them.)
+    pub fn finish(&self) {
+        self.0.close()
+    }
+}
+
+/// Phone audio, computer side: the phone's sound, record by record, and why it ended.
+#[uniffi::export(foreign)]
+pub trait FfiAudioSink: Send + Sync {
+    /// Signed 16-bit little-endian PCM, interleaved.
+    fn on_format(&self, sample_rate: u32, channels: u8);
+    fn on_chunk(&self, pts_us: u64, data: Vec<u8>);
+    /// The phone ended it; not called after `stop`.
+    fn on_end(&self, reason: String);
+}
+
+/// Phone audio, computer side: the phone's sound playing here.
+#[derive(uniffi::Object)]
+pub struct AudioSession(ferry_core::audio::AudioSession);
+
+#[uniffi::export(async_runtime = "tokio")]
+impl AudioSession {
+    pub async fn stop(&self) {
+        self.0.stop().await
+    }
+}
+
 /// P10: the remote-phone video, record by record (core/src/media.rs).
 #[uniffi::export(foreign)]
 pub trait FfiRemoteVideo: Send + Sync {
@@ -2428,6 +2518,44 @@ impl FerryNode {
                 .collect(),
             bytes: r.bytes,
         })
+    }
+
+    /// Phone audio, phone side: the app's capture; `None` ends a running session.
+    pub fn set_audio_source(&self, source: Option<Arc<dyn FfiAudioSource>>) {
+        self.node.set_audio_source(
+            source.map(|s| {
+                Arc::new(AudioSourceAdapter(s)) as Arc<dyn ferry_core::audio::AudioSource>
+            }),
+        );
+    }
+
+    /// Phone audio, phone side: the computers with Sound turned on (off by default).
+    pub fn set_audio_peers(&self, peer_ids: Vec<String>) {
+        self.node.set_audio_peers(peer_ids);
+    }
+
+    /// Phone audio, computer side: play a paired phone's sound here (48 kHz stereo asked; the
+    /// first `on_format` says what comes). Waits while the phone asks its person.
+    pub async fn open_audio(
+        &self,
+        peer_id: String,
+        sink: Arc<dyn FfiAudioSink>,
+    ) -> Result<Arc<AudioSession>> {
+        use ferry_core::audio::Record;
+        let samples = sink.clone();
+        let s = self
+            .node
+            .open_audio(
+                &peer_id,
+                ferry_core::audio::AudioStart::default(),
+                move |r| match r {
+                    Record::Format(f) => samples.on_format(f.sample_rate, f.channels),
+                    Record::Chunk(c) => samples.on_chunk(c.pts_us, c.data),
+                },
+                move |why| sink.on_end(why),
+            )
+            .await?;
+        Ok(Arc::new(AudioSession(s)))
     }
 
     /// P11, phone: the computers with Camera turned on (off by default).

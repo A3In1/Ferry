@@ -297,7 +297,7 @@ class MainActivity : ComponentActivity() {
 
     private fun turnOnAll() {
         allQueue.clear()
-        allQueue.addAll(Grant.entries.filter { it !in Grants && it != Grant.REMOTE && it != Grant.CAMERA }) // remote phone and camera are never bulk-enabled (S7)
+        allQueue.addAll(Grant.entries.filter { it !in Grants && it != Grant.REMOTE && it != Grant.CAMERA && it != Grant.SOUND }) // remote phone, camera and sound are never bulk-enabled (S7)
         nextOfAll()
     }
 
@@ -492,7 +492,7 @@ private fun Home(ui: HomeUi) {
 
             // Up here, not below every switch.
             if (peers.isNotEmpty() || on.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = ui.onAllOn, enabled = (Grant.entries - Grant.REMOTE - Grant.CAMERA).any { it !in on }) { Text("Turn on all sharing") }
+                TextButton(onClick = ui.onAllOn, enabled = (Grant.entries - Grant.REMOTE - Grant.CAMERA - Grant.SOUND).any { it !in on }) { Text("Turn on all sharing") }
                 TextButton(onClick = { Grants.allOff(ctx) }, enabled = on.isNotEmpty()) { Text("Turn off all sharing") }
             }
 

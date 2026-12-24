@@ -40,6 +40,11 @@ enum class Grant(val key: String, val label: String, val short: String, val why:
         "camera", "Camera", "Camera", "Use this phone as a camera on your computers, for video calls",
         listOf(Manifest.permission.CAMERA),
     ),
+    /** Phone audio: Android asks again each session (its capture prompt); calls are never shared. */
+    SOUND(
+        "sound", "Sound", "Sound", "Play this phone's music and video sound on your computers. Android asks each time",
+        listOf(Manifest.permission.RECORD_AUDIO),
+    ),
 }
 
 // shortcut: grants are global, not per Mac, and don't expire after 30 days unused; make them
@@ -75,6 +80,7 @@ object Grants {
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
             Grant.CAMERA -> PhoneCamera.apply(ctx)
+            Grant.SOUND -> PhoneAudio.apply(ctx)
             else -> {}
         }
     }
@@ -93,6 +99,7 @@ object Grants {
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
             Grant.CAMERA -> PhoneCamera.apply(ctx)
+            Grant.SOUND -> PhoneAudio.apply(ctx)
             Grant.FILES -> FilesPeers.replace(emptyList())
             else -> {}
         }

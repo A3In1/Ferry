@@ -119,6 +119,21 @@ async function refreshPeers(force = false) {
           await call('ring', { peer: p.id, start: false });
         }
       }, 'Find my phone: ring it at full volume'));
+      // the phone's music and video sound, played here (Android asks on the phone first)
+      const on = FerrySound.isPlaying(p.id);
+      const sound = action(p, 'sound', on ? 'Stop phone sound' : 'Play phone sound here', async () => {
+        if (FerrySound.isPlaying(p.id)) { await FerrySound.stop(p.id); refreshPeers(true); return; }
+        notice(`Allow it on ${p.name}: Android asks before sharing its sound.`, 60000);
+        try {
+          await FerrySound.start(p.id, (why) => { notice(why); refreshPeers(true); });
+          notice(`Playing ${p.name}'s sound here`);
+        } catch (e) {
+          notice(String(e), 20000);
+        }
+        refreshPeers(true);
+      }, 'Turn on Sound for this computer in Ferry on the phone first');
+      sound.setAttribute('aria-pressed', String(on));
+      acts.append(sound);
       acts.append(action(p, 'remote', 'Use phone', () => call('open_remote', { peer: p.id }),
         'Show and use this phone here (developer mode: wireless debugging on, Remote phone on in Ferry on the phone)'));
     }

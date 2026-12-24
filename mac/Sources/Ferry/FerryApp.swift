@@ -165,6 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                     + "and Remote phone turned on in Ferry there."),
             ClosureItem("Use as Camera…") { [weak self] in self?.model.openPhoneCamera(peer) }.symbol("camera")
                 .tip("Show \(peer.name)'s camera here. Turn on Camera in Ferry on the phone first."),
+            ClosureItem(model.phoneSounds[peer.id] == nil ? "Play Phone Sound" : "Stop Phone Sound") { [weak self] in
+                self?.model.togglePhoneSound(peer)
+            }.symbol("speaker.wave.2")
+                .tip("Play \(peer.name)'s music and video sound on this Mac. Turn on Sound in Ferry on the phone first; Android asks there."),
             .separator(),
             ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane")
                 .tip("You can also drop files on the Ferry icon in the menu bar"),

@@ -19,10 +19,12 @@
     <button id="recents" class="quiet" title="Recent apps">Recents</button>
     <button id="power" class="quiet" title="Power button">Power</button>
     <label><input type="checkbox" id="screenOff"> Phone screen off</label>
+    <label title="Android asks on the phone first; turn on Sound for this computer in Ferry on the phone"><input type="checkbox" id="sound"> Phone sound here</label>
     <button id="end">End session</button>
   </div>
   <p id="say" class="muted">Confirm it's you on this computer to start.</p>
   <div id="stage"><canvas id="screen" tabindex="0" width="360" height="780"></canvas></div>
+  <script src="sound.js"></script>
   <script src="remote.js"></script>
 </body>
 </html>

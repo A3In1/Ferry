@@ -64,6 +64,8 @@ final class AppModel {
     /// P10: remote-phone windows by phone.
     var remoteWindows: [String: RemotePhoneWindow] = [:]
     var cameraWindows: [String: PhoneCameraWindow] = [:]
+    /// Phones whose sound plays on this Mac (PhoneSound.swift).
+    var phoneSounds: [String: PhoneSound] = [:]
     // Phase 5 (Messages.swift), by peer id: texts and calls, open Messages windows, who an active call is with.
     var phoneTexts: [String: PhoneTexts] = [:]
     var messageWindows: [String: MessagesWindow] = [:]

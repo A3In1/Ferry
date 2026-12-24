@@ -88,6 +88,7 @@ object Ferry {
         // P10: newly paired computers get Remote phone only while it is on
         if (Grant.REMOTE in Grants) node.value?.setRemotePhonePeers(peers.value.map { it.id })
         if (Grant.CAMERA in Grants) node.value?.setCameraPeers(peers.value.map { it.id })
+        if (Grant.SOUND in Grants) node.value?.setAudioPeers(peers.value.map { it.id })
     }
 
     fun put(id: String, text: String, progress: Float? = null) = recent.update { list ->
