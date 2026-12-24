@@ -509,6 +509,64 @@ listen('control-using', (e) => {
 });
 $('controlledStop').onclick = () => invoke('stop_remote_input');
 
+// --- sharing with anyone nearby (P13.3) ---
+let dropTimer = null;
+function drawDrop(w) {
+  clearInterval(dropTimer);
+  show($('dropBox'), !!w);
+  $('dropOpen').textContent = w ? 'Receive for 10 more minutes' : 'Receive from anyone for 10 minutes';
+  if (!w) return;
+  $('dropQr').innerHTML = w.qr;
+  $('dropLinks').replaceChildren(...w.urls.map((u) => el('li', {}, el('span', { className: 'grow', textContent: u }))));
+  show($('dropSharedBox'), w.shared.length > 0);
+  $('dropShared').replaceChildren(...w.shared.map((n) => el('li', { textContent: n })));
+  const tick = () => {
+    const left = Math.max(0, Math.round((w.until_unix_ms - Date.now()) / 60000));
+    $('dropUntil').textContent = left > 0 ? `Receiving from anyone for ${left} more minute${left === 1 ? '' : 's'}.` : 'Closing…';
+  };
+  tick();
+  dropTimer = setInterval(tick, 15000);
+}
+$('dropOpen').onclick = async () => drawDrop(await call('drop_open'));
+$('dropClose').onclick = async () => { await call('drop_close'); drawDrop(null); };
+$('dropShare').onclick = async () => {
+  const picked = await open({ multiple: true, directory: false });
+  if (!picked) return;
+  drawDrop(await call('drop_share', { paths: Array.isArray(picked) ? picked : [picked] }));
+  notice('Anyone with the link can download these until the window closes.');
+};
+listen('drop-window', async () => drawDrop(await invoke('drop_window').catch(() => null)));
+listen('drop-saved', (e) => notice(`Received ${e.payload.name} from ${e.payload.from}`));
+
+let dropScan = null;
+let lastTargets = '';
+$('dropSend').onclick = () => {
+  show($('dropSendBox'), true);
+  lastTargets = '';
+  const tick = async () => {
+    const list = await invoke('drop_targets').catch(() => []);
+    const snapshot = JSON.stringify(list);
+    if (snapshot === lastTargets) return;
+    lastTargets = snapshot;
+    show($('noDropTargets'), list.length === 0);
+    $('dropTargets').replaceChildren(...list.map((d) => {
+      const b = el('button', { type: 'button', className: 'pick', textContent: `Send to ${d.name}…` });
+      b.onclick = async () => {
+        const picked = await open({ multiple: true, directory: false });
+        if (!picked) return;
+        notice(`Waiting for ${d.name} to accept…`, 130000);
+        const saved = await call('drop_send', { id: d.id, addrs: d.addrs, paths: Array.isArray(picked) ? picked : [picked] });
+        notice(`${d.name} accepted and saved ${saved.length === 1 ? saved[0] : `${saved.length} files`}.`);
+      };
+      return el('li', {}, b);
+    }));
+  };
+  tick();
+  clearInterval(dropScan);
+  dropScan = setInterval(tick, 2000);
+};
+$('dropSendClose').onclick = () => { show($('dropSendBox'), false); clearInterval(dropScan); };
+
 // --- transfers ---
 function drawTransfers(rows) {
   const ul = $('transfers');
@@ -621,6 +679,7 @@ async function start() {
   $('controlOff').textContent = off;
   show($('controlOff'), !!off);
   drawTransfers(await invoke('transfers'));
+  drawDrop(await invoke('drop_window').catch(() => null));
   refreshPeers(true);
 }
 

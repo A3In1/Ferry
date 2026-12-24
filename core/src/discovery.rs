@@ -133,6 +133,17 @@ pub fn parse_pairing_txt<'a>(
     Some((id, crate::pairing::clean_name(get("d").unwrap_or(""))))
 }
 
+/// (device id, name) of a record receiving from anyone (`r=1`, P13.3); anything else → None.
+pub fn parse_drop_txt<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> Option<(iroh::EndpointId, String)> {
+    if get("v")? != "1" || get("r")? != "1" {
+        return None;
+    }
+    let id = crate::identity::parse_device_id(get("i")?).ok()?;
+    Some((id, crate::pairing::clean_name(get("d").unwrap_or(""))))
+}
+
 #[cfg(feature = "mdns")]
 pub(crate) use mdns::Mdns;
 
@@ -144,7 +155,7 @@ mod mdns {
     use anyhow::Result;
     use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
-    use super::{ROTATE_EVERY, match_txt, parse_pairing_txt};
+    use super::{ROTATE_EVERY, match_txt, parse_drop_txt, parse_pairing_txt};
     use crate::MDNS_SERVICE;
     use crate::node::{Node, is_link_local_v6};
 
@@ -221,8 +232,15 @@ mod mdns {
                                 if addrs.is_empty() {
                                     continue;
                                 }
+                                let drop = parse_drop_txt(|k| s.get_property_val_str(k));
+                                if let Some((id, name)) = &drop {
+                                    node.saw_drop_target(*id, name.clone(), addrs.clone());
+                                }
                                 if let Some((id, name)) = parse_pairing_txt(|k| s.get_property_val_str(k)) {
                                     node.saw_pairing_device(id, name, addrs);
+                                    continue;
+                                }
+                                if drop.is_some() {
                                     continue;
                                 }
                                 let Some(id) = match_txt(&node.peers(), |k| s.get_property_val_str(k)) else {

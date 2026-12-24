@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferry</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; --muted: #5d6470; --accent: #1e6ee6; }
+  @media (prefers-color-scheme: dark) { :root { --muted: #a2a9b5; } }
+  body { margin: 0 auto; padding: 16px; max-width: 520px; font-size: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 17px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  label { display: block; margin: 12px 0 4px; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px; border: 1px solid #8888; }
+  button, .pick { display: inline-block; padding: 12px 18px; font-size: 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  .pick input { display: none; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { padding: 8px 0; border-bottom: 1px solid #8884; display: flex; gap: 8px; align-items: center; }
+  li span { flex: 1; overflow-wrap: anywhere; }
+  progress { width: 100%; }
+  a { color: var(--accent); }
+  #status { min-height: 1.4em; }
+</style>
+</head>
+<body>
+  <h1 id="title">Ferry</h1>
+  <p class="muted">Files go straight to this device over your network, and its owner says yes before anything is saved.
+    Anyone on this network who can watch its traffic could see what you send.</p>
+
+  <section>
+    <h2>Send files</h2>
+    <label for="from">Your name, so they know who it's from</label>
+    <input type="text" id="from" maxlength="64" autocomplete="nickname" placeholder="Someone nearby">
+    <p><label class="pick">Choose files<input type="file" id="files" multiple></label></p>
+    <ul id="chosen"></ul>
+    <p><button id="send" disabled>Send</button></p>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section id="sharedBox" hidden>
+    <h2>Shared with you</h2>
+    <ul id="shared"></ul>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>

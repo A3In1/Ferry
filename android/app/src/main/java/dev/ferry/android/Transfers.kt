@@ -277,7 +277,7 @@ object Transfers {
     }
 
     /** A received file goes to public Downloads/Ferry, with its own "Received" notification. */
-    private fun saveToDownloads(ctx: Context, key: String, file: File) {
+    fun saveToDownloads(ctx: Context, key: String, file: File) {
         val inbox = Ferry.incomingDir(ctx).canonicalPath + File.separator
         if (!file.canonicalPath.startsWith(inbox)) {
             Log.w(TAG, "saved file outside the incoming dir, not moving: $file")

@@ -798,6 +798,42 @@ impl AudioSession {
     }
 }
 
+/// P13.3, receiving from anyone: the app asks its person about each offer and hears what was
+/// saved. Called from Rust worker threads.
+#[uniffi::export(foreign)]
+#[async_trait::async_trait]
+pub trait FfiDropHandler: Send + Sync {
+    /// `from` is the name the sender typed (unverified); `browser` = sent from the share page.
+    /// Names are already cleaned. No answer in 2 minutes counts as no.
+    async fn ask(&self, from: String, browser: bool, names: Vec<String>, total_bytes: u64) -> bool;
+    fn on_saved(&self, from: String, path: String);
+    fn on_failed(&self, from: String, error: String);
+    /// The window closed (time up or turned off).
+    fn on_closed(&self);
+}
+
+/// P13.3: the open window: links for a browser, when it closes, files shared by link.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiDropWindow {
+    pub urls: Vec<String>,
+    pub until_unix_ms: u64,
+    pub shared: Vec<String>,
+    pub port: u16,
+    pub key: String,
+}
+
+impl From<ferry_core::drop::DropWindow> for FfiDropWindow {
+    fn from(w: ferry_core::drop::DropWindow) -> Self {
+        Self {
+            urls: w.urls,
+            until_unix_ms: w.until_unix_ms,
+            shared: w.shared.into_iter().map(|f| f.name).collect(),
+            port: w.port,
+            key: w.key,
+        }
+    }
+}
+
 /// P10: the remote-phone video, record by record (core/src/media.rs).
 #[uniffi::export(foreign)]
 pub trait FfiRemoteVideo: Send + Sync {
@@ -2137,6 +2173,90 @@ impl FerryNode {
             name,
             addrs: Vec::new(),
         })
+    }
+
+    /// P13.3: a natively discovered TXT record, if its device receives from anyone (addrs left
+    /// empty).
+    pub fn parse_drop_txt(&self, txt: Vec<FfiTxt>) -> Option<FfiPairingDevice> {
+        let get = |k: &str| txt.iter().find(|t| t.key == k).map(|t| t.value.as_str());
+        let (id, name) = ferry_core::discovery::parse_drop_txt(get)?;
+        (id.to_z32() != self.node.device_id()).then(|| FfiPairingDevice {
+            id: id.to_z32(),
+            name,
+            addrs: Vec::new(),
+        })
+    }
+
+    /// P13.3: devices the core's own mDNS saw receiving from anyone (Mac).
+    pub fn drop_targets(&self) -> Vec<FfiPairingDevice> {
+        self.node
+            .drop_targets()
+            .into_iter()
+            .map(|d| FfiPairingDevice {
+                id: d.id,
+                name: d.name,
+                addrs: d.addrs.iter().map(ToString::to_string).collect(),
+            })
+            .collect()
+    }
+
+    /// P13.3: who decides about offers from devices that aren't paired.
+    pub fn set_drop_handler(&self, handler: Arc<dyn FfiDropHandler>) {
+        let (a, e) = (handler.clone(), handler);
+        self.node.set_drop_handler(
+            Arc::new(move |o: ferry_core::drop::DropOffer| {
+                let a = a.clone();
+                Box::pin(async move {
+                    a.ask(
+                        o.from,
+                        o.via == ferry_core::drop::Via::Browser,
+                        o.files.into_iter().map(|f| f.name).collect(),
+                        o.total,
+                    )
+                    .await
+                })
+            }),
+            Arc::new(move |ev| match ev {
+                ferry_core::drop::DropEvent::Saved { from, path } => {
+                    e.on_saved(from, path.to_string_lossy().into_owned())
+                }
+                ferry_core::drop::DropEvent::Failed { from, error } => e.on_failed(from, error),
+                ferry_core::drop::DropEvent::Closed => e.on_closed(),
+            }),
+        );
+    }
+
+    /// P13.3: receive from anyone for 10 minutes (again = 10 more). Register the pairing-mode
+    /// record (`pairing_txt`, which now carries `r=1`) while it's open, where discovery is native.
+    pub async fn open_drop(&self) -> Result<FfiDropWindow> {
+        Ok(self.node.open_drop().await?.into())
+    }
+
+    pub fn close_drop(&self) {
+        self.node.close_drop()
+    }
+
+    pub fn drop_window(&self) -> Option<FfiDropWindow> {
+        self.node.drop_window().map(Into::into)
+    }
+
+    /// P13.3: share files on the share page (opens the window if needed).
+    pub async fn share_files(&self, paths: Vec<String>) -> Result<FfiDropWindow> {
+        let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        Ok(self.node.share_files(&paths).await?.into())
+    }
+
+    /// P13.3: send files to a device receiving from anyone; its person says yes first. Returns
+    /// the names it saved them as.
+    pub async fn send_drop(
+        &self,
+        peer_id: String,
+        addrs: Vec<String>,
+        paths: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let addrs = addrs.iter().filter_map(|a| a.parse().ok()).collect();
+        let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        Ok(self.node.send_drop(&peer_id, addrs, &paths).await?)
     }
 
     /// Devices the core's own mDNS saw in pairing mode (Mac); Android lists them natively.

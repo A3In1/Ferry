@@ -66,6 +66,9 @@ final class AppModel {
     var cameraWindows: [String: PhoneCameraWindow] = [:]
     /// Phones whose sound plays on this Mac (PhoneSound.swift).
     var phoneSounds: [String: PhoneSound] = [:]
+    /// P13.3 (ShareNearby.swift): the open receive-from-anyone window and its panel.
+    var dropWindow: FfiDropWindow?
+    var dropPanel: NSWindow?
     // Phase 5 (Messages.swift), by peer id: texts and calls, open Messages windows, who an active call is with.
     var phoneTexts: [String: PhoneTexts] = [:]
     var messageWindows: [String: MessagesWindow] = [:]
@@ -118,6 +121,7 @@ final class AppModel {
             direct.restoreAfterCrash()
             node.setDirectLink(link: direct)
             node.setLink(link: NetworkWatch.link())
+            node.setDropHandler(handler: DropBridge(model: self))
             self.node = node
             status = ""
             networkWatch = NetworkWatch(node: node)
