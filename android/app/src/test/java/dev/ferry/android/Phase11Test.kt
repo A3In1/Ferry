@@ -22,4 +22,15 @@ class Phase11Test {
         assertEquals(640 to 480, PhoneCamera.pickSize(sizes, 960, 720))
         assertNull(PhoneCamera.pickSize(emptyList(), 1280, 720))
     }
+
+    @Test
+    fun letsTheExposureGetLongerInTheDark() {
+        // a vivo V2222's ranges
+        val ranges = listOf(10 to 10, 15 to 15, 15 to 24, 24 to 24, 2 to 30, 30 to 30)
+        assertEquals(2 to 30, PhoneCamera.pickFps(ranges, 30))
+        assertEquals(15 to 24, PhoneCamera.pickFps(ranges, 24))
+        // faster than the camera goes: its fastest, never a range it doesn't have
+        assertEquals(30, PhoneCamera.pickFps(ranges, 60)?.second)
+        assertNull(PhoneCamera.pickFps(emptyList(), 30))
+    }
 }

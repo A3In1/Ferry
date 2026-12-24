@@ -682,6 +682,12 @@ impl CameraFeed {
     pub fn is_closed(&self) -> bool {
         self.0.is_closed()
     }
+
+    /// The camera stopped on its own (another app took it): the computer is told why. (Not
+    /// `close`: generated Kotlin objects already have that, for freeing them.)
+    pub fn finish(&self, why: String) {
+        self.0.finish(&why)
+    }
 }
 
 /// P11, desktop: a phone camera's video, record by record, and why it ended.

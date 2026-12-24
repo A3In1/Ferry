@@ -394,15 +394,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private companion object {
+    internal companion object {
         val ASK_WHY = mapOf(
             Grant.MESSAGES to "Android will ask to let Ferry read and send SMS and read your contacts. " +
                 "Ferry uses them only to show your texts on your Mac, with names, and to send the replies you type there.",
             Grant.CALLS to "Android will ask to let Ferry see calls, read your call history, answer calls and read your contacts. " +
                 "Ferry uses them only to show who's calling on your Mac, answer or decline from there, and list recent calls.",
+            Grant.CAMERA to "Android will ask to let Ferry use the camera. The camera runs only while one of your computers is using it.",
+            Grant.SOUND to "Android will ask to let Ferry record audio, which it needs to share this phone's sound. " +
+                "Ferry sends only what apps play here, not the microphone, and Android asks again each time.",
         )
         /** As Android's Settings → Permissions names them. */
-        val ASK_NAMES = mapOf(Grant.MESSAGES to "SMS and Contacts", Grant.CALLS to "Phone, Call logs and Contacts")
+        val ASK_NAMES = mapOf(Grant.MESSAGES to "SMS and Contacts", Grant.CALLS to "Phone, Call logs and Contacts",
+            Grant.CAMERA to "Camera", Grant.SOUND to "Microphone")
     }
 }
 
@@ -434,8 +438,9 @@ class HomeUi(
 )
 
 /** Main screen sections, in order, with the grants each holds. */
-private val BASICS = listOf(Grant.NOTIFICATIONS, Grant.MEDIA, Grant.CLIPBOARD, Grant.BATTERY, Grant.RING, Grant.LINKS, Grant.DND)
-private val MESSAGES_AND_CALLS = listOf(Grant.MESSAGES, Grant.CALLS)
+internal val BASICS = listOf(Grant.NOTIFICATIONS, Grant.MEDIA, Grant.CLIPBOARD, Grant.BATTERY, Grant.RING, Grant.LINKS, Grant.DND)
+internal val MESSAGES_AND_CALLS = listOf(Grant.MESSAGES, Grant.CALLS)
+internal val USE_FROM_COMPUTER = listOf(Grant.REMOTE, Grant.CAMERA, Grant.SOUND)
 
 @Composable
 private fun Home(ui: HomeUi) {
@@ -535,6 +540,9 @@ private fun Home(ui: HomeUi) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                Section("Use this phone from your computers", "\"Turn on all sharing\" leaves these off. Turn on only what you want.") {
+                    USE_FROM_COMPUTER.forEach { g -> GrantItem(g, g in on, ui.onGrant) }
                 }
                 ScreenSection(ui.onControl)
                 Section("Files", "Files your computers send always land in Downloads/Ferry. Turn this on to use Browse Files on a Mac.") {

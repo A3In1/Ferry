@@ -191,6 +191,8 @@ pub struct CameraFeed {
     queue: Mutex<Queue>,
     ready: Notify,
     closed: AtomicBool,
+    /// Why the phone ended it, for the desktop.
+    why: Mutex<Option<String>>,
     keyframe: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -207,6 +209,7 @@ impl CameraFeed {
             queue: Mutex::default(),
             ready: Notify::new(),
             closed: AtomicBool::new(false),
+            why: Mutex::default(),
             keyframe: Box::new(keyframe),
         })
     }
@@ -267,6 +270,15 @@ impl CameraFeed {
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
         self.ready.notify_one();
+    }
+
+    /// The phone's camera stopped on its own (another app took it): ends the session and tells
+    /// the desktop `why`. Nothing happens once the session has already ended.
+    pub fn finish(&self, why: &str) {
+        if !self.is_closed() {
+            *self.why.lock().unwrap() = Some(why.to_string());
+            self.close();
+        }
     }
 
     /// Frames dropped to keep the delay down (for the benchmark and logs).
@@ -415,18 +427,19 @@ impl CameraService {
                     Err(e) => { debug!("camera control: {e:#}"); break }
                 },
                 _ = stop.notified() => {
-                    why = Some("Camera was turned off on the phone");
+                    why = Some("Camera was turned off on the phone".to_string());
                     break;
                 }
                 r = &mut writer => {
                     if let Err(e) = r { debug!("camera frames: {e:#}"); }
+                    why = feed.why.lock().unwrap().take();
                     break;
                 }
             }
         }
         feed.close();
         if let Some(why) = why {
-            let _ = send.write_all(&Msg::Stopped(why.into()).encode()).await;
+            let _ = send.write_all(&Msg::Stopped(why).encode()).await;
         }
         let _ = send.finish();
         Ok(())
