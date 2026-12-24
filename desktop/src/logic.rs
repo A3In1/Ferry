@@ -21,6 +21,12 @@ pub type AskFn = std::sync::Arc<
 
 /// The temporary Wi-Fi profile a joiner makes (Windows `netsh wlan`, WLAN profile XML).
 pub fn wlan_profile(ssid: &str, passphrase: &str) -> String {
+    wlan_profile_for(DIRECT_PROFILE, ssid, passphrase)
+}
+
+/// A manual (never auto-connect) WLAN profile named `name`: WPA2-Personal, or open when
+/// `passphrase` is empty.
+pub fn wlan_profile_for(name: &str, ssid: &str, passphrase: &str) -> String {
     fn esc(s: &str) -> String {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -28,6 +34,15 @@ pub fn wlan_profile(ssid: &str, passphrase: &str) -> String {
             .replace('"', "&quot;")
             .replace('\'', "&apos;")
     }
+    let security = if passphrase.is_empty() {
+        "<authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>".to_string()
+    } else {
+        format!(
+            "<authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
+    <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>",
+            esc(passphrase)
+        )
+    };
     format!(
         r#"<?xml version="1.0"?>
 <WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
@@ -36,15 +51,39 @@ pub fn wlan_profile(ssid: &str, passphrase: &str) -> String {
   <connectionType>ESS</connectionType>
   <connectionMode>manual</connectionMode>
   <MSM><security>
-    <authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
-    <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{pass}</keyMaterial></sharedKey>
+    {security}
   </security></MSM>
 </WLANProfile>
 "#,
-        name = esc(DIRECT_PROFILE),
+        name = esc(name),
         ssid = esc(ssid),
-        pass = esc(passphrase),
     )
+}
+
+/// Instant hotspot on Linux: online by NetworkManager's `State` and `Connectivity`
+/// (NM_STATE_CONNECTED_GLOBAL = 70; with connectivity checking off, `Connectivity` is
+/// UNKNOWN = 0 and a site connection, 60, counts).
+pub fn nm_online(state: u32, connectivity: u32) -> bool {
+    state >= 70 || (connectivity == 0 && state >= 60)
+}
+
+/// Instant hotspot on Windows: `netsh wlan show interfaces` says the interface is connected
+/// with the profile `name`.
+pub fn netsh_profile_in_use(out: &str, name: &str) -> bool {
+    let mut connected = false;
+    for line in out.lines() {
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if k == "State" {
+            connected = v == "connected";
+        }
+        if k == "Profile" && connected && v == name {
+            return true;
+        }
+    }
+    false
 }
 
 /// The name of the temporary Wi-Fi profile on every desktop.
@@ -60,6 +99,9 @@ pub struct Settings {
     pub clipboard_sync: bool,
     /// Show the phone's notifications here. Off by default on Windows, where Phone Link does it.
     pub phone_notifications: bool,
+    /// Instant hotspot: when the internet drops, ask the phone that shared its hotspot to turn
+    /// it on, and join it. Off until the person turns it on.
+    pub instant_hotspot: bool,
     /// Links sent from a phone open in the browser.
     pub open_links: bool,
     /// Devices whose direct Wi-Fi link may start without asking ("Always for this device").
@@ -74,6 +116,54 @@ pub struct Settings {
     pub auto_update_check: bool,
     /// Do Not Disturb follows the phone's, and the phone follows this computer's (off by default).
     pub dnd_sync: bool,
+    /// The phone as a remote: commands the person saved here, which allowed phones can run.
+    pub commands: Vec<SavedCommand>,
+    /// Phones allowed to run them (none by default).
+    pub command_peers: Vec<String>,
+}
+
+/// A command saved on this computer: the phone sees only its name and runs it by id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCommand {
+    pub id: String,
+    pub name: String,
+    /// Run by the system shell (`sh -c` on Linux, `cmd /C` on Windows), as this user.
+    pub command: String,
+}
+
+/// What the phone may know about the saved commands (never the command lines).
+pub fn command_list(s: &Settings, peer: &str) -> ferry_core::proto::CommandList {
+    if !s.command_peers.iter().any(|p| p == peer) {
+        return ferry_core::proto::CommandList {
+            commands: vec![],
+            note: "Allow this phone to run commands in Ferry on the computer.".into(),
+        };
+    }
+    ferry_core::proto::CommandList {
+        commands: s
+            .commands
+            .iter()
+            .map(|c| ferry_core::proto::SavedCommand {
+                id: c.id.clone(),
+                name: c.name.clone(),
+            })
+            .collect(),
+        note: if s.commands.is_empty() {
+            "Save commands under Settings in Ferry on the computer.".into()
+        } else {
+            String::new()
+        },
+    }
+}
+
+/// The saved command a phone may run by `id`: only an allowed phone, only a saved command.
+pub fn command_to_run<'a>(s: &'a Settings, peer: &str, id: &str) -> Option<&'a SavedCommand> {
+    if !s.command_peers.iter().any(|p| p == peer) {
+        return None;
+    }
+    s.commands
+        .iter()
+        .find(|c| c.id == id && !c.command.trim().is_empty())
 }
 
 impl Default for Settings {
@@ -82,6 +172,7 @@ impl Default for Settings {
             download_dir: None,
             clipboard_sync: true,
             phone_notifications: !cfg!(windows),
+            instant_hotspot: false,
             open_links: true,
             direct_always: Vec::new(),
             phone_link: HashMap::new(),
@@ -89,6 +180,8 @@ impl Default for Settings {
             layout: HashMap::new(),
             auto_update_check: true,
             dnd_sync: false,
+            commands: Vec::new(),
+            command_peers: Vec::new(),
         }
     }
 }
@@ -715,6 +808,29 @@ mod tests {
         let (t, x) = drop_question(&offer);
         assert_eq!(t, "Sam wants to send you “a.jpg” (2.0 MB)");
         assert!(x.contains("web browser"));
+        let mut s = Settings::default();
+        s.commands.push(SavedCommand {
+            id: "c1".into(),
+            name: "Lock screen".into(),
+            command: "loginctl lock-session".into(),
+        });
+        assert!(
+            command_list(&s, "phone").commands.is_empty(),
+            "not allowed yet"
+        );
+        assert!(command_to_run(&s, "phone", "c1").is_none());
+        s.command_peers.push("phone".into());
+        let l = command_list(&s, "phone");
+        assert_eq!(l.commands[0].name, "Lock screen");
+        assert_eq!(
+            command_to_run(&s, "phone", "c1").unwrap().command,
+            "loginctl lock-session"
+        );
+        assert!(
+            command_to_run(&s, "phone", "loginctl lock-session").is_none(),
+            "by id only"
+        );
+        assert!(command_to_run(&s, "other", "c1").is_none());
         assert!(!reply_ok("  "));
         assert!(!reply_ok(&"x".repeat(17 << 10)));
     }
@@ -725,6 +841,36 @@ mod tests {
         assert!(x.contains("<name>DIRECT-Fy-a1b2c3</name>"));
         assert!(x.contains("<keyMaterial>ab&lt;c&amp;d</keyMaterial>"));
         assert!(x.contains("<connectionMode>manual</connectionMode>"));
+    }
+
+    #[test]
+    fn hotspot_profiles_open_or_wpa2() {
+        let x = wlan_profile_for("Ferry phone hotspot", "Pixel & co", "");
+        assert!(x.contains("<name>Ferry phone hotspot</name>"));
+        assert!(x.contains("<name>Pixel &amp; co</name>"));
+        assert!(x.contains("<authentication>open</authentication>"));
+        assert!(!x.contains("keyMaterial"));
+        let y = wlan_profile_for("Ferry phone hotspot", "Pixel", "longenough");
+        assert!(y.contains("<authentication>WPA2PSK</authentication>"));
+        assert!(y.contains("<keyMaterial>longenough</keyMaterial>"));
+    }
+
+    #[test]
+    fn online_by_networkmanager() {
+        assert!(nm_online(70, 4));
+        assert!(!nm_online(60, 2)); // behind a sign-in page
+        assert!(nm_online(60, 0)); // connectivity checks off
+        assert!(!nm_online(20, 0));
+        assert!(!nm_online(50, 1));
+    }
+
+    #[test]
+    fn netsh_says_which_profile_is_connected() {
+        let out = "    Name                   : Wi-Fi\n    State                  : connected\n    SSID                   : Pixel\n    Profile                : Ferry phone hotspot\n";
+        assert!(netsh_profile_in_use(out, "Ferry phone hotspot"));
+        assert!(!netsh_profile_in_use(out, "Home"));
+        let off = out.replace(": connected", ": disconnected");
+        assert!(!netsh_profile_in_use(&off, "Ferry phone hotspot"));
     }
 
     #[test]

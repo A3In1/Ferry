@@ -43,6 +43,7 @@
     <h2>Devices</h2>
     <ul id="peers" class="list"></ul>
     <p id="nopeers" class="muted" hidden>No paired devices yet. Pair one below.</p>
+    <p id="hotspotBar" class="row" hidden><span id="hotspotText" class="grow"></span> <button id="leaveHotspot" class="quiet" type="button" hidden>Leave phone hotspot</button></p>
   </section>
 
   <section id="notifs" hidden>
@@ -156,8 +157,17 @@
     <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
     <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
+    <label><input type="checkbox" id="setHotspot"> When the internet drops, ask my phone to turn on its hotspot and join it</label>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
+    <h3>Commands your phone can run</h3>
+    <p class="muted">A phone you allow (under its More) sees these names and can run them as you, from its Remote screen.</p>
+    <ul id="cmdList" class="list"></ul>
+    <div class="row">
+      <input id="cmdName" placeholder="Name, like Lock screen" aria-label="Command name">
+      <input id="cmdLine" placeholder="Command line, like loginctl lock-session" aria-label="Command line">
+      <button id="cmdAdd" class="quiet">Add</button>
+    </div>
     <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>
     <div class="row">
       <span id="version" class="muted"></span>

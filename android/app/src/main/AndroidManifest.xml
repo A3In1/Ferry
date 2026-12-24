@@ -110,6 +110,12 @@
         </activity>
 
         <activity
+            android:name=".RemoteActivity"
+            android:exported="false"
+            android:label="Remote"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".NewPhoneActivity"
             android:exported="false"
             android:label="Moving to a new phone" />
@@ -143,6 +149,15 @@
             android:name=".WifiActivity"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Instant hotspot: from the notification, opens the hotspot setting and closes. -->
+        <activity
+            android:name=".HotspotActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 

@@ -450,6 +450,8 @@ private fun Home(ui: HomeUi) {
     val pairing by Ferry.pairing.collectAsStateWithLifecycle()
     val on by Grants.on.collectAsStateWithLifecycle()
     val filesPeers by FilesPeers.allowed.collectAsStateWithLifecycle()
+    val hotspotPeers by Hotspot.allowed.collectAsStateWithLifecycle()
+    val hotspotName by Hotspot.name.collectAsStateWithLifecycle()
     var forgetting by remember { mutableStateOf<FfiPeer?>(null) }
     val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble) }
     val running = node != null
@@ -474,7 +476,13 @@ private fun Home(ui: HomeUi) {
                     peers.forEach { p ->
                         val via = links(p)
                         Item(p.name, if (via.isEmpty()) "Not connected right now" else "Connected over ${joinAnd(via)}") {
-                            TextButton(onClick = { forgetting = p }, modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" }) { Text("Forget") }
+                            Row {
+                                // the phone as a touchpad, keyboard and remote for a computer
+                                if (p.platform in setOf("macos", "windows", "linux")) {
+                                    TextButton(onClick = { PhoneRemote.open(ctx, p.id) }, modifier = Modifier.semantics { contentDescription = "Use as a remote for ${p.name}" }) { Text("Remote") }
+                                }
+                                TextButton(onClick = { forgetting = p }, modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" }) { Text("Forget") }
+                            }
                         }
                     }
                     // P12: phone to phone, after setup
@@ -537,6 +545,12 @@ private fun Home(ui: HomeUi) {
                     }
                 }
                 Section("Share with anyone nearby") { NearbySection() }
+                Section(
+                    "Instant hotspot",
+                    "When a computer you pick here has no internet, this phone asks you to turn on your hotspot, and the computer joins it. Android doesn't let apps turn the hotspot on by themselves, so it takes one tap.",
+                ) {
+                    HotspotSettings(peers.filter { it.platform in setOf("macos", "windows", "linux") }, hotspotPeers, hotspotName)
+                }
                 ConnectionSection(ui.bluetooth, usb = Ferry.usbListening.collectAsStateWithLifecycle().value, running)
             }
 

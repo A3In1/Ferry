@@ -117,6 +117,37 @@
       "message": "Code"
     },
     {
+      "hex": "0a100a056964c2b73112076e616d65c2b7320a100a056964c2b73112076e616d65c2b73212076e6f7465c2b732",
+      "json": {
+        "commands": [
+          {
+            "id": "id·1",
+            "name": "name·2"
+          },
+          {
+            "id": "id·1",
+            "name": "name·2"
+          }
+        ],
+        "note": "note·2"
+      },
+      "message": "CommandList"
+    },
+    {
+      "hex": "",
+      "json": {},
+      "message": "CommandListRequest"
+    },
+    {
+      "hex": "0a056964c2b73110011a0964657461696cc2b733",
+      "json": {
+        "detail": "detail·3",
+        "id": "id·1",
+        "ok": true
+      },
+      "message": "CommandResult"
+    },
+    {
       "case": "link_update",
       "hex": "0a120a0206061204020202021a02676720012801",
       "json": {
@@ -721,6 +752,77 @@
       "message": "Event"
     },
     {
+      "case": "command_list_request",
+      "hex": "9a0200",
+      "json": {
+        "commandListRequest": {}
+      },
+      "message": "Event"
+    },
+    {
+      "case": "command_list",
+      "hex": "a2022d0a100a056964c2b73112076e616d65c2b7320a100a056964c2b73112076e616d65c2b73212076e6f7465c2b732",
+      "json": {
+        "commandList": {
+          "commands": [
+            {
+              "id": "id·1",
+              "name": "name·2"
+            },
+            {
+              "id": "id·1",
+              "name": "name·2"
+            }
+          ],
+          "note": "note·2"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "run_command",
+      "hex": "aa02070a056964c2b731",
+      "json": {
+        "runCommand": {
+          "id": "id·1"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "command_result",
+      "hex": "b202140a056964c2b73110011a0964657461696cc2b733",
+      "json": {
+        "commandResult": {
+          "detail": "detail·3",
+          "id": "id·1",
+          "ok": true
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "hotspot_details",
+      "hex": "ba02160a0773736964c2b731120b70617373776f7264c2b732",
+      "json": {
+        "hotspotDetails": {
+          "password": "password·2",
+          "ssid": "ssid·1"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "hotspot_request",
+      "hex": "c202020801",
+      "json": {
+        "hotspotRequest": {
+          "automatic": true
+        }
+      },
+      "message": "Event"
+    },
+    {
       "hex": "0a076e616d65c2b7311082a094a58d1d1883d095ffbc312209666f6c646572c2b734",
       "json": {
         "folder": "folder·4",
@@ -814,6 +916,21 @@
         "protocolVersion": 101
       },
       "message": "Hello"
+    },
+    {
+      "hex": "0a0773736964c2b731120b70617373776f7264c2b732",
+      "json": {
+        "password": "password·2",
+        "ssid": "ssid·1"
+      },
+      "message": "HotspotDetails"
+    },
+    {
+      "hex": "0801",
+      "json": {
+        "automatic": true
+      },
+      "message": "HotspotRequest"
     },
     {
       "hex": "08011082a094a58d1d",
@@ -1139,6 +1256,21 @@
         "start": true
       },
       "message": "Ring"
+    },
+    {
+      "hex": "0a056964c2b731",
+      "json": {
+        "id": "id·1"
+      },
+      "message": "RunCommand"
+    },
+    {
+      "hex": "0a056964c2b73112076e616d65c2b732",
+      "json": {
+        "id": "id·1",
+        "name": "name·2"
+      },
+      "message": "SavedCommand"
     },
     {
       "hex": "0881d095ffbc31",

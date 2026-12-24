@@ -410,6 +410,34 @@ Received names are cleaned, never replace a file, and get the download mark (`fe
 | Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** in the menu | ✅ builds; ⏳ on devices |
 | Android: **Share with anyone nearby** on the main screen; offers asked about in a notification | ✅ builds; ⏳ on devices |
 | Not here: iPhone and iPad (they can use the share page in Safari) | |
+## The phone as a remote
+
+An Android phone works as a touchpad, keyboard, slide clicker and media remote for a paired
+computer, and runs commands saved on it (**Remote** beside the computer in Ferry on the phone).
+Input goes over FSP2 like another computer's mouse and keyboard, so the computer must allow the
+phone first (off by default), shows its indicator, and Ctrl+Alt+Esc (Control-Option-Escape on a
+Mac) stops it.
+
+| Item | Result |
+|---|---|
+| Touchpad (drag, tap, two-finger tap for right click, two-finger scroll), typing (US layout: `keymap::char_to_hid`, `text_keys` in the FFI), slides (arrows, F5, Esc), media (play/pause, next, previous, volume, mute) | ✅ keymap tests, Android unit tests; ⏳ with a phone |
+| Media keys: mute and volume are keyboard-page usages; play/pause, next and previous use Ferry's codes 0xF0 to 0xF2; Windows sends them as media virtual keys | ✅ tests; ⏳ on Windows and Linux; the Mac takes volume only |
+| Saved commands (`CommandListRequest`, `CommandList`, `RunCommand`, `CommandResult`, events 35 to 38): Windows and Linux run commands the person saved in Settings, for phones allowed under their More; the Mac runs the Shortcuts in the folder named “Ferry” for phones allowed with **Use as a Remote**. The phone names a command by id only; a notification says which phone ran what | ✅ `desktop/src/logic.rs` tests, proto vectors; ⏳ with a phone |
+## Instant hotspot
+
+An Android phone's hotspot for a computer with no internet (`core/src/hotspot.rs`, `desktop/src/hotspot.rs`,
+`mac/Sources/Ferry/PhoneHotspot.swift`, `android/.../Hotspot.kt`). Android lets no app switch the hotspot on or read
+its name and password, so the person types them once in Ferry on the phone, and the phone turns the computer's ask
+into a one-tap notification that opens the hotspot setting. The computer then joins.
+
+| Item | Result |
+|---|---|
+| Off until the person turns it on, twice: the phone shares its hotspot only with computers switched on under *Instant hotspot* (and withdraws it when one is switched off or forgotten); the computer asks by itself only with *When the internet drops…* (Windows, Linux) or *Join Hotspot When Offline* (Mac) on | ✅ |
+| The password: sealed with the Android Keystore on the phone, in the Keychain on the Mac, in Credential Manager or the Secret Service on Windows and Linux (never in settings; with no Secret Service nothing is kept); sent only over the paired connection | ✅ `hotspot.rs` tests, `HotspotTest` |
+| When to ask: offline for 15 s (blips don't count), then ask and try to join every 10 s for 3 minutes; ask again after 5 minutes, at most 3 times per stretch offline; leaving by hand stops the automatic asks until the computer is back online another way. One rule set in the core for all three computers | ✅ `core/src/hotspot.rs` tests |
+| Asking over Bluetooth (the Mac and Linux keep a Bluetooth link to the phone with no Wi-Fi); Windows has no Bluetooth link yet, so it tries to join when the person turns the hotspot on | ✅ code; ⏳ with a phone |
+| Joining: Linux through NetworkManager (profile *Ferry phone hotspot*, never auto-connects), Windows through `netsh wlan` (same name, manual), the Mac through CoreWLAN (needs Location access to see network names, like Share Wi-Fi); **Use phone hotspot** and **Leave phone hotspot** by hand | ✅ code; ⏳ on each system with a phone |
+| iPhone: Apple's own Instant Hotspot covers it | – |
 
 ## Check for Updates
 

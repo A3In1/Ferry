@@ -34,6 +34,8 @@ final class AppModel {
     private var startTask: Task<Void, Never>?
     private var bluetooth: Bluetooth?
     private var networkWatch: NetworkWatch?
+    /// Instant hotspot (PhoneHotspot.swift).
+    private(set) var phoneHotspot: PhoneHotspot?
     /// "Bluetooth off" etc. while Bluetooth should run but can't.
     private(set) var bluetoothNote: String?
     // UNUserNotificationCenter traps outside an app bundle (`swift run`).
@@ -125,6 +127,8 @@ final class AppModel {
             self.node = node
             status = ""
             networkWatch = NetworkWatch(node: node)
+            phoneHotspot = PhoneHotspot(node: node, peers: node.peers().map(\.id))
+            phoneHotspot?.model = self
             do { try await node.usbWatch(adbPath: nil) } catch {
                 logger.notice("USB unavailable: \(error, privacy: .public)")
                 usbUnavailable = true
@@ -204,6 +208,7 @@ final class AppModel {
             lastHeard[peer.id] = nil
             stoppedPhones.remove(peer.id)
             phoneDnd[peer.id] = nil
+            phoneHotspot?.forget(peer.id)
             phoneTexts[peer.id] = nil // its cached threads and messages
             phoneFiles[peer.id] = nil
             for w in [messageWindows[peer.id], fileWindows[peer.id]] as [PeerWindow?] { w?.window.close() }

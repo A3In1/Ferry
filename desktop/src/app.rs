@@ -10,9 +10,9 @@ use std::time::Duration;
 use ferry_core::file::FileEvent;
 use ferry_core::node::{LocalLink, Node, NodeConfig, Notice};
 use ferry_core::proto::{
-    CallCommand, Dnd, Event, FsGet, FsListRequest, Link, MediaCommand, NotificationAction,
-    PhoneLinkState, Ring, SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest, call,
-    call_command, event::Kind,
+    CallCommand, Dnd, Event, FsGet, FsListRequest, HotspotRequest, Link, MediaCommand,
+    NotificationAction, PhoneLinkState, Ring, SmsMarkRead, SmsMessagesRequest, SmsSend,
+    SmsThreadsRequest, call, call_command, event::Kind,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -59,6 +59,16 @@ pub struct App {
     shown: Mutex<HashMap<(String, String), u32>>,
     /// Phones whose sound plays here.
     sounds: tokio::sync::Mutex<HashMap<String, ferry_core::audio::AudioSession>>,
+    /// The OS key store, decided once at start (None: the core's own files, and no hotspot
+    /// passwords are kept).
+    keys: OnceLock<Option<Arc<dyn ferry_core::keystore::KeyStore>>>,
+    /// Instant hotspot: what each phone shared (from the key store), when to ask and join, the
+    /// phone picked by the person, and a join in progress.
+    hotspots: Mutex<HashMap<String, crate::hotspot::Details>>,
+    hotspot_watch: Mutex<ferry_core::hotspot::Watch>,
+    hotspot_peer: Mutex<Option<String>>,
+    hotspot_busy: Arc<std::sync::atomic::AtomicBool>,
+    started: std::time::Instant,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -112,6 +122,10 @@ pub struct PeerView {
     side: String,
     /// It may use this computer's mouse and keyboard.
     remote_input: bool,
+    /// A phone that may run the commands saved here.
+    run_commands: bool,
+    /// Instant hotspot: this phone shared its hotspot with this computer.
+    hotspot: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -282,6 +296,7 @@ impl App {
             return self.phone_event(peer, &ev, &s);
         }
         match ev.kind {
+            Some(Kind::HotspotDetails(h)) => self.hotspot_details(peer, h.ssid, h.password),
             Some(Kind::Clipboard(c)) if s.clipboard_sync => self.clip.set(&c.text),
             Some(Kind::ClipboardItem(c)) if s.clipboard_sync => {
                 if let Some(text) = logic::item_text(&c) {
@@ -320,6 +335,24 @@ impl App {
                 if let Err(e) = self.handle.opener().open_url(&l.url, None::<&str>) {
                     tracing::warn!("open link: {e}");
                 }
+            }
+            // the phone as a remote: only an allowed phone, only commands saved here
+            Some(Kind::CommandListRequest(_)) => {
+                let list = logic::command_list(&s, &peer);
+                let app = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(node) = app.node() {
+                        let ev = Event {
+                            kind: Some(Kind::CommandList(list)),
+                        };
+                        let _ = node.send_event(&peer, &ev).await;
+                    }
+                });
+            }
+            Some(Kind::RunCommand(r)) => {
+                let cmd = logic::command_to_run(&s, &peer, &r.id).cloned();
+                let app = self.clone();
+                tauri::async_runtime::spawn(async move { app.run_command(peer, r.id, cmd).await });
             }
             Some(Kind::SmsThreads(t)) => {
                 let threads: Vec<_> = t.threads.iter().map(logic::thread_view).collect();
@@ -547,6 +580,111 @@ impl App {
         }
     }
 
+    /// Runs a saved command for a phone (already checked: allowed phone, saved command) and
+    /// tells the phone how it went. A notification says which phone ran what.
+    async fn run_command(
+        self: &Arc<Self>,
+        peer: String,
+        id: String,
+        cmd: Option<logic::SavedCommand>,
+    ) {
+        let (ok, detail) = match &cmd {
+            None => (false, "Not allowed on the computer".to_string()),
+            Some(c) => {
+                let mut p = if cfg!(windows) {
+                    let mut p = tokio::process::Command::new("cmd");
+                    p.arg("/C").arg(&c.command);
+                    p
+                } else {
+                    let mut p = tokio::process::Command::new("sh");
+                    p.arg("-c").arg(&c.command);
+                    p
+                };
+                p.stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                match p.status().await {
+                    Ok(st) if st.success() => (true, String::new()),
+                    Ok(st) => (false, format!("It ended with {st}")),
+                    Err(e) => (false, format!("It couldn't start: {e}")),
+                }
+            }
+        };
+        if let Some(c) = &cmd {
+            let who = self
+                .node()
+                .ok()
+                .and_then(|n| n.peers().into_iter().find(|p| p.id == peer))
+                .map(|p| p.name)
+                .unwrap_or_else(|| "Your phone".into());
+            self.notify(
+                &format!("{who} ran “{}”", c.name),
+                "A command you saved in Ferry.",
+            );
+        }
+        if let Ok(node) = self.node() {
+            let ev = Event {
+                kind: Some(Kind::CommandResult(ferry_core::proto::CommandResult {
+                    id,
+                    ok,
+                    detail,
+                })),
+            };
+            let _ = node.send_event(&peer, &ev).await;
+        }
+    }
+
+    /// Instant hotspot: a phone shared its hotspot (or stopped sharing it, empty name). Kept
+    /// in the OS key store only; without one nothing is kept and the person is told why.
+    fn hotspot_details(&self, peer: String, ssid: String, password: String) {
+        let Ok(node) = self.node() else { return };
+        if node
+            .peer_session(&peer)
+            .is_none_or(|s| s.platform != "android")
+        {
+            return; // only Android phones share a hotspot
+        }
+        let phone = (node.peers().into_iter())
+            .find(|p| p.id == peer)
+            .map(|p| p.name)
+            .unwrap_or_else(|| "Your phone".into());
+        let forget = ssid.is_empty();
+        let d = crate::hotspot::Details { ssid, password };
+        let had = self.hotspots.lock().unwrap().contains_key(&peer);
+        if forget {
+            self.hotspots.lock().unwrap().remove(&peer);
+        } else if ferry_core::hotspot::valid_details(&d.ssid, &d.password).is_err() {
+            tracing::info!("ignored hotspot details that can't be used");
+            return;
+        } else {
+            self.hotspots
+                .lock()
+                .unwrap()
+                .insert(peer.clone(), d.clone());
+        }
+        let Some(store) = self.keys.get().cloned().flatten() else {
+            if !forget {
+                self.hotspots.lock().unwrap().remove(&peer);
+                self.notify(
+                    &format!("{phone} shared its hotspot"),
+                    "This computer has no key store to keep the hotspot's password in, so Ferry didn't keep it.",
+                );
+            }
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = crate::hotspot::save(store.as_ref(), &peer, &d) {
+                tracing::warn!("hotspot details: {e:#}");
+            }
+        });
+        if !forget && !had {
+            self.notify(
+                &format!("{phone} shared its hotspot"),
+                "Choose Use phone hotspot under the phone in Ferry when there's no internet here.",
+            );
+        }
+    }
+
     fn notice(&self, n: Notice) {
         match n {
             Notice::TicketReplaced { ticket } => {
@@ -636,6 +774,8 @@ fn peers(app: State<'_, Arc<App>>) -> CmdResult<Vec<PeerView>> {
                 computer: matches!(plat, "macos" | "windows" | "linux"),
                 side: settings.layout.get(&p.id).cloned().unwrap_or_default(),
                 remote_input: settings.remote_input.contains(&p.id),
+                run_commands: settings.command_peers.contains(&p.id),
+                hotspot: app.hotspots.lock().unwrap().contains_key(&p.id),
                 connected: s.is_some(),
                 phone,
                 phone_link: (cfg!(windows) && phone).then(|| {
@@ -741,6 +881,17 @@ async fn pair_ticket(app: State<'_, Arc<App>>, ticket: String) -> CmdResult<Stri
 fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
     app.node()?.forget_peer(&id).map_err(err)?;
     app.phones.lock().unwrap().clear(&id);
+    if app.hotspots.lock().unwrap().remove(&id).is_some()
+        && let Some(store) = app.keys.get().cloned().flatten()
+    {
+        let none = crate::hotspot::Details {
+            ssid: String::new(),
+            password: String::new(),
+        };
+        std::thread::spawn(move || {
+            let _ = crate::hotspot::save(store.as_ref(), &id, &none);
+        });
+    }
     Ok(())
 }
 
@@ -803,7 +954,14 @@ fn get_settings(app: State<'_, Arc<App>>) -> Settings {
 }
 
 #[tauri::command]
-fn set_settings(app: State<'_, Arc<App>>, settings: Settings) -> CmdResult<()> {
+fn set_settings(app: State<'_, Arc<App>>, mut settings: Settings) -> CmdResult<()> {
+    // per-device choices are set by their own commands; the window's copy may be older
+    let now = app.settings();
+    settings.remote_input = now.remote_input;
+    settings.command_peers = now.command_peers;
+    settings.layout = now.layout;
+    settings.phone_link = now.phone_link;
+    settings.direct_always = now.direct_always;
     settings.save(&app.settings_path()).map_err(err)?;
     *app.settings.lock().unwrap() = settings;
     Ok(())
@@ -1287,6 +1445,8 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
         app.clone(),
         app.clone(),
     );
+    let keys = crate::keys::store();
+    let _ = app.keys.set(keys.clone());
     let node = Node::start(NodeConfig {
         data_dir: app.data_dir.clone(),
         device_name: hostname(),
@@ -1309,7 +1469,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
         on_event: Arc::new(move |peer, ev| a3.event(peer, ev)),
         on_screen: Arc::new(move |peer, screen| a5.on_screen(peer, screen)),
         device: Default::default(),
-        key_store: crate::keys::store(),
+        key_store: keys.clone(),
         notices: Arc::new(move |n| a4.notice(n)),
     })
     .await?;
@@ -1333,6 +1493,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     start_control(&app, &node);
     tauri::async_runtime::spawn(watch_dnd(app.clone()));
     set_drop_handler(&app, &node);
+    watch_hotspot(app.clone(), node.clone());
     watch_network(node);
     Ok(())
 }
@@ -1771,7 +1932,6 @@ async fn camera_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// P9: where a computer sits beside this one ("" = nowhere).
 /// Plays a paired phone's sound here: audio records (core/src/audio.rs) go to the window, which
 /// plays them with Web Audio. Waits while the phone asks its person.
 #[tauri::command]
@@ -1814,6 +1974,20 @@ async fn sound_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// The phone as a remote: whether this phone may run the commands saved here.
+#[tauri::command]
+fn set_command_peer(app: State<'_, Arc<App>>, peer: String, allowed: bool) -> CmdResult<()> {
+    let mut s = app.settings();
+    s.command_peers.retain(|p| p != &peer);
+    if allowed {
+        s.command_peers.push(peer);
+    }
+    s.save(&app.settings_path()).map_err(err)?;
+    *app.settings.lock().unwrap() = s;
+    Ok(())
+}
+
+/// P9: where a computer sits beside this one ("" = nowhere).
 #[tauri::command]
 fn set_layout(app: State<'_, Arc<App>>, peer: String, side: String) -> CmdResult<()> {
     let mut s = app.settings();
@@ -1883,6 +2057,142 @@ fn watch_phone_link(app: Arc<App>, node: Arc<Node>) {
             }
         }
     });
+}
+
+/// Instant hotspot: loads what phones shared, then every 5 s asks `ferry_core::hotspot::Watch`
+/// whether to ask the phone or try joining its hotspot.
+fn watch_hotspot(app: Arc<App>, node: Arc<Node>) {
+    tauri::async_runtime::spawn(async move {
+        if let Some(store) = app.keys.get().cloned().flatten() {
+            let ids: Vec<String> = node.peers().into_iter().map(|p| p.id).collect();
+            let found = tokio::task::spawn_blocking(move || {
+                ids.into_iter()
+                    .filter_map(|id| crate::hotspot::load(store.as_ref(), &id).map(|d| (id, d)))
+                    .collect::<HashMap<_, _>>()
+            })
+            .await
+            .unwrap_or_default();
+            app.hotspots.lock().unwrap().extend(found);
+        }
+        let mut was_trying = false;
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let online = tokio::task::spawn_blocking(crate::hotspot::online)
+                .await
+                .unwrap_or(true);
+            // the phone: the one the person picked, else a connected one, else any
+            let picked = app.hotspot_peer.lock().unwrap().clone();
+            let phone = {
+                let h = app.hotspots.lock().unwrap();
+                picked
+                    .filter(|p| h.contains_key(p))
+                    .or_else(|| h.keys().find(|p| node.peer_session(p).is_some()).cloned())
+                    .or_else(|| h.keys().next().cloned())
+                    .and_then(|p| h.get(&p).cloned().map(|d| (p, d)))
+            };
+            let reachable = phone
+                .as_ref()
+                .is_some_and(|(p, _)| node.peer_session(p).is_some());
+            let now_ms = app.started.elapsed().as_millis() as u64;
+            let (step, trying) = {
+                let mut w = app.hotspot_watch.lock().unwrap();
+                let step = w.tick(ferry_core::hotspot::Inputs {
+                    online,
+                    phone_reachable: reachable,
+                    has_details: phone.is_some(),
+                    automatic: app.settings().instant_hotspot,
+                    now_ms,
+                });
+                (step, w.trying(now_ms))
+            };
+            if trying != was_trying {
+                was_trying = trying;
+                let _ = app.handle.emit("hotspot", trying);
+            }
+            let Some((peer, details)) = phone else {
+                continue;
+            };
+            let name = node
+                .peers()
+                .into_iter()
+                .find(|p| p.id == peer)
+                .map(|p| p.name)
+                .unwrap_or_else(|| "your phone".into());
+            match step {
+                ferry_core::hotspot::Step::Nothing => {}
+                ferry_core::hotspot::Step::AskPhone { automatic } => {
+                    let ev = Event {
+                        kind: Some(Kind::HotspotRequest(HotspotRequest { automatic })),
+                    };
+                    match node.send_event(&peer, &ev).await {
+                        Ok(()) => app.notify(
+                            "No internet here",
+                            &format!(
+                                "Asked {name} to turn on its hotspot. Ferry joins it once it's on."
+                            ),
+                        ),
+                        Err(e) => tracing::info!("hotspot request: {e:#}"),
+                    }
+                }
+                ferry_core::hotspot::Step::TryJoin => {
+                    let busy = app.hotspot_busy.clone();
+                    if busy.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let r = tokio::task::spawn_blocking(move || crate::hotspot::join(&details))
+                            .await;
+                        busy.store(false, Ordering::SeqCst);
+                        match r {
+                            Ok(Ok(())) => {
+                                a.notify(
+                                    &format!("Joined {name}'s hotspot"),
+                                    "Choose Leave phone hotspot in Ferry to go back to your usual Wi-Fi.",
+                                );
+                            }
+                            Ok(Err(e)) => tracing::debug!("hotspot join: {e:#}"),
+                            Err(e) => tracing::debug!("hotspot join: {e}"),
+                        }
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// Instant hotspot: the person asked for this phone's hotspot now.
+#[tauri::command]
+async fn use_hotspot(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
+    if !app.hotspots.lock().unwrap().contains_key(&peer) {
+        return Err(
+            "Turn on Instant hotspot for this computer in Ferry on the phone first.".into(),
+        );
+    }
+    *app.hotspot_peer.lock().unwrap() = Some(peer);
+    let now_ms = app.started.elapsed().as_millis() as u64;
+    app.hotspot_watch.lock().unwrap().use_now(now_ms);
+    Ok(())
+}
+
+/// Instant hotspot: back to the usual Wi-Fi.
+#[tauri::command]
+async fn leave_hotspot(app: State<'_, Arc<App>>) -> CmdResult<()> {
+    app.hotspot_watch.lock().unwrap().left_by_hand();
+    tokio::task::spawn_blocking(crate::hotspot::leave)
+        .await
+        .map_err(err)?;
+    Ok(())
+}
+
+/// Instant hotspot: (joined now, trying to join) for the window.
+#[tauri::command]
+async fn hotspot_state(app: State<'_, Arc<App>>) -> CmdResult<(bool, bool)> {
+    let joined = tokio::task::spawn_blocking(crate::hotspot::joined)
+        .await
+        .map_err(err)?;
+    let now_ms = app.started.elapsed().as_millis() as u64;
+    Ok((joined, app.hotspot_watch.lock().unwrap().trying(now_ms)))
 }
 
 /// Calls `network_changed` when this computer's addresses change (T6), checked every 5 s.
@@ -2144,6 +2454,12 @@ pub fn run() {
                 dnd: Mutex::default(),
                 shown: Mutex::default(),
                 sounds: Default::default(),
+                keys: OnceLock::new(),
+                hotspots: Mutex::default(),
+                hotspot_watch: Mutex::default(),
+                hotspot_peer: Mutex::default(),
+                hotspot_busy: Arc::default(),
+                started: std::time::Instant::now(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -2227,6 +2543,9 @@ pub fn run() {
             open_update,
             device_name,
             peers,
+            use_hotspot,
+            leave_hotspot,
+            hotspot_state,
             new_ticket,
             cancel_ticket,
             start_code,
@@ -2279,6 +2598,7 @@ pub fn run() {
             drop_share,
             drop_targets,
             drop_send,
+            set_command_peer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");
