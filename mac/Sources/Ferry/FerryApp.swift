@@ -199,7 +199,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 .tip("Rings \(peer.name) at full volume, even when it's on silent"),
             ClosureItem("Stop Ringing") { [weak self] in self?.model.ring(false, peer: peer.id) }.symbol("bell.slash"),
             dnd,
-        ]
+        ] + hotspotItems(peer)
+    }
+
+    /// Instant hotspot: only once the phone has shared its hotspot with this Mac.
+    private func hotspotItems(_ peer: FfiPeer) -> [NSMenuItem] {
+        guard let hotspot = model.phoneHotspot, hotspot.phones.contains(peer.id) else { return [] }
+        let use: NSMenuItem
+        if hotspot.joinedSSID != nil {
+            use = ClosureItem("Leave Phone Hotspot") { [weak self] in self?.model.phoneHotspot?.leave() }.symbol("personalhotspot")
+                .tip("Go back to your usual Wi-Fi")
+        } else {
+            use = ClosureItem(hotspot.trying ? "Joining Phone Hotspot…" : "Use Phone Hotspot") { [weak self] in
+                self?.model.phoneHotspot?.useNow(peer.id)
+            }.symbol("personalhotspot")
+                .tip("Join \(peer.name)'s hotspot. The phone asks you to turn it on with one tap.")
+        }
+        let auto = ClosureItem("Join Hotspot When Offline") { [weak self] in
+            guard let h = self?.model.phoneHotspot else { return }
+            h.automatic.toggle()
+        }.tip("When this Mac has no network, ask \(peer.name) to turn on its hotspot and join it")
+        auto.state = hotspot.automatic ? .on : .off
+        return [.separator(), use, auto]
     }
 
     private func settingsItems() -> [NSMenuItem] {

@@ -1230,6 +1230,16 @@ pub enum FfiEvent {
     PhoneLinkState {
         linked: bool,
     },
+    /// Instant hotspot, phone → computer: the phone's hotspot (empty ssid = forget it).
+    HotspotDetails {
+        ssid: String,
+        password: String,
+    },
+    /// Instant hotspot, computer → phone: no internet here, please turn the hotspot on.
+    /// `automatic`: sent by itself when the internet dropped, not by the person.
+    HotspotRequest {
+        automatic: bool,
+    },
     /// P12: old phone → new phone, the end (or a stop) of a new-phone run.
     MigrateReport {
         moved: Vec<FfiMigrateMoved>,
@@ -1578,6 +1588,13 @@ impl FfiEvent {
                 expire_s: c.expire_s,
             },
             Kind::PhoneLink(p) => Self::PhoneLinkState { linked: p.linked },
+            Kind::HotspotDetails(h) => Self::HotspotDetails {
+                ssid: h.ssid,
+                password: h.password,
+            },
+            Kind::HotspotRequest(r) => Self::HotspotRequest {
+                automatic: r.automatic,
+            },
             Kind::MigrateReport(r) => Self::MigrateReport {
                 moved: (r.moved.into_iter())
                     .map(|m| FfiMigrateMoved {
@@ -1790,6 +1807,12 @@ impl FfiEvent {
                 expire_s,
             }),
             Self::PhoneLinkState { linked } => Kind::PhoneLink(proto::PhoneLinkState { linked }),
+            Self::HotspotDetails { ssid, password } => {
+                Kind::HotspotDetails(proto::HotspotDetails { ssid, password })
+            }
+            Self::HotspotRequest { automatic } => {
+                Kind::HotspotRequest(proto::HotspotRequest { automatic })
+            }
             Self::MigrateReport {
                 moved,
                 skipped,
@@ -1853,6 +1876,78 @@ pub fn text_keys(text: String) -> Vec<FfiKeyStroke> {
         .filter_map(ferry_core::keymap::char_to_hid)
         .map(|(hid, modifiers)| FfiKeyStroke { hid, modifiers })
         .collect()
+}
+
+/// Instant hotspot on a computer: what to do now (see `HotspotWatch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiHotspotStep {
+    Nothing,
+    /// Send `FfiEvent::HotspotRequest { automatic }` to the phone, then try to join.
+    AskPhone {
+        automatic: bool,
+    },
+    /// Try to join the phone's hotspot now.
+    TryJoin,
+}
+
+/// Instant hotspot on a computer: when to ask the phone and when to try joining its hotspot
+/// (the rules in `ferry_core::hotspot`). Call `tick` every few seconds and on network changes.
+#[derive(uniffi::Object, Default)]
+pub struct HotspotWatch(std::sync::Mutex<ferry_core::hotspot::Watch>);
+
+#[uniffi::export]
+impl HotspotWatch {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// `now_ms`: a monotonic clock in milliseconds.
+    pub fn tick(
+        &self,
+        online: bool,
+        phone_reachable: bool,
+        has_details: bool,
+        automatic: bool,
+        now_ms: u64,
+    ) -> FfiHotspotStep {
+        use ferry_core::hotspot::{Inputs, Step};
+        let step = self.0.lock().unwrap().tick(Inputs {
+            online,
+            phone_reachable,
+            has_details,
+            automatic,
+            now_ms,
+        });
+        match step {
+            Step::Nothing => FfiHotspotStep::Nothing,
+            Step::AskPhone { automatic } => FfiHotspotStep::AskPhone { automatic },
+            Step::TryJoin => FfiHotspotStep::TryJoin,
+        }
+    }
+
+    /// The person asked for the phone's hotspot.
+    pub fn use_now(&self, now_ms: u64) {
+        self.0.lock().unwrap().use_now(now_ms)
+    }
+
+    /// The person left the phone's hotspot: no automatic asks until back online another way.
+    pub fn left_by_hand(&self) {
+        self.0.lock().unwrap().left_by_hand()
+    }
+
+    /// True while joining is being tried.
+    pub fn trying(&self, now_ms: u64) -> bool {
+        self.0.lock().unwrap().trying(now_ms)
+    }
+}
+
+/// Instant hotspot: why a hotspot name and password can't be used, or None when they can.
+#[uniffi::export]
+pub fn hotspot_details_problem(ssid: String, password: String) -> Option<String> {
+    ferry_core::hotspot::valid_details(&ssid, &password)
+        .err()
+        .map(str::to_string)
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]

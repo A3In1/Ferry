@@ -205,6 +205,9 @@ message Event {
     CommandList command_list = 36;                // computer → phone
     RunCommand run_command = 37;                  // phone → computer
     CommandResult command_result = 38;            // computer → phone
+    // Instant hotspot (Android phone with a computer; off on the phone until allowed per computer)
+    HotspotDetails hotspot_details = 39; // phone → computer
+    HotspotRequest hotspot_request = 40; // computer → phone
   }
 }
 message NotifButton {
@@ -276,6 +279,15 @@ message CommandResult {
   string id = 1;
   bool ok = 2;
   string detail = 3;
+}
+// Instant hotspot: the phone's own hotspot, so a computer with no internet can join it. Android
+// lets no app switch the hotspot on, so the phone asks its person with one tap instead.
+message HotspotDetails { // phone → computer; empty ssid = forget it (no longer shared)
+  string ssid = 1;
+  string password = 2; // empty = open network
+}
+message HotspotRequest { // computer → phone: no internet here, please turn the hotspot on
+  bool automatic = 1;    // true = sent by itself when the internet dropped, false = the person asked
 }
 message MigrateReport { // P12: the end (or a stop) of a new-phone run
   repeated MigrateMoved moved = 1;

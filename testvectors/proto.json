@@ -802,6 +802,27 @@
       "message": "Event"
     },
     {
+      "case": "hotspot_details",
+      "hex": "ba02160a0773736964c2b731120b70617373776f7264c2b732",
+      "json": {
+        "hotspotDetails": {
+          "password": "password·2",
+          "ssid": "ssid·1"
+        }
+      },
+      "message": "Event"
+    },
+    {
+      "case": "hotspot_request",
+      "hex": "c202020801",
+      "json": {
+        "hotspotRequest": {
+          "automatic": true
+        }
+      },
+      "message": "Event"
+    },
+    {
       "hex": "0a076e616d65c2b7311082a094a58d1d1883d095ffbc312209666f6c646572c2b734",
       "json": {
         "folder": "folder·4",
@@ -895,6 +916,21 @@
         "protocolVersion": 101
       },
       "message": "Hello"
+    },
+    {
+      "hex": "0a0773736964c2b731120b70617373776f7264c2b732",
+      "json": {
+        "password": "password·2",
+        "ssid": "ssid·1"
+      },
+      "message": "HotspotDetails"
+    },
+    {
+      "hex": "0801",
+      "json": {
+        "automatic": true
+      },
+      "message": "HotspotRequest"
     },
     {
       "hex": "08011082a094a58d1d",

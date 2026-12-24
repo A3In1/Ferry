@@ -152,6 +152,15 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Instant hotspot: from the notification, opens the hotspot setting and closes. -->
+        <activity
+            android:name=".HotspotActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Notification mirroring + media sessions; only the system can bind it. -->
         <service
             android:name=".FerryListener"

@@ -142,6 +142,14 @@ async function refreshPeers(force = false) {
       acts.append(action(p, 'camera', 'Camera', () => call('open_camera', { peer: p.id }),
         'Use this phone as a camera (turn on Camera in Ferry on the phone)'));
     }
+    // Instant hotspot: the phone shared its hotspot with this computer
+    if (p.hotspot) {
+      acts.append(action(p, 'hotspot', 'Use phone hotspot', async () => {
+        await call('use_hotspot', { peer: p.id });
+        notice(`Joining ${p.name}'s hotspot. If the phone asks, tap Turn on hotspot there.`);
+        refreshHotspot();
+      }, "Join this phone's hotspot (Android asks you to turn it on with one tap)"));
+    }
     acts.append(action(p, 'continue', 'Continue on', async () => notice(await call('continue_on', { peer: p.id })),
       'Send the link or text on the clipboard'));
     acts.append(action(p, 'forget', 'Forget', async () => {
@@ -609,6 +617,7 @@ async function loadSettings() {
   $('setClip').checked = s.clipboard_sync;
   $('setLinks').checked = s.open_links;
   $('setNotif').checked = s.phone_notifications;
+  $('setHotspot').checked = s.instant_hotspot;
   $('setUpdates').checked = s.auto_update_check;
   $('setDnd').checked = s.dnd_sync;
   const dnd = await invoke('dnd_mechanism').catch(() => '');
@@ -622,11 +631,12 @@ async function loadSettings() {
     s.clipboard_sync = $('setClip').checked;
     s.open_links = $('setLinks').checked;
     s.phone_notifications = $('setNotif').checked;
+    s.instant_hotspot = $('setHotspot').checked;
     s.auto_update_check = $('setUpdates').checked;
     s.dnd_sync = $('setDnd').checked;
     await call('set_settings', { settings: s });
   };
-  for (const id of ['setClip', 'setLinks', 'setNotif', 'setUpdates', 'setDnd']) $(id).onchange = save;
+  for (const id of ['setClip', 'setLinks', 'setNotif', 'setHotspot', 'setUpdates', 'setDnd']) $(id).onchange = save;
   // commands a phone may run (by name; the command line stays here)
   const drawCommands = () => {
     $('cmdList').replaceChildren(...s.commands.map((c, i) => {
@@ -719,3 +729,16 @@ async function start() {
 setUpUpdates();
 start();
 setInterval(() => refreshPeers(), 3000);
+
+// --- Instant hotspot: joined or joining a phone's hotspot ---
+async function refreshHotspot() {
+  let joined = false;
+  let trying = false;
+  try { [joined, trying] = await invoke('hotspot_state'); } catch { return; }
+  show($('hotspotBar'), joined || trying);
+  show($('leaveHotspot'), joined || trying);
+  $('hotspotText').textContent = joined ? "Using your phone's hotspot." : "Joining your phone's hotspot…";
+}
+$('leaveHotspot').onclick = async () => { await call('leave_hotspot'); refreshHotspot(); };
+listen('hotspot', () => refreshHotspot());
+setInterval(() => refreshHotspot(), 5000);
