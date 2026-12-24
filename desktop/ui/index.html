@@ -158,6 +158,14 @@
     <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
+    <h3>Commands your phone can run</h3>
+    <p class="muted">A phone you allow (under its More) sees these names and can run them as you, from its Remote screen.</p>
+    <ul id="cmdList" class="list"></ul>
+    <div class="row">
+      <input id="cmdName" placeholder="Name, like Lock screen" aria-label="Command name">
+      <input id="cmdLine" placeholder="Command line, like loginctl lock-session" aria-label="Command line">
+      <button id="cmdAdd" class="quiet">Add</button>
+    </div>
     <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>
     <div class="row">
       <span id="version" class="muted"></span>

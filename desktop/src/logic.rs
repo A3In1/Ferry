@@ -74,6 +74,54 @@ pub struct Settings {
     pub auto_update_check: bool,
     /// Do Not Disturb follows the phone's, and the phone follows this computer's (off by default).
     pub dnd_sync: bool,
+    /// The phone as a remote: commands the person saved here, which allowed phones can run.
+    pub commands: Vec<SavedCommand>,
+    /// Phones allowed to run them (none by default).
+    pub command_peers: Vec<String>,
+}
+
+/// A command saved on this computer: the phone sees only its name and runs it by id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCommand {
+    pub id: String,
+    pub name: String,
+    /// Run by the system shell (`sh -c` on Linux, `cmd /C` on Windows), as this user.
+    pub command: String,
+}
+
+/// What the phone may know about the saved commands (never the command lines).
+pub fn command_list(s: &Settings, peer: &str) -> ferry_core::proto::CommandList {
+    if !s.command_peers.iter().any(|p| p == peer) {
+        return ferry_core::proto::CommandList {
+            commands: vec![],
+            note: "Allow this phone to run commands in Ferry on the computer.".into(),
+        };
+    }
+    ferry_core::proto::CommandList {
+        commands: s
+            .commands
+            .iter()
+            .map(|c| ferry_core::proto::SavedCommand {
+                id: c.id.clone(),
+                name: c.name.clone(),
+            })
+            .collect(),
+        note: if s.commands.is_empty() {
+            "Save commands under Settings in Ferry on the computer.".into()
+        } else {
+            String::new()
+        },
+    }
+}
+
+/// The saved command a phone may run by `id`: only an allowed phone, only a saved command.
+pub fn command_to_run<'a>(s: &'a Settings, peer: &str, id: &str) -> Option<&'a SavedCommand> {
+    if !s.command_peers.iter().any(|p| p == peer) {
+        return None;
+    }
+    s.commands
+        .iter()
+        .find(|c| c.id == id && !c.command.trim().is_empty())
 }
 
 impl Default for Settings {
@@ -89,6 +137,8 @@ impl Default for Settings {
             layout: HashMap::new(),
             auto_update_check: true,
             dnd_sync: false,
+            commands: Vec::new(),
+            command_peers: Vec::new(),
         }
     }
 }
@@ -715,6 +765,29 @@ mod tests {
         let (t, x) = drop_question(&offer);
         assert_eq!(t, "Sam wants to send you “a.jpg” (2.0 MB)");
         assert!(x.contains("web browser"));
+        let mut s = Settings::default();
+        s.commands.push(SavedCommand {
+            id: "c1".into(),
+            name: "Lock screen".into(),
+            command: "loginctl lock-session".into(),
+        });
+        assert!(
+            command_list(&s, "phone").commands.is_empty(),
+            "not allowed yet"
+        );
+        assert!(command_to_run(&s, "phone", "c1").is_none());
+        s.command_peers.push("phone".into());
+        let l = command_list(&s, "phone");
+        assert_eq!(l.commands[0].name, "Lock screen");
+        assert_eq!(
+            command_to_run(&s, "phone", "c1").unwrap().command,
+            "loginctl lock-session"
+        );
+        assert!(
+            command_to_run(&s, "phone", "loginctl lock-session").is_none(),
+            "by id only"
+        );
+        assert!(command_to_run(&s, "other", "c1").is_none());
         assert!(!reply_ok("  "));
         assert!(!reply_ok(&"x".repeat(17 << 10)));
     }

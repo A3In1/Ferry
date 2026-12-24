@@ -200,6 +200,11 @@ message Event {
     PhoneLinkState phone_link = 32;    // P8.4: Windows → phone, Phone Link handles this computer
     // 33 is kept for RemoteSession status (spec)
     MigrateReport migrate_report = 34; // P12: old phone → new phone, what moved and what couldn't
+    // The phone as a remote: the computer's saved commands (off per phone until allowed there)
+    CommandListRequest command_list_request = 35; // phone → computer
+    CommandList command_list = 36;                // computer → phone
+    RunCommand run_command = 37;                  // phone → computer
+    CommandResult command_result = 38;            // computer → phone
   }
 }
 message NotifButton {
@@ -252,6 +257,25 @@ message Code {
 // computer (Phone Link does); files, clipboard, links and Continue on stay Ferry's.
 message PhoneLinkState {
   bool linked = 1;
+}
+// The phone as a remote: commands the person saved on the computer, run from the phone. The
+// phone only ever names a command by id; what runs is what the computer has saved.
+message CommandListRequest {}
+message SavedCommand {
+  string id = 1;
+  string name = 2;
+}
+message CommandList { // empty when this phone may not run commands
+  repeated SavedCommand commands = 1;
+  string note = 2; // why it's empty, e.g. "Allow this phone in Ferry on the computer"
+}
+message RunCommand {
+  string id = 1;
+}
+message CommandResult {
+  string id = 1;
+  bool ok = 2;
+  string detail = 3;
 }
 message MigrateReport { // P12: the end (or a stop) of a new-phone run
   repeated MigrateMoved moved = 1;

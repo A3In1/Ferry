@@ -121,7 +121,87 @@ const KEYS: &[(u16, u16, u16, Option<u16>)] = &[
     (0xE5, 54, 0x36, Some(0x3C)),
     (0xE6, 100, 0xE038, Some(0x3D)),
     (0xE7, 126, 0xE05C, Some(0x36)),
+    // media (phone as a remote): mute, volume up, volume down are on the keyboard page
+    (0x7F, 113, 0xE020, Some(0x4A)),
+    (0x80, 115, 0xE030, Some(0x48)),
+    (0x81, 114, 0xE02E, Some(0x49)),
+    // Ferry's own codes in the page's reserved range, for the consumer keys: play/pause, next,
+    // previous. macOS has no key codes for these (they're system events), so none there.
+    (MEDIA_PLAY_PAUSE, 164, 0xE022, None),
+    (MEDIA_NEXT, 163, 0xE019, None),
+    (MEDIA_PREVIOUS, 165, 0xE010, None),
 ];
+
+/// Ferry's codes for media keys that the HID keyboard page lacks (in its reserved range).
+pub const MEDIA_PLAY_PAUSE: u16 = 0xF0;
+pub const MEDIA_NEXT: u16 = 0xF1;
+pub const MEDIA_PREVIOUS: u16 = 0xF2;
+/// Keyboard-page media keys.
+pub const MUTE: u16 = 0x7F;
+pub const VOLUME_UP: u16 = 0x80;
+pub const VOLUME_DOWN: u16 = 0x81;
+
+/// Windows virtual-key codes for the media keys: SendInput turns these into the system's media
+/// actions, which their scan codes alone don't do reliably.
+pub fn hid_to_win_media_vk(hid: u16) -> Option<u16> {
+    Some(match hid {
+        MUTE => 0xAD,
+        VOLUME_DOWN => 0xAE,
+        VOLUME_UP => 0xAF,
+        MEDIA_NEXT => 0xB0,
+        MEDIA_PREVIOUS => 0xB1,
+        MEDIA_PLAY_PAUSE => 0xB3,
+        _ => return None,
+    })
+}
+
+/// The key and modifiers that type `c` on a US layout (the phone's keyboard as a remote). Other
+/// layouts get the same physical keys, so some symbols differ there; `None` = no such key.
+pub fn char_to_hid(c: char) -> Option<(u16, u8)> {
+    const SHIFT: u8 = MOD_LSHIFT;
+    Some(match c {
+        'a'..='z' => (0x04 + (c as u16 - 'a' as u16), 0),
+        'A'..='Z' => (0x04 + (c as u16 - 'A' as u16), SHIFT),
+        '1'..='9' => (0x1E + (c as u16 - '1' as u16), 0),
+        '0' => (0x27, 0),
+        '\n' => (0x28, 0),
+        '\t' => (0x2B, 0),
+        ' ' => (0x2C, 0),
+        '-' => (0x2D, 0),
+        '_' => (0x2D, SHIFT),
+        '=' => (0x2E, 0),
+        '+' => (0x2E, SHIFT),
+        '[' => (0x2F, 0),
+        '{' => (0x2F, SHIFT),
+        ']' => (0x30, 0),
+        '}' => (0x30, SHIFT),
+        '\\' => (0x31, 0),
+        '|' => (0x31, SHIFT),
+        ';' => (0x33, 0),
+        ':' => (0x33, SHIFT),
+        '\'' => (0x34, 0),
+        '"' => (0x34, SHIFT),
+        '`' => (0x35, 0),
+        '~' => (0x35, SHIFT),
+        ',' => (0x36, 0),
+        '<' => (0x36, SHIFT),
+        '.' => (0x37, 0),
+        '>' => (0x37, SHIFT),
+        '/' => (0x38, 0),
+        '?' => (0x38, SHIFT),
+        '!' => (0x1E, SHIFT),
+        '@' => (0x1F, SHIFT),
+        '#' => (0x20, SHIFT),
+        '$' => (0x21, SHIFT),
+        '%' => (0x22, SHIFT),
+        '^' => (0x23, SHIFT),
+        '&' => (0x24, SHIFT),
+        '*' => (0x25, SHIFT),
+        '(' => (0x26, SHIFT),
+        ')' => (0x27, SHIFT),
+        _ => return None,
+    })
+}
 
 /// HID modifier bits, as in the boot keyboard report.
 pub const MOD_LCTRL: u8 = 0x01;
@@ -240,6 +320,12 @@ pub fn hid_to_android(hid: u16) -> Option<u16> {
         0xE5 => 60,
         0xE6 => 58,
         0xE7 => 118,
+        MUTE => 164,
+        VOLUME_UP => 24,
+        VOLUME_DOWN => 25,
+        MEDIA_PLAY_PAUSE => 85,
+        MEDIA_NEXT => 87,
+        MEDIA_PREVIOUS => 88,
         _ => return None,
     })
 }
@@ -301,6 +387,40 @@ mod tests {
             assert_eq!(evdev_to_hid(e), Some(h));
             assert_eq!(hid_to_evdev(h), Some(e));
         }
+    }
+
+    #[test]
+    fn typed_characters() {
+        assert_eq!(char_to_hid('a'), Some((0x04, 0)));
+        assert_eq!(char_to_hid('Z'), Some((0x1D, MOD_LSHIFT)));
+        assert_eq!(char_to_hid('0'), Some((0x27, 0)));
+        assert_eq!(char_to_hid('@'), Some((0x1F, MOD_LSHIFT)));
+        assert_eq!(char_to_hid('\n'), Some((0x28, 0)));
+        assert_eq!(char_to_hid('é'), None);
+        // every printable ASCII character has a key that every desktop knows
+        for c in ' '..='~' {
+            let (hid, _) = char_to_hid(c).unwrap_or_else(|| panic!("{c:?}"));
+            assert!(
+                hid_to_evdev(hid).is_some() && hid_to_win_scan(hid).is_some(),
+                "{c:?}"
+            );
+        }
+        // media keys map on Linux and Windows; volume on the Mac too
+        for k in [
+            MUTE,
+            VOLUME_UP,
+            VOLUME_DOWN,
+            MEDIA_PLAY_PAUSE,
+            MEDIA_NEXT,
+            MEDIA_PREVIOUS,
+        ] {
+            assert!(
+                hid_to_evdev(k).is_some() && hid_to_win_scan(k).is_some(),
+                "{k:#x}"
+            );
+        }
+        assert_eq!(hid_to_mac(VOLUME_UP), Some(0x48));
+        assert_eq!(hid_to_mac(MEDIA_PLAY_PAUSE), None);
     }
 
     #[test]

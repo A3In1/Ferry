@@ -74,8 +74,12 @@ extension AppModel {
                 refreshTexts(peer) // it may have changed while Ferry was stopped
             }
             onChange()
+        case .commandListRequest:
+            answerCommandList(peer) // PhoneRemote.swift
+        case let .runCommand(id):
+            runPhoneCommand(id, from: peer)
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
-             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport:
+             .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport, .commandList, .commandResult:
             break // computer → phone, or phone → phone
         }
     }

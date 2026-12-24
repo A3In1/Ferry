@@ -1236,6 +1236,23 @@ pub enum FfiEvent {
         skipped: Vec<FfiMigrateSkipped>,
         finished: bool,
     },
+    /// Phone as a remote, phone → computer: which saved commands may I run?
+    CommandListRequest,
+    /// Computer → phone: the commands this phone may run (empty with a note when it may not).
+    CommandList {
+        commands: Vec<FfiSavedCommand>,
+        note: String,
+    },
+    /// Phone → computer: run this saved command (by id; the computer runs only its own).
+    RunCommand {
+        id: String,
+    },
+    /// Computer → phone: how it went.
+    CommandResult {
+        id: String,
+        ok: bool,
+        detail: String,
+    },
     Call {
         state: FfiCallState,
         number: String,
@@ -1579,6 +1596,22 @@ impl FfiEvent {
                     .collect(),
                 finished: r.finished,
             },
+            Kind::CommandListRequest(_) => Self::CommandListRequest,
+            Kind::CommandList(l) => Self::CommandList {
+                commands: (l.commands.into_iter())
+                    .map(|c| FfiSavedCommand {
+                        id: c.id,
+                        name: c.name,
+                    })
+                    .collect(),
+                note: l.note,
+            },
+            Kind::RunCommand(r) => Self::RunCommand { id: r.id },
+            Kind::CommandResult(r) => Self::CommandResult {
+                id: r.id,
+                ok: r.ok,
+                detail: r.detail,
+            },
         })
     }
 
@@ -1779,9 +1812,47 @@ impl FfiEvent {
                     .collect(),
                 finished,
             }),
+            Self::CommandListRequest => Kind::CommandListRequest(proto::CommandListRequest {}),
+            Self::CommandList { commands, note } => Kind::CommandList(proto::CommandList {
+                commands: (commands.into_iter())
+                    .map(|c| proto::SavedCommand {
+                        id: c.id,
+                        name: c.name,
+                    })
+                    .collect(),
+                note,
+            }),
+            Self::RunCommand { id } => Kind::RunCommand(proto::RunCommand { id }),
+            Self::CommandResult { id, ok, detail } => {
+                Kind::CommandResult(proto::CommandResult { id, ok, detail })
+            }
         };
         proto::Event { kind: Some(kind) }
     }
+}
+
+/// Phone as a remote: a command saved on a computer, as the phone lists it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiSavedCommand {
+    pub id: String,
+    pub name: String,
+}
+
+/// Phone as a remote: one key press for a typed character (US layout), see `text_keys`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiKeyStroke {
+    pub hid: u16,
+    pub modifiers: u8,
+}
+
+/// Phone as a remote: the key presses that type `text` on a computer (US layout; characters
+/// with no key are left out).
+#[uniffi::export]
+pub fn text_keys(text: String) -> Vec<FfiKeyStroke> {
+    text.chars()
+        .filter_map(ferry_core::keymap::char_to_hid)
+        .map(|(hid, modifiers)| FfiKeyStroke { hid, modifiers })
+        .collect()
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
