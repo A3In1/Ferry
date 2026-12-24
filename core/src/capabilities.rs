@@ -19,6 +19,9 @@ pub const LINK_UPGRADE: &str = "link.upgrade/1";
 /// Instant hotspot: an Android phone shares its hotspot's name with a computer it allows, and
 /// the computer asks for it when its internet drops (HotspotDetails, HotspotRequest).
 pub const NET_HOTSPOT: &str = "net.hotspot/1";
+/// Photos and scans from the phone: recent photos, and a photo or a scan taken for a computer
+/// (PhotoListRequest, PhotoList, PhotoGet, CaptureRequest, CaptureResult).
+pub const MEDIA_PHOTOS: &str = "media.photos/1";
 /// The Phone Link rule (P8.4): PhoneLinkState from a Windows computer.
 pub const PHONELINK: &str = "phonelink/1";
 /// Cursor and keyboard over datagrams between computers (P9).
@@ -36,6 +39,7 @@ pub const SUPPORTED: &[&str] = &[
     FILE_MANIFEST,
     LINK_UPGRADE,
     NET_HOTSPOT,
+    MEDIA_PHOTOS,
     PHONELINK,
     SCREEN_FSP2,
     MEDIA_CAMERA,
@@ -163,6 +167,14 @@ const ROWS: &[Row] = &[
         label: "Instant hotspot",
         needs: &[NET_HOTSPOT],
         // an iPhone's Personal Hotspot is Apple's own (Instant Hotspot on a Mac)
+        pair_ok: |a, b| (a == "android" && is_computer(b)) || (b == "android" && is_computer(a)),
+        pair_reason: "needs an Android phone with a computer",
+    },
+    Row {
+        id: "phone_photos",
+        label: "Photos and scans from the phone",
+        needs: &[MEDIA_PHOTOS],
+        // an iPhone has Apple's own Continuity Camera with a Mac
         pair_ok: |a, b| (a == "android" && is_computer(b)) || (b == "android" && is_computer(a)),
         pair_reason: "needs an Android phone with a computer",
     },

@@ -181,6 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self?.model.togglePhoneSound(peer)
             }.symbol("speaker.wave.2")
                 .tip("Play \(peer.name)'s music and video sound on this Mac. Turn on Sound in Ferry on the phone first; Android asks there."),
+            ClosureItem("Recent Photos…") { [weak self] in self?.model.openPhotos(peer) }.symbol("photo.on.rectangle")
+                .tip("See \(peer.name)'s recent photos and copy the ones you pick. Allow this Mac under Photos and scans in Ferry on the phone first."),
+            ClosureItem("Take Photo") { [weak self] in self?.model.askCapture(peer, scan: false) }.symbol("camera.viewfinder")
+                .tip("Take a photo on \(peer.name). It goes on this Mac's clipboard, ready to paste."),
+            ClosureItem("Scan Document") { [weak self] in self?.model.askCapture(peer, scan: true) }.symbol("doc.viewfinder")
+                .tip("Scan a document on \(peer.name). The PDF goes on this Mac's clipboard, ready to paste."),
             .separator(),
             ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane")
                 .tip("You can also drop files on the Ferry icon in the menu bar"),

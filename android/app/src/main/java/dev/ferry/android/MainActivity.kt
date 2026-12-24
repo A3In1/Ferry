@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -452,6 +453,9 @@ private fun Home(ui: HomeUi) {
     val filesPeers by FilesPeers.allowed.collectAsStateWithLifecycle()
     val hotspotPeers by Hotspot.allowed.collectAsStateWithLifecycle()
     val hotspotName by Hotspot.name.collectAsStateWithLifecycle()
+    val photosPeers by Photos.allowed.collectAsStateWithLifecycle()
+    // asked when the first computer is allowed under Photos and scans
+    val photoAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var forgetting by remember { mutableStateOf<FfiPeer?>(null) }
     val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble) }
     val running = node != null
@@ -550,6 +554,25 @@ private fun Home(ui: HomeUi) {
                     "When a computer you pick here has no internet, this phone asks you to turn on your hotspot, and the computer joins it. Android doesn't let apps turn the hotspot on by themselves, so it takes one tap.",
                 ) {
                     HotspotSettings(peers.filter { it.platform in setOf("macos", "windows", "linux") }, hotspotPeers, hotspotName)
+                }
+                Section(
+                    "Photos and scans",
+                    "Computers you switch on here can show this phone's recent photos, copy the ones you pick, and ask you for a photo or a document scan, which you take here.",
+                ) {
+                    peers.filter { it.platform in setOf("macos", "windows", "linux") }.forEach { p ->
+                        val allowed = p.id in photosPeers
+                        Item(
+                            p.name,
+                            if (allowed) "Can see recent photos and ask for photos and scans" else "Can't see this phone's photos",
+                            Modifier.toggleable(allowed, role = Role.Switch) {
+                                Photos.set(p.id, it)
+                                if (it && !Photos.canRead(ctx)) photoAccess.launch(Photos.readPermission)
+                            },
+                        ) { Switch(checked = allowed, onCheckedChange = null) }
+                    }
+                    if (photosPeers.isNotEmpty() && !Photos.canRead(ctx)) {
+                        Fix("Photo access is off, so your computers can't see recent photos.") { photoAccess.launch(Photos.readPermission) }
+                    }
                 }
                 ConnectionSection(ui.bluetooth, usb = Ferry.usbListening.collectAsStateWithLifecycle().value, running)
             }

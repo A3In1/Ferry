@@ -64,6 +64,10 @@ extension AppModel {
             guard self.peer(peer)?.platform == "android" else { return } // only Android phones share one
             phoneHotspot?.received(ssid: ssid, password: password, from: peer, name: peerName(peer) ?? "Your phone")
             onChange()
+        case let .photoList(photos, note):
+            photoList(photos, note: note, from: peer) // PhonePhotos.swift
+        case let .captureResult(id, ok, detail):
+            captureResult(id: id, ok: ok, detail: detail)
         case let .dnd(on):
             phoneDndChanged(on, peer: peer) // WifiFocus.swift
         case let .phoneRunning(running):
@@ -84,7 +88,7 @@ extension AppModel {
             runPhoneCommand(id, from: peer)
         case .notificationAction, .mediaCommand, .ring, .smsThreadsRequest, .smsMessagesRequest, .smsSend, .smsMarkRead, .callCommand,
              .callLogRequest, .fsListRequest, .fsGet, .wifiNetwork, .callDial, .phoneLinkState, .migrateReport, .commandList, .commandResult,
-             .hotspotRequest:
+             .hotspotRequest, .photoListRequest, .photoGet, .captureRequest:
             break // computer → phone, or phone → phone
         }
     }
