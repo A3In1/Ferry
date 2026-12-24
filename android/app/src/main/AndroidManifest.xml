@@ -34,6 +34,8 @@
     <!-- Sound: AudioPlaybackCapture needs it, and a mediaProjection service to run in -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Unlocking a computer: the phone's own fingerprint, face or screen-lock check -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Find my phone. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Bluetooth (API 31+ only; the feature is hidden below): presence scan + L2CAP bridge to the Mac.
@@ -160,6 +162,33 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Photos and scans: takes the photo a computer asked for, sends it, closes. -->
+        <activity
+            android:name=".CaptureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Unlocking a computer: the phone's own check, then the signed answer; closes. -->
+        <activity
+            android:name=".UnlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Photos and scans: the camera app writes into cache/captures through this. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.captures"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/capture_paths" />
+        </provider>
 
         <!-- Notification mirroring + media sessions; only the system can bind it. -->
         <service

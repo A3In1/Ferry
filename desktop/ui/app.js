@@ -150,6 +150,12 @@ async function refreshPeers(force = false) {
         refreshHotspot();
       }, "Join this phone's hotspot (Android asks you to turn it on with one tap)"));
     }
+    // Photos and scans from an Android phone (allowed per computer in Ferry on the phone)
+    if (p.platform === 'android' && p.connected) {
+      acts.append(action(p, 'photos', 'Recent photos', () => openPhotos(p)));
+      acts.append(action(p, 'photo', 'Take photo', () => takeCapture(p, false), 'Take a photo on the phone; it opens here'));
+      acts.append(action(p, 'scan', 'Scan document', () => takeCapture(p, true), 'Scan a document on the phone; the PDF opens here'));
+    }
     acts.append(action(p, 'continue', 'Continue on', async () => notice(await call('continue_on', { peer: p.id })),
       'Send the link or text on the clipboard'));
     acts.append(action(p, 'forget', 'Forget', async () => {
@@ -432,6 +438,49 @@ function when(ms) {
   const d = new Date(ms);
   return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString();
 }
+// --- Photos and scans from the phone ---
+let photosPeer = null;
+const pickedPhotos = new Set();
+async function openPhotos(p) {
+  photosPeer = p;
+  pickedPhotos.clear();
+  $('photosTitle').textContent = `Recent photos on ${p.name}`;
+  $('photosNote').textContent = 'Asking the phone…';
+  show($('photosNote'), true);
+  $('photoGrid').replaceChildren();
+  $('photosGet').disabled = true;
+  show($('photos'), true);
+  await call('photos_list', { peer: p.id });
+}
+async function takeCapture(p, scan) {
+  const time = new Date().toLocaleTimeString([], { hour12: false }).replace(/:/g, '.');
+  notice(await call('capture', { peer: p.id, scan, time }));
+}
+$('closePhotos').onclick = () => { show($('photos'), false); photosPeer = null; };
+$('photosGet').onclick = async () => {
+  if (!photosPeer || pickedPhotos.size === 0) return;
+  await call('photos_get', { peer: photosPeer.id, ids: [...pickedPhotos] });
+  notice(`Copying ${pickedPhotos.size === 1 ? 'the photo' : `${pickedPhotos.size} photos`} to your downloads folder.`);
+};
+listen('photo-list', (e) => {
+  if (!photosPeer || e.payload.peer !== photosPeer.id) return;
+  const { photos, note } = e.payload;
+  $('photosNote').textContent = note || (photos.length ? '' : 'No photos on the phone.');
+  show($('photosNote'), !!$('photosNote').textContent);
+  const ul = $('photoGrid');
+  ul.replaceChildren();
+  for (const ph of photos) {
+    const box = el('input', { type: 'checkbox' });
+    box.setAttribute('aria-label', ph.name);
+    box.onchange = () => {
+      if (box.checked) pickedPhotos.add(ph.id); else pickedPhotos.delete(ph.id);
+      $('photosGet').disabled = pickedPhotos.size === 0;
+    };
+    const pic = ph.preview ? el('img', { src: ph.preview, alt: '' }) : el('span', {});
+    ul.append(el('li', {}, el('label', { title: `${ph.name}${ph.taken_ms ? ` · ${when(ph.taken_ms)}` : ''}` }, pic, box, el('span', { className: 'name', textContent: ph.name }))));
+  }
+});
+
 async function openTexts(p) {
   textsPeer = p;
   openThread = null;
@@ -618,6 +667,7 @@ async function loadSettings() {
   $('setLinks').checked = s.open_links;
   $('setNotif').checked = s.phone_notifications;
   $('setHotspot').checked = s.instant_hotspot;
+  $('setUnlock').checked = s.unlock;
   $('setUpdates').checked = s.auto_update_check;
   $('setDnd').checked = s.dnd_sync;
   const dnd = await invoke('dnd_mechanism').catch(() => '');
@@ -632,11 +682,14 @@ async function loadSettings() {
     s.open_links = $('setLinks').checked;
     s.phone_notifications = $('setNotif').checked;
     s.instant_hotspot = $('setHotspot').checked;
+    s.unlock = $('setUnlock').checked;
     s.auto_update_check = $('setUpdates').checked;
     s.dnd_sync = $('setDnd').checked;
     await call('set_settings', { settings: s });
   };
   for (const id of ['setClip', 'setLinks', 'setNotif', 'setHotspot', 'setUpdates', 'setDnd']) $(id).onchange = save;
+  $('setUnlock').onchange = async () => { await save(); refreshUnlock(); };
+  refreshUnlock();
   // commands a phone may run (by name; the command line stays here)
   const drawCommands = () => {
     $('cmdList').replaceChildren(...s.commands.map((c, i) => {
@@ -658,6 +711,21 @@ async function loadSettings() {
     drawCommands();
   };
 }
+
+// --- Unlocking the lock screen with the phone (Linux) ---
+async function refreshUnlock() {
+  let linux = false, phone = null, code = null;
+  try { [linux, phone, code] = await invoke('unlock_state'); } catch { return; }
+  show($('unlockBox'), linux);
+  const on = $('setUnlock').checked;
+  $('unlockState').textContent = !on
+    ? 'Your phone asks for its fingerprint, face or screen lock each time. Your password always works too.'
+    : phone
+      ? `${phone} can unlock this computer (code ${code}). Add Ferry's line to your screen locker's PAM file as the README shows, if you haven't.`
+      : 'Now turn on Unlock for this computer in Ferry on your Android phone, and check that both show the same code.';
+  show($('unlockForget'), !!phone);
+}
+$('unlockForget').onclick = async () => { await call('unlock_forget'); refreshUnlock(); };
 
 // --- Check for Updates (GitHub releases; the download itself happens on the release page) ---
 function showUpdate(info) {

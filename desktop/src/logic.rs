@@ -86,6 +86,50 @@ pub fn netsh_profile_in_use(out: &str, name: &str) -> bool {
     false
 }
 
+/// Standard base64, for the photo previews the window shows as `data:` URLs.
+pub fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= c.len() {
+                out.push(T[(n >> shift) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Photos and scans: one of the phone's recent photos as the window shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PhotoView {
+    pub id: String,
+    pub name: String,
+    pub taken_ms: i64,
+    pub size: u64,
+    /// A `data:image/jpeg` URL, or "" without a preview.
+    pub preview: String,
+}
+
+pub fn photo_view(p: &ferry_core::proto::Photo) -> PhotoView {
+    PhotoView {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        taken_ms: p.taken_ms,
+        size: p.size,
+        preview: if p.preview.is_empty() {
+            String::new()
+        } else {
+            format!("data:image/jpeg;base64,{}", base64(&p.preview))
+        },
+    }
+}
+
 /// The name of the temporary Wi-Fi profile on every desktop.
 pub const DIRECT_PROFILE: &str = "Ferry direct link";
 
@@ -102,6 +146,8 @@ pub struct Settings {
     /// Instant hotspot: when the internet drops, ask the phone that shared its hotspot to turn
     /// it on, and join it. Off until the person turns it on.
     pub instant_hotspot: bool,
+    /// Unlocking this computer's lock screen with the phone (Linux). Off until turned on.
+    pub unlock: bool,
     /// Links sent from a phone open in the browser.
     pub open_links: bool,
     /// Devices whose direct Wi-Fi link may start without asking ("Always for this device").
@@ -173,6 +219,7 @@ impl Default for Settings {
             clipboard_sync: true,
             phone_notifications: !cfg!(windows),
             instant_hotspot: false,
+            unlock: false,
             open_links: true,
             direct_always: Vec::new(),
             phone_link: HashMap::new(),
@@ -833,6 +880,16 @@ mod tests {
         assert!(command_to_run(&s, "other", "c1").is_none());
         assert!(!reply_ok("  "));
         assert!(!reply_ok(&"x".repeat(17 << 10)));
+    }
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[0xFF, 0xD8, 0xFF]), "/9j/");
     }
 
     #[test]

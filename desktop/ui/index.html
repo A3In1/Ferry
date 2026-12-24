@@ -63,6 +63,16 @@
     </div>
   </section>
 
+  <section id="photos" hidden>
+    <h2 id="photosTitle">Recent photos</h2>
+    <p id="photosNote" class="muted">Asking the phone…</p>
+    <ul id="photoGrid" class="thumbs"></ul>
+    <div class="row">
+      <button id="photosGet" disabled>Copy to this computer</button>
+      <button id="closePhotos" class="quiet">Close</button>
+    </div>
+  </section>
+
   <section id="texts" hidden>
     <h2 id="textsTitle">Texts</h2>
     <div id="threadsBox">
@@ -158,6 +168,11 @@
     <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
     <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
     <label><input type="checkbox" id="setHotspot"> When the internet drops, ask my phone to turn on its hotspot and join it</label>
+    <div id="unlockBox" hidden>
+      <label><input type="checkbox" id="setUnlock"> Unlock this computer's lock screen with my phone</label>
+      <p id="unlockState" class="muted"></p>
+      <button id="unlockForget" class="quiet" type="button" hidden>Stop unlocking with this phone</button>
+    </div>
     <p id="controlOff" class="muted" hidden></p>
     <p class="muted">Received files go to <span id="dlDir"></span></p>
     <h3>Commands your phone can run</h3>

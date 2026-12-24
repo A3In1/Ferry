@@ -438,6 +438,39 @@ into a one-tap notification that opens the hotspot setting. The computer then jo
 | Asking over Bluetooth (the Mac and Linux keep a Bluetooth link to the phone with no Wi-Fi); Windows has no Bluetooth link yet, so it tries to join when the person turns the hotspot on | ✅ code; ⏳ with a phone |
 | Joining: Linux through NetworkManager (profile *Ferry phone hotspot*, never auto-connects), Windows through `netsh wlan` (same name, manual), the Mac through CoreWLAN (needs Location access to see network names, like Share Wi-Fi); **Use phone hotspot** and **Leave phone hotspot** by hand | ✅ code; ⏳ on each system with a phone |
 | iPhone: Apple's own Instant Hotspot covers it | – |
+## Photos and scans from the phone
+
+An Android phone's recent photos on a computer, and a photo or a document scan taken on the phone for it
+(`core/src/photos.rs`, `android/.../Photos.kt`, `mac/Sources/Ferry/PhonePhotos.swift`, the desktop window).
+
+| Item | Result |
+|---|---|
+| Off until the person allows each computer under *Photos and scans* on the phone (Android then asks for photo access, or the photos picked on Android 14+); a computer that isn't allowed gets a note saying so | ✅ `PhotosTest` |
+| **Recent photos**: the 24 newest with previews (256 px, at most 32 KiB each, checked again on the computer); the ones picked come as an ordinary transfer into Downloads; the computer names photos only by the phone's own ids, which must be digits | ✅ `photos.rs` and `PhotosTest` tests; ⏳ with a phone |
+| **Take photo** and **Scan document**: the phone shows a notification (or opens the camera at once while Ferry is open), the person takes it with the phone's camera app, and it comes under the name the computer asked for. A scan is a one-page PDF, greyscale with more contrast (no edge finding yet). On the Mac it goes on the clipboard, ready to paste, like Continuity Camera; on Windows and Linux it opens in its app. Cancelling on the phone tells the computer | ✅ code; ⏳ with a phone |
+| iPhone: Apple's own Continuity Camera covers a Mac | – |
+## Unlock the computer with the phone (Linux)
+
+A Linux lock screen unlocked by an Android phone after the person confirms on the phone, every time
+(`core/src/unlock.rs`, `pam/`, `desktop/src/unlock.rs`, `android/.../Unlock.kt`; the design is spec section 12).
+
+| Item | Result |
+|---|---|
+| Off on both sides until turned on: *Unlock this computer's lock screen with my phone* in the desktop settings, then *Unlock your computers* for that computer on the phone. The computer keeps the phone's key only after the person checks the same six-digit code on both screens | ✅ |
+| The phone's key: P-256 in the Android Keystore (StrongBox where the phone has it), usable only right after its own fingerprint, face or screen-lock check, every time; it stops working when a fingerprint or face is added. Android 11 or newer with a screen lock | ✅ code, `UnlockTest`; ⏳ with a phone |
+| Each try: a fresh 32-byte challenge; the phone signs it with both device ids, the account and the time; the computer accepts the answer once, within 30 s, only over USB, Bluetooth, the same local network or the same Wi-Fi access point (never the relay alone), and stops after 3 refused or failed tries or 72 hours after signing in to the session | ✅ `core/src/unlock.rs` tests |
+| `pam_ferry.so` answers only for the account whose socket it is (owned by that user, in their runtime folder), never for root, waits at most 25 s, and never returns a failure: anything but a signed yes falls through to the password. No Ferry running (after a restart, at the first sign-in) means the password | ✅ `pam/` tests, and checked with `pamtester` against a test socket |
+| Windows (needs the password kept encrypted to the phone) and the Mac (no public way) | not built |
+
+To use it, build the module with `cargo build -p pam-ferry --release`, copy `target/release/libpam_ferry.so` to your
+system's PAM folder as `pam_ferry.so` (`/usr/lib/x86_64-linux-gnu/security/` on Debian and Ubuntu,
+`/usr/lib64/security/` on Fedora), and add this as the first `auth` line of your screen locker's own PAM file only
+(`/etc/pam.d/gdm-password` on GNOME, `kde` on Plasma, `swaylock`, `xscreensaver`), never `common-auth`, `login`,
+`sudo` or `polkit-1`:
+
+```
+auth sufficient pam_ferry.so
+```
 
 ## Check for Updates
 

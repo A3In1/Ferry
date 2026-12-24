@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -452,6 +453,10 @@ private fun Home(ui: HomeUi) {
     val filesPeers by FilesPeers.allowed.collectAsStateWithLifecycle()
     val hotspotPeers by Hotspot.allowed.collectAsStateWithLifecycle()
     val hotspotName by Hotspot.name.collectAsStateWithLifecycle()
+    val photosPeers by Photos.allowed.collectAsStateWithLifecycle()
+    // asked when the first computer is allowed under Photos and scans
+    val photoAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val unlockPeers by Unlock.allowed.collectAsStateWithLifecycle()
     var forgetting by remember { mutableStateOf<FfiPeer?>(null) }
     val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble) }
     val running = node != null
@@ -550,6 +555,44 @@ private fun Home(ui: HomeUi) {
                     "When a computer you pick here has no internet, this phone asks you to turn on your hotspot, and the computer joins it. Android doesn't let apps turn the hotspot on by themselves, so it takes one tap.",
                 ) {
                     HotspotSettings(peers.filter { it.platform in setOf("macos", "windows", "linux") }, hotspotPeers, hotspotName)
+                }
+                Section(
+                    "Photos and scans",
+                    "Computers you switch on here can show this phone's recent photos, copy the ones you pick, and ask you for a photo or a document scan, which you take here.",
+                ) {
+                    peers.filter { it.platform in setOf("macos", "windows", "linux") }.forEach { p ->
+                        val allowed = p.id in photosPeers
+                        Item(
+                            p.name,
+                            if (allowed) "Can see recent photos and ask for photos and scans" else "Can't see this phone's photos",
+                            Modifier.toggleable(allowed, role = Role.Switch) {
+                                Photos.set(p.id, it)
+                                if (it && !Photos.canRead(ctx)) photoAccess.launch(Photos.readPermission)
+                            },
+                        ) { Switch(checked = allowed, onCheckedChange = null) }
+                    }
+                    if (photosPeers.isNotEmpty() && !Photos.canRead(ctx)) {
+                        Fix("Photo access is off, so your computers can't see recent photos.") { photoAccess.launch(Photos.readPermission) }
+                    }
+                }
+                // Unlock: Linux lock screens for now (spec 12)
+                val lockScreens = peers.filter { it.platform == "linux" }
+                if (lockScreens.isNotEmpty()) Section(
+                    "Unlock your computers",
+                    "A computer switched on here can ask this phone to unlock its lock screen. You confirm each time with your fingerprint, face or screen lock, only nearby, and its password always works too.",
+                ) {
+                    val unavailable = remember { Unlock.unavailable(ctx) }
+                    lockScreens.forEach { p ->
+                        val on = p.id in unlockPeers
+                        val code = remember(p.id, on) { if (on) Unlock.code(p.id) else null }
+                        Item(
+                            p.name,
+                            unavailable ?: if (on) "Can ask to unlock. Code ${code ?: "unknown"}: check the computer shows the same" else "Can't ask this phone to unlock it",
+                            Modifier.toggleable(on, enabled = unavailable == null, role = Role.Switch) {
+                                Unlock.set(ctx, p.id, it)?.let { why -> Ferry.toast(ctx, why) }
+                            },
+                        ) { Switch(checked = on, onCheckedChange = null, enabled = unavailable == null) }
+                    }
                 }
                 ConnectionSection(ui.bluetooth, usb = Ferry.usbListening.collectAsStateWithLifecycle().value, running)
             }

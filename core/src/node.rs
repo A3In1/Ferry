@@ -1309,6 +1309,29 @@ impl Node {
         Some(p)
     }
 
+    /// Unlocking with the phone: the session's selected path is nearby, meaning USB, Bluetooth
+    /// or the same local network (a private, link-local or loopback address), or both devices
+    /// report the same Wi-Fi access point. Never the relay or a path across the internet alone.
+    pub fn nearby(&self, peer_id: &str) -> bool {
+        let Ok(id) = identity::parse_device_id(peer_id) else {
+            return false;
+        };
+        let sessions = self.sessions.lock().unwrap();
+        let Some(s) = sessions
+            .get(&id)
+            .filter(|s| s.conn.close_reason().is_none())
+        else {
+            return false;
+        };
+        let local = s.conn.paths().iter().any(|p| {
+            p.is_selected()
+                && matches!(p.remote_addr(), iroh::TransportAddr::Ip(a) if local_ip(a.ip()))
+        });
+        drop(sessions);
+        // or both on the same Wi-Fi access point (by the phone's own report of it)
+        local || self.peer_session(peer_id).is_some_and(|p| p.same_network)
+    }
+
     /// The capability table with `peer_id` (T2, T50): from the live session's agreed features
     /// and platforms, or, without a session, as if the peer spoke only what it spoke before
     /// negotiation (the safe answer until it connects).
@@ -2546,5 +2569,42 @@ mod tests {
         assert_eq!(dials.lock().unwrap().len(), 1, "b still uses it");
         drop(b);
         assert!(dials.lock().unwrap().is_empty());
+    }
+}
+
+/// A local address: loopback (the USB and Bluetooth bridges), private or link-local, IPv4 or IPv6.
+pub fn local_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
+        std::net::IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return local_ip(v4.into());
+            }
+            let first = v.segments()[0];
+            v.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_ip_tests {
+    #[test]
+    fn local_addresses() {
+        for a in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.5",
+            "172.16.0.9",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.5",
+        ] {
+            assert!(super::local_ip(a.parse().unwrap()), "{a}");
+        }
+        for a in ["8.8.8.8", "100.64.1.1", "2001:db8::1", "::ffff:8.8.8.8"] {
+            assert!(!super::local_ip(a.parse().unwrap()), "{a}");
+        }
     }
 }

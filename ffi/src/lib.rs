@@ -1240,6 +1240,48 @@ pub enum FfiEvent {
     HotspotRequest {
         automatic: bool,
     },
+    /// Photos and scans, computer → phone: list recent photos (at most 24).
+    PhotoListRequest {
+        limit: u32,
+    },
+    /// Phone → computer: recent photos with previews (empty with a note when not allowed).
+    PhotoList {
+        photos: Vec<FfiPhoto>,
+        note: String,
+    },
+    /// Computer → phone: send these photos (they come as a file transfer).
+    PhotoGet {
+        ids: Vec<String>,
+    },
+    /// Computer → phone: take a photo (or scan a document, as a PDF) for me, named `name`.
+    CaptureRequest {
+        scan: bool,
+        id: String,
+        name: String,
+    },
+    /// Phone → computer: the capture was sent (ok), or won't come (`detail` says why).
+    CaptureResult {
+        id: String,
+        ok: bool,
+        detail: String,
+    },
+    /// Unlocking with the phone, phone → computer: its public unlock key (SPKI DER); empty = withdrawn.
+    UnlockEnroll {
+        public_key: Vec<u8>,
+    },
+    /// Computer → phone: please confirm and sign this challenge (see `unlock_message`).
+    UnlockRequest {
+        challenge: Vec<u8>,
+        account: String,
+        time_ms: i64,
+    },
+    /// Phone → computer: the signature, or why not.
+    UnlockAnswer {
+        challenge: Vec<u8>,
+        ok: bool,
+        signature: Vec<u8>,
+        detail: String,
+    },
     /// P12: old phone → new phone, the end (or a stop) of a new-phone run.
     MigrateReport {
         moved: Vec<FfiMigrateMoved>,
@@ -1595,6 +1637,47 @@ impl FfiEvent {
             Kind::HotspotRequest(r) => Self::HotspotRequest {
                 automatic: r.automatic,
             },
+            Kind::PhotoListRequest(r) => Self::PhotoListRequest { limit: r.limit },
+            Kind::PhotoList(l) => {
+                let l = ferry_core::photos::clean_list(l);
+                Self::PhotoList {
+                    photos: (l.photos.into_iter())
+                        .map(|p| FfiPhoto {
+                            id: p.id,
+                            name: p.name,
+                            taken_ms: p.taken_ms,
+                            size: p.size,
+                            preview: p.preview,
+                        })
+                        .collect(),
+                    note: l.note,
+                }
+            }
+            Kind::PhotoGet(g) => Self::PhotoGet { ids: g.ids },
+            Kind::CaptureRequest(c) => Self::CaptureRequest {
+                scan: c.kind == proto::capture_request::Kind::Scan as i32,
+                id: c.id,
+                name: c.name,
+            },
+            Kind::CaptureResult(r) => Self::CaptureResult {
+                id: r.id,
+                ok: r.ok,
+                detail: r.detail,
+            },
+            Kind::UnlockEnroll(e) => Self::UnlockEnroll {
+                public_key: e.public_key,
+            },
+            Kind::UnlockRequest(r) => Self::UnlockRequest {
+                challenge: r.challenge,
+                account: r.account,
+                time_ms: r.time_ms,
+            },
+            Kind::UnlockAnswer(a) => Self::UnlockAnswer {
+                challenge: a.challenge,
+                ok: a.ok,
+                signature: a.signature,
+                detail: a.detail,
+            },
             Kind::MigrateReport(r) => Self::MigrateReport {
                 moved: (r.moved.into_iter())
                     .map(|m| FfiMigrateMoved {
@@ -1813,6 +1896,53 @@ impl FfiEvent {
             Self::HotspotRequest { automatic } => {
                 Kind::HotspotRequest(proto::HotspotRequest { automatic })
             }
+            Self::PhotoListRequest { limit } => {
+                Kind::PhotoListRequest(proto::PhotoListRequest { limit })
+            }
+            Self::PhotoList { photos, note } => Kind::PhotoList(proto::PhotoList {
+                photos: (photos.into_iter())
+                    .map(|p| ferry_core::photos::photo(p.id, p.name, p.taken_ms, p.size, p.preview))
+                    .collect(),
+                note,
+            }),
+            Self::PhotoGet { ids } => Kind::PhotoGet(proto::PhotoGet { ids }),
+            Self::CaptureRequest { scan, id, name } => {
+                Kind::CaptureRequest(proto::CaptureRequest {
+                    kind: if scan {
+                        proto::capture_request::Kind::Scan
+                    } else {
+                        proto::capture_request::Kind::Photo
+                    } as i32,
+                    id,
+                    name,
+                })
+            }
+            Self::CaptureResult { id, ok, detail } => {
+                Kind::CaptureResult(proto::CaptureResult { id, ok, detail })
+            }
+            Self::UnlockEnroll { public_key } => {
+                Kind::UnlockEnroll(proto::UnlockEnroll { public_key })
+            }
+            Self::UnlockRequest {
+                challenge,
+                account,
+                time_ms,
+            } => Kind::UnlockRequest(proto::UnlockRequest {
+                challenge,
+                account,
+                time_ms,
+            }),
+            Self::UnlockAnswer {
+                challenge,
+                ok,
+                signature,
+                detail,
+            } => Kind::UnlockAnswer(proto::UnlockAnswer {
+                challenge,
+                ok,
+                signature,
+                detail,
+            }),
             Self::MigrateReport {
                 moved,
                 skipped,
@@ -1948,6 +2078,66 @@ pub fn hotspot_details_problem(ssid: String, password: String) -> Option<String>
     ferry_core::hotspot::valid_details(&ssid, &password)
         .err()
         .map(str::to_string)
+}
+
+/// Photos and scans: one of the phone's recent photos.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPhoto {
+    pub id: String,
+    pub name: String,
+    /// Unix ms, 0 = unknown.
+    pub taken_ms: i64,
+    pub size: u64,
+    /// JPEG, at most `photo_preview_px` on the long side and `photo_preview_max_bytes`; empty = none.
+    pub preview: Vec<u8>,
+}
+
+/// Photos and scans: how many photos to list for a request of `limit` (0 = the most).
+#[uniffi::export]
+pub fn photo_list_len(limit: u32) -> u32 {
+    ferry_core::photos::list_len(limit) as u32
+}
+
+/// Photos and scans: the longest side of a preview, in pixels.
+#[uniffi::export]
+pub fn photo_preview_px() -> u32 {
+    ferry_core::photos::PREVIEW_PX
+}
+
+/// Photos and scans: the largest preview, in bytes.
+#[uniffi::export]
+pub fn photo_preview_max_bytes() -> u32 {
+    ferry_core::photos::MAX_PREVIEW_BYTES as u32
+}
+
+/// Photos and scans: the file name a computer asks for ("Scan from Pixel 18.20.31.pdf").
+#[uniffi::export]
+pub fn capture_name(scan: bool, phone: String, time: String) -> String {
+    ferry_core::photos::capture_name(scan, &phone, &time)
+}
+
+/// Photos and scans: `saved` is the capture named `expected` (maybe numbered "… (2)").
+#[uniffi::export]
+pub fn is_capture(saved: String, expected: String) -> bool {
+    ferry_core::photos::is_capture(&saved, &expected)
+}
+
+/// Unlocking with the phone: the bytes the phone signs for one challenge.
+#[uniffi::export]
+pub fn unlock_message(
+    computer_id: String,
+    phone_id: String,
+    account: String,
+    challenge: Vec<u8>,
+    time_ms: i64,
+) -> Vec<u8> {
+    ferry_core::unlock::message(&computer_id, &phone_id, &account, &challenge, time_ms)
+}
+
+/// Unlocking with the phone: the six digits both screens show for an unlock key.
+#[uniffi::export]
+pub fn unlock_code(public_key: Vec<u8>) -> String {
+    ferry_core::unlock::code(&public_key)
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -2286,6 +2476,11 @@ impl FerryNode {
 
     pub fn device_name(&self) -> String {
         self.node.device_name()
+    }
+
+    /// This device's id, as other devices know it (for `unlock_message`).
+    pub fn device_id(&self) -> String {
+        self.node.device_id()
     }
 
     /// `ferry://pair?...` ticket for a QR code; valid 10 minutes, single use.
@@ -2667,6 +2862,12 @@ impl FerryNode {
                 reason: c.reason,
             })
             .collect()
+    }
+
+    /// Unlocking with the phone: `peer_id` is reached over USB, Bluetooth or the same local
+    /// network right now (never only over the relay).
+    pub fn nearby(&self, peer_id: String) -> bool {
+        self.node.nearby(&peer_id)
     }
 
     /// The live session's view of `peer_id`; none while not connected.

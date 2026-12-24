@@ -208,6 +208,16 @@ message Event {
     // Instant hotspot (Android phone with a computer; off on the phone until allowed per computer)
     HotspotDetails hotspot_details = 39; // phone → computer
     HotspotRequest hotspot_request = 40; // computer → phone
+    // Photos and scans from the phone (off on the phone until allowed per computer)
+    PhotoListRequest photo_list_request = 41; // computer → phone
+    PhotoList photo_list = 42;                // phone → computer
+    PhotoGet photo_get = 43;                  // computer → phone; the files come as a transfer
+    CaptureRequest capture_request = 44;      // computer → phone
+    CaptureResult capture_result = 45;        // phone → computer
+    // Unlocking the computer with the phone (spec 12; Linux lock screens first)
+    UnlockEnroll unlock_enroll = 46;   // phone → computer
+    UnlockRequest unlock_request = 47; // computer → phone
+    UnlockAnswer unlock_answer = 48;   // phone → computer
   }
 }
 message NotifButton {
@@ -288,6 +298,56 @@ message HotspotDetails { // phone → computer; empty ssid = forget it (no longe
 }
 message HotspotRequest { // computer → phone: no internet here, please turn the hotspot on
   bool automatic = 1;    // true = sent by itself when the internet dropped, false = the person asked
+}
+// Photos and scans from the phone: its recent photos (small previews; the photos themselves come
+// as an ordinary file transfer), and a photo or a scan taken on the phone for this computer.
+message PhotoListRequest {
+  uint32 limit = 1; // the phone sends at most 24 whatever is asked
+}
+message Photo {
+  string id = 1;       // the phone's own id for it (opaque)
+  string name = 2;
+  int64 taken_ms = 3;  // Unix ms, 0 = unknown
+  uint64 size = 4;
+  bytes preview = 5;   // JPEG, at most 256 px on the long side and 32 KiB
+}
+message PhotoList { // empty with a note when this computer may not see photos
+  repeated Photo photos = 1;
+  string note = 2;
+}
+message PhotoGet {
+  repeated string ids = 1;
+}
+message CaptureRequest {
+  enum Kind {
+    PHOTO = 0;
+    SCAN = 1; // a document, as a PDF
+  }
+  Kind kind = 1;
+  string id = 2;
+  string name = 3; // the file name the computer expects (the transfer carries this name)
+}
+message CaptureResult { // after the file was sent (ok), or when it won't come
+  string id = 1;
+  bool ok = 2;
+  string detail = 3; // why not, e.g. "Cancelled on the phone"
+}
+// Unlocking the computer with the phone (spec 12). The phone signs each challenge with a P-256
+// key from the Android Keystore that works only right after its own fingerprint, face or screen
+// lock check; the computer checks the signature, the time and that the link is nearby.
+message UnlockEnroll { // the phone's public unlock key for this computer, SPKI DER; empty = withdrawn
+  bytes public_key = 1;
+}
+message UnlockRequest {
+  bytes challenge = 1; // 32 fresh random bytes
+  string account = 2;  // the account the lock screen is for
+  int64 time_ms = 3;   // the computer's clock, Unix ms
+}
+message UnlockAnswer {
+  bytes challenge = 1;
+  bool ok = 2;
+  bytes signature = 3; // ECDSA P-256 SHA-256, DER, over ferry_core::unlock::message
+  string detail = 4;   // why not, e.g. "Declined on the phone"
 }
 message MigrateReport { // P12: the end (or a stop) of a new-phone run
   repeated MigrateMoved moved = 1;

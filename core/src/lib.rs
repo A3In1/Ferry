@@ -22,12 +22,14 @@ pub mod media;
 pub mod migrate;
 pub mod node;
 pub mod pairing;
+pub mod photos;
 pub mod relay;
 pub mod remote;
 pub mod sanitize;
 pub mod services;
 pub mod trust;
 pub mod tunnel;
+pub mod unlock;
 pub mod upgrade;
 pub mod usb;
 #[cfg(test)]

@@ -168,6 +168,8 @@ object Ferry {
         }
         FilesPeers.set(peer.id, false)
         Hotspot.forget(peer.id)
+        Photos.set(peer.id, false)
+        Unlock.forget(peer.id)
         nearby.update { it - peer.id }
         usb.update { it - peer.id }
         if (ble.value == peer.id) Ble.stopBridge()
@@ -334,10 +336,17 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             is FfiEvent.Dnd -> if (Grant.DND in Grants) Dnd.fromMac(ctx, from, e.on)
             // Instant hotspot: only computers switched on under Instant hotspot, with details saved
             is FfiEvent.HotspotRequest -> Hotspot.fromComputer(ctx, peerId, from, e.automatic)
+            // Photos and scans: answered (with a note) when the computer isn't allowed under Photos and scans
+            is FfiEvent.PhotoListRequest -> Photos.onList(ctx, peerId, e.limit)
+            is FfiEvent.PhotoGet -> Photos.onGet(ctx, peerId, e.ids)
+            is FfiEvent.CaptureRequest -> Photos.onCapture(ctx, peerId, from, e.scan, e.id, e.name)
+            // Unlocking a computer: answered with a no at once unless that computer is on under Unlock
+            is FfiEvent.UnlockRequest -> Unlock.fromComputer(ctx, peerId, from, e.challenge, e.account, e.timeMs)
             // Phone → Mac kinds; a Mac shouldn't send them.
             is FfiEvent.Notification, is FfiEvent.NotificationRemoved, is FfiEvent.NowPlaying, is FfiEvent.Battery,
             is FfiEvent.SmsThreads, is FfiEvent.SmsMessages, is FfiEvent.SmsNew, is FfiEvent.SmsRead, is FfiEvent.Call, is FfiEvent.CallLog, is FfiEvent.FsList, is FfiEvent.PhoneRunning,
-            is FfiEvent.Code, is FfiEvent.HotspotDetails -> {}
+            is FfiEvent.Code, is FfiEvent.HotspotDetails, is FfiEvent.PhotoList, is FfiEvent.CaptureResult,
+            is FfiEvent.UnlockEnroll, is FfiEvent.UnlockAnswer -> {}
             // P12: the old phone's report, shown on the new-phone screen
             is FfiEvent.MigrateReport -> NewPhoneReport.last.value = e
             // the phone as a remote: the computer's saved commands and how one went
