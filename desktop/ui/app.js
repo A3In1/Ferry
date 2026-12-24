@@ -49,10 +49,18 @@ function action(p, key, text, onclick, title) {
   return b;
 }
 
+// Phone extras (Android): battery, what's playing, Do Not Disturb, notifications, by phone id.
+const phoneStates = new Map();
+
 async function refreshPeers(force = false) {
   let peers = [];
   try { peers = await invoke('peers'); } catch { return; }
-  const snapshot = JSON.stringify([peers, [...openMore]]);
+  for (const p of peers) {
+    if (p.platform === 'android' && p.connected) phoneStates.set(p.id, await invoke('phone_state', { peer: p.id }).catch(() => null));
+    else phoneStates.delete(p.id);
+  }
+  drawNotifications(peers);
+  const snapshot = JSON.stringify([peers, [...openMore], [...phoneStates]]);
   if (!force && snapshot === lastPeers) return;
   lastPeers = snapshot;
   const ul = $('peers');
@@ -78,12 +86,39 @@ async function refreshPeers(force = false) {
     more.setAttribute('aria-controls', panelId);
     more.setAttribute('aria-label', `More for ${p.name}`);
 
-    const state = el('span', { className: 'sub', textContent: p.connected ? 'Connected' : 'Not connected' });
+    const ps = phoneStates.get(p.id);
+    const status = [p.connected ? 'Connected' : 'Not connected'];
+    if (ps?.battery) status.push(`battery ${ps.battery}`);
+    if (ps?.state.dnd) status.push('Do Not Disturb on');
+    const state = el('span', { className: 'sub', textContent: status.join(' · ') });
     const head = el('div', { className: 'head' }, el('span', { className: 'grow name' }, p.name, state), send, more);
+    const rows = [head];
+    // what the phone is playing, with its controls
+    const playing = ps?.state.playing;
+    if (playing) {
+      const what = [playing.title, playing.artist].filter(Boolean).join(' · ') || playing.app;
+      const ctl = (key, text, label, cmd) => {
+        const b = action(p, key, text, () => call('media', { peer: p.id, cmd }));
+        b.setAttribute('aria-label', label);
+        return b;
+      };
+      rows.push(el('div', { className: 'head playing' },
+        el('span', { className: 'grow sub', textContent: `${playing.playing ? 'Playing' : 'Paused'}: ${what}` }),
+        ctl('prev', '⏮', 'Previous', 'previous'),
+        ctl('pp', playing.playing ? '⏸' : '▶', playing.playing ? 'Pause' : 'Play', 'play_pause'),
+        ctl('next', '⏭', 'Next', 'next')));
+    }
 
     const acts = el('div', { className: 'row' });
     if (p.phone && p.connected) {
       acts.append(action(p, 'texts', 'Texts', () => openTexts(p)));
+      acts.append(action(p, 'files', 'Files', () => openFiles(p), 'Browse the phone\'s files (turn on Files for this computer in Ferry on the phone)'));
+      acts.append(action(p, 'ring', 'Ring', async () => {
+        await call('ring', { peer: p.id, start: true });
+        if (await ask(`${p.name} is ringing`, 'It rings at full volume, even on silent, until you stop it here or on the phone.', 'Stop ringing', 'Keep ringing')) {
+          await call('ring', { peer: p.id, start: false });
+        }
+      }, 'Find my phone: ring it at full volume'));
       acts.append(action(p, 'remote', 'Use phone', () => call('open_remote', { peer: p.id }),
         'Show and use this phone here (developer mode: wireless debugging on, Remote phone on in Ferry on the phone)'));
     }
@@ -125,7 +160,18 @@ async function refreshPeers(force = false) {
       box.onchange = () => call('set_phone_link', { peer: p.id, linked: box.checked });
       panel.append(el('label', {}, box, ' Phone Link shows its notifications, texts and calls'));
     }
-    ul.append(el('li', { className: 'device' }, head, panel));
+    // the phone's Do Not Disturb; the box moves when the phone reports back
+    if (p.platform === 'android' && p.connected && ps?.state.dnd !== null && ps?.state.dnd !== undefined) {
+      const dnd = el('input', { type: 'checkbox', checked: ps.state.dnd });
+      dnd.dataset.key = `${p.id}:dnd`;
+      dnd.onchange = async () => {
+        const want = dnd.checked;
+        dnd.checked = !want; // until the phone says it changed
+        await call('set_phone_dnd', { peer: p.id, on: want });
+      };
+      panel.append(el('label', {}, dnd, ` Do Not Disturb on ${p.name}`));
+    }
+    ul.append(el('li', { className: 'device' }, ...rows, panel));
   }
   if (focused) ul.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
 }
@@ -206,6 +252,142 @@ $('pairTicket').onclick = async () => {
   $('ticketInput').value = '';
   refreshPeers(true);
 };
+
+// --- phone notifications: the phone's buttons, a reply box, Dismiss (dismissed on the phone too) ---
+let replying = null; // { peer, key, button } while a reply box is open
+let lastNotifs = '';
+function drawNotifications(peers) {
+  const names = new Map(peers.map((p) => [p.id, p.name]));
+  const items = [];
+  for (const [peer, ps] of phoneStates) for (const n of ps?.state.notifications ?? []) items.push({ peer, n });
+  const snapshot = JSON.stringify([items, replying]);
+  if (snapshot === lastNotifs) return;
+  lastNotifs = snapshot;
+  const ul = $('notifList');
+  const focused = ul.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const typed = ul.querySelector('input')?.value ?? '';
+  ul.replaceChildren();
+  show($('notifs'), items.length > 0);
+  for (const { peer, n } of items) {
+    const head = [n.title || n.app, n.title ? n.app : '', phoneStates.size > 1 ? names.get(peer) : ''].filter(Boolean);
+    const body = el('span', { className: 'grow' }, head[0], el('span', { className: 'sub', textContent: [n.text, ...head.slice(1)].filter(Boolean).join(' · ') }));
+    const btn = (key, text, onclick) => {
+      const b = el('button', { className: 'quiet', type: 'button', textContent: text });
+      b.dataset.key = `${peer}:${n.key}:${key}`;
+      b.onclick = onclick;
+      return b;
+    };
+    const li = el('li', { className: 'notif' }, el('div', { className: 'head' }, body));
+    const acts = el('div', { className: 'row' });
+    for (const b of n.buttons) {
+      acts.append(btn(`b:${b.id}`, b.title, async () => {
+        if (b.reply) { replying = { peer, key: n.key, button: b.id, title: b.title }; lastNotifs = ''; drawNotifications(peers); return; }
+        await call('notification_action', { peer, key: n.key, button: b.id, reply: '' });
+        refreshPeers(true);
+      }));
+    }
+    acts.append(btn('dismiss', 'Dismiss', async () => { await call('notification_dismiss', { peer, key: n.key }); refreshPeers(true); }));
+    li.append(acts);
+    if (replying && replying.peer === peer && replying.key === n.key) {
+      const input = el('input', { placeholder: replying.title, value: typed });
+      input.setAttribute('aria-label', `${replying.title} to ${n.title || n.app}`);
+      input.dataset.key = `${peer}:${n.key}:reply`;
+      const send = async () => {
+        await call('notification_action', { peer, key: n.key, button: replying.button, reply: input.value });
+        replying = null;
+        notice('Reply sent');
+        refreshPeers(true);
+      };
+      input.onkeydown = (e) => { if (e.key === 'Enter') send(); if (e.key === 'Escape') { replying = null; lastNotifs = ''; drawNotifications(peers); } };
+      li.append(el('div', { className: 'row' }, input, btn('send', 'Send', send)));
+      setTimeout(() => input.focus());
+    }
+    ul.append(li);
+  }
+  if (focused) ul.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+listen('phone', () => refreshPeers());
+listen('notification-reply', async (e) => {
+  const { peer, key, button } = e.payload;
+  const n = phoneStates.get(peer)?.state.notifications.find((x) => x.key === key);
+  const b = n?.buttons.find((x) => x.id === button);
+  if (!b) return;
+  replying = { peer, key, button, title: b.title };
+  lastNotifs = '';
+  refreshPeers(true);
+});
+
+// --- the phone's files: one folder at a time, as the phone last listed it ---
+let filesPeer = null;
+let filesPath = '';
+let filesPicked = new Set();
+async function openFiles(p) {
+  filesPeer = p;
+  $('filesTitle').textContent = `Files on ${p.name}`;
+  show($('files'), true);
+  await listFolder('');
+}
+async function listFolder(path) {
+  filesPath = path;
+  filesPicked = new Set();
+  $('fileList').replaceChildren();
+  $('filesDownload').disabled = true;
+  $('filesNote').textContent = 'Asking the phone…';
+  drawCrumbs([]);
+  const asked = path;
+  await call('fs_list', { peer: filesPeer.id, path });
+  setTimeout(() => {
+    if (filesPeer && filesPath === asked && $('filesNote').textContent === 'Asking the phone…') {
+      $('filesNote').textContent = 'The phone didn\'t answer. Open Ferry on the phone and check that Files is on for this computer.';
+    }
+  }, 5000);
+}
+function drawCrumbs(crumbs) {
+  const nav = $('crumbs');
+  const root = el('button', { className: 'quiet', type: 'button', textContent: filesPeer?.name ?? 'Phone' });
+  root.onclick = () => listFolder('');
+  nav.replaceChildren(root);
+  for (const c of crumbs) {
+    const b = el('button', { className: 'quiet', type: 'button', textContent: c.name });
+    b.onclick = () => listFolder(c.path);
+    nav.append(' › ', b);
+  }
+}
+listen('fs-list', (e) => {
+  const { peer, path, crumbs, entries, error } = e.payload;
+  if (!filesPeer || peer !== filesPeer.id || path !== filesPath) return;
+  drawCrumbs(crumbs);
+  $('filesNote').textContent = error || (entries.length ? '' : 'This folder is empty.');
+  const ul = $('fileList');
+  ul.replaceChildren();
+  for (const f of entries) {
+    const sub = f.dir ? 'Folder' : [bytes(f.size), f.modified_ms ? when(f.modified_ms) : ''].filter(Boolean).join(' · ');
+    const pick = el('input', { type: 'checkbox' });
+    pick.setAttribute('aria-label', `Select ${f.name}`);
+    pick.onchange = () => {
+      if (pick.checked) filesPicked.add(f.name); else filesPicked.delete(f.name);
+      $('filesDownload').disabled = filesPicked.size === 0;
+    };
+    const name = f.dir
+      ? el('button', { className: 'link', type: 'button', textContent: `📁 ${f.name}`, onclick: () => listFolder(path ? `${path}/${f.name}` : f.name) })
+      : el('span', { textContent: f.name });
+    ul.append(el('li', {}, pick, el('span', { className: 'grow' }, name, el('span', { className: 'sub', textContent: sub }))));
+  }
+});
+$('filesDownload').onclick = async () => {
+  const names = [...filesPicked];
+  if (!names.length) return;
+  await call('fs_get', { peer: filesPeer.id, dir: filesPath, names });
+  $('filesNote').textContent = `Downloading ${names.length === 1 ? names[0] : `${names.length} items`} to ${$('dlDir').textContent}…`;
+};
+$('filesUpload').onclick = async () => {
+  const picked = await open({ multiple: true, directory: false });
+  if (!picked || !filesPeer) return;
+  const paths = Array.isArray(picked) ? picked : [picked];
+  await call('send_files', { peer: filesPeer.id, paths });
+  $('filesNote').textContent = 'Sending to Download/Ferry on the phone…';
+};
+$('closeFiles').onclick = () => { show($('files'), false); filesPeer = null; };
 
 // --- texts (from an Android phone) ---
 let textsPeer = null;
@@ -342,15 +524,23 @@ async function loadSettings() {
   $('setLinks').checked = s.open_links;
   $('setNotif').checked = s.phone_notifications;
   $('setUpdates').checked = s.auto_update_check;
+  $('setDnd').checked = s.dnd_sync;
+  const dnd = await invoke('dnd_mechanism').catch(() => '');
+  const where = { gnome: 'GNOME', kde: 'Plasma', focus: 'Windows' }[dnd];
+  show($('dndRow'), !!where);
+  $('dndText').textContent = dnd === 'focus'
+    ? 'Do Not Disturb follows my phone (a Windows Focus session), and my phone follows this computer'
+    : `Do Not Disturb in ${where} follows my phone, and my phone follows this computer`;
   $('dlDir').textContent = await invoke('download_dir');
   const save = async () => {
     s.clipboard_sync = $('setClip').checked;
     s.open_links = $('setLinks').checked;
     s.phone_notifications = $('setNotif').checked;
     s.auto_update_check = $('setUpdates').checked;
+    s.dnd_sync = $('setDnd').checked;
     await call('set_settings', { settings: s });
   };
-  for (const id of ['setClip', 'setLinks', 'setNotif', 'setUpdates']) $(id).onchange = save;
+  for (const id of ['setClip', 'setLinks', 'setNotif', 'setUpdates', 'setDnd']) $(id).onchange = save;
 }
 
 // --- Check for Updates (GitHub releases; the download itself happens on the release page) ---
