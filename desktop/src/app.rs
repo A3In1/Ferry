@@ -10,8 +10,9 @@ use std::time::Duration;
 use ferry_core::file::FileEvent;
 use ferry_core::node::{LocalLink, Node, NodeConfig, Notice};
 use ferry_core::proto::{
-    CallCommand, Event, Link, PhoneLinkState, SmsMarkRead, SmsMessagesRequest, SmsSend,
-    SmsThreadsRequest, call, call_command, event::Kind,
+    CallCommand, Dnd, Event, FsGet, FsListRequest, Link, MediaCommand, NotificationAction,
+    PhoneLinkState, Ring, SmsMarkRead, SmsMessagesRequest, SmsSend, SmsThreadsRequest, call,
+    call_command, event::Kind,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -22,6 +23,7 @@ use tokio::sync::oneshot;
 
 use crate::clip::Clip;
 use crate::logic::{self, Settings, Transfers};
+use crate::phone::{self, Phones};
 use crate::updates::{self, UpdateInfo};
 
 /// Everything the commands share.
@@ -48,6 +50,13 @@ pub struct App {
     cameras: tokio::sync::Mutex<HashMap<String, ferry_core::camera::CameraSession>>,
     /// The newer version a check found, shown in the tray as "Update to Ferry x.y.z…".
     update: Mutex<Option<UpdateInfo>>,
+    /// Phone extras: what each phone last said (battery, media, notifications, Do Not Disturb).
+    phones: Mutex<Phones>,
+    /// Do Not Disturb sync without echoes.
+    dnd: Mutex<crate::dnd::Follow>,
+    /// Desktop notifications showing a phone's notification, by (phone, key): the id to close
+    /// it with when the phone removes it (Linux).
+    shown: Mutex<HashMap<(String, String), u32>>,
 }
 
 /// P9: what the window and tray show about cursor and keyboard sharing.
@@ -255,8 +264,21 @@ impl App {
     }
 
     /// Events from paired devices.
-    fn event(&self, peer: String, ev: Event) {
+    fn event(self: &Arc<Self>, peer: String, ev: Event) {
         let s = self.settings();
+        if matches!(
+            ev.kind,
+            Some(
+                Kind::Battery(_)
+                    | Kind::NowPlaying(_)
+                    | Kind::Dnd(_)
+                    | Kind::Notification(_)
+                    | Kind::NotificationRemoved(_)
+                    | Kind::PhoneRunning(_)
+            )
+        ) {
+            return self.phone_event(peer, &ev, &s);
+        }
         match ev.kind {
             Some(Kind::Clipboard(c)) if s.clipboard_sync => self.clip.set(&c.text),
             Some(Kind::ClipboardItem(c)) if s.clipboard_sync => {
@@ -331,15 +353,194 @@ impl App {
                     serde_json::json!({ "peer": peer, "thread": r.thread_id }),
                 );
             }
-            Some(Kind::Notification(n)) if s.phone_notifications => {
-                if let Some((summary, body)) =
-                    logic::notification_text(&n.app_name, &n.title, &n.text)
-                {
-                    self.notify(&summary, &body);
-                }
+            Some(Kind::FsList(l)) => {
+                let Some(path) = phone::normalized_phone_path(&l.path) else {
+                    return;
+                };
+                let _ = self.handle.emit(
+                    "fs-list",
+                    serde_json::json!({
+                        "peer": peer,
+                        "path": path,
+                        "crumbs": phone::breadcrumbs(&path),
+                        "entries": phone::listing(&l.entries),
+                        "error": phone::folder_error(&l.error),
+                    }),
+                );
             }
             other => {
                 tracing::debug!(peer = %&peer[..peer.len().min(10)], "event not shown here: {other:?}")
+            }
+        }
+    }
+
+    /// Phone extras: battery, media, Do Not Disturb and notifications.
+    fn phone_event(self: &Arc<Self>, peer: String, ev: &Event, s: &Settings) {
+        if let Some(Kind::Dnd(d)) = &ev.kind
+            && s.dnd_sync
+        {
+            let follow = self.dnd.lock().unwrap().phone_changed(d.on);
+            if let Some(on) = follow {
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(e) = crate::dnd::set(on) {
+                        tracing::info!("Do Not Disturb: {e}");
+                    }
+                });
+            }
+        }
+        let change = self
+            .phones
+            .lock()
+            .unwrap()
+            .apply(&peer, ev, s.phone_notifications);
+        match change {
+            phone::Change::Nothing => return,
+            phone::Change::Posted(n) => self.show_phone_notification(&peer, n),
+            phone::Change::Removed(key) => self.close_desktop_notification(&peer, &key),
+            phone::Change::Stopped => {
+                let keys: Vec<_> = (self.shown.lock().unwrap().keys())
+                    .filter(|(p, _)| *p == peer)
+                    .map(|(_, k)| k.clone())
+                    .collect();
+                for k in keys {
+                    self.close_desktop_notification(&peer, &k);
+                }
+            }
+            phone::Change::Row => {}
+        }
+        let _ = self.handle.emit("phone", &peer);
+    }
+
+    /// A phone notification on this desktop, with the phone's buttons and Dismiss. Replies need
+    /// the window (desktop notifications here can't take text).
+    fn show_phone_notification(self: &Arc<Self>, peer: &str, n: phone::NotificationView) {
+        let Some((summary, body)) = logic::notification_text(&n.app, &n.title, &n.text) else {
+            return;
+        };
+        // an update replaces the one showing
+        self.close_desktop_notification(peer, &n.key);
+        let mut note = notify_rust::Notification::new();
+        note.appname("Ferry")
+            .summary(&summary)
+            .body(&logic::notification_body(&body));
+        for (id, label) in phone::desktop_actions(&n) {
+            note.action(&id, &label);
+        }
+        let shown = match note.show() {
+            Ok(h) => h,
+            Err(e) => return tracing::debug!("notification: {e}"),
+        };
+        #[cfg(target_os = "linux")]
+        self.shown
+            .lock()
+            .unwrap()
+            .insert((peer.to_string(), n.key.clone()), shown.id());
+        let (app, peer, key) = (self.clone(), peer.to_string(), n.key.clone());
+        std::thread::spawn(move || {
+            let r = shown.wait_for_response(|r: &notify_rust::NotificationResponse| {
+                use notify_rust::{CloseReason, NotificationResponse as R};
+                let pressed = match r {
+                    R::Action(a) => phone::pressed(a),
+                    R::Default => phone::Pressed::Open,
+                    // closed by the person (not timed out, not closed by Ferry): dismiss on the phone too
+                    R::Closed(CloseReason::Dismissed) => phone::Pressed::Dismiss,
+                    _ => phone::Pressed::Nothing,
+                };
+                let (app, peer, key) = (app.clone(), peer.clone(), key.clone());
+                tauri::async_runtime::spawn(async move {
+                    app.notification_pressed(&peer, &key, pressed).await;
+                });
+            });
+            if let Err(e) = r {
+                tracing::debug!("notification: {e}");
+            }
+        });
+    }
+
+    async fn notification_pressed(&self, peer: &str, key: &str, pressed: phone::Pressed) {
+        self.shown
+            .lock()
+            .unwrap()
+            .remove(&(peer.to_string(), key.to_string()));
+        let action = match pressed {
+            phone::Pressed::Nothing => return,
+            phone::Pressed::Open => return show_window(&self.handle),
+            phone::Pressed::Reply(button) => {
+                show_window(&self.handle);
+                let _ = self.handle.emit(
+                    "notification-reply",
+                    serde_json::json!({ "peer": peer, "key": key, "button": button }),
+                );
+                return;
+            }
+            phone::Pressed::Dismiss => NotificationAction {
+                key: key.into(),
+                button_id: String::new(),
+                reply_text: String::new(),
+                dismiss: true,
+            },
+            phone::Pressed::Button(button) => NotificationAction {
+                key: key.into(),
+                button_id: button,
+                reply_text: String::new(),
+                dismiss: false,
+            },
+        };
+        if self.phones.lock().unwrap().drop_notification(peer, key) {
+            let _ = self.handle.emit("phone", peer);
+        }
+        let Ok(node) = self.node() else { return };
+        let ev = Event {
+            kind: Some(Kind::NotificationAction(action)),
+        };
+        if let Err(e) = node.send_event(peer, &ev).await {
+            tracing::info!("notification action: {e:#}");
+            let _ = self.handle.emit(
+                "notice",
+                format!("The phone didn't get that: {}", logic::reach_error(&e)),
+            );
+        }
+    }
+
+    /// Takes a phone notification off this desktop (the phone removed it, or it was updated).
+    fn close_desktop_notification(&self, peer: &str, key: &str) {
+        let id = self
+            .shown
+            .lock()
+            .unwrap()
+            .remove(&(peer.to_string(), key.to_string()));
+        #[cfg(target_os = "linux")]
+        if let Some(id) = id {
+            std::thread::spawn(move || {
+                let r = zbus::blocking::Connection::session().and_then(|c| {
+                    c.call_method(
+                        Some("org.freedesktop.Notifications"),
+                        "/org/freedesktop/Notifications",
+                        Some("org.freedesktop.Notifications"),
+                        "CloseNotification",
+                        &(id,),
+                    )
+                    .map(|_| ())
+                });
+                if let Err(e) = r {
+                    tracing::debug!("close notification: {e}");
+                }
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = id;
+    }
+
+    /// Sends `ev` to the connected phones (Android: the ones with these extras).
+    async fn to_phones(&self, ev: &Event) {
+        let Ok(node) = self.node() else { return };
+        for p in node.peers() {
+            let android = node
+                .peer_session(&p.id)
+                .map(|s| s.platform == "android")
+                .unwrap_or(false);
+            if android && let Err(e) = node.send_event(&p.id, ev).await {
+                tracing::debug!("event to {}: {e:#}", p.name);
             }
         }
     }
@@ -536,7 +737,9 @@ async fn pair_ticket(app: State<'_, Arc<App>>, ticket: String) -> CmdResult<Stri
 
 #[tauri::command]
 fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
-    app.node()?.forget_peer(&id).map_err(err)
+    app.node()?.forget_peer(&id).map_err(err)?;
+    app.phones.lock().unwrap().clear(&id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -744,6 +947,195 @@ async fn continue_on_peer(app: &Arc<App>, peer: &str) -> CmdResult<String> {
     Ok(said.into())
 }
 
+// --- phone extras (the Mac app's set, on Windows and Linux) ---
+
+async fn to_phone(app: &App, peer: &str, kind: Kind, failure: &str) -> CmdResult<()> {
+    app.node()?
+        .send_event(peer, &Event { kind: Some(kind) })
+        .await
+        .map_err(|e| format!("{failure} {}", logic::reach_error(&e)))
+}
+
+/// Battery, what's playing, Do Not Disturb and the notifications the phone last sent.
+#[tauri::command]
+fn phone_state(app: State<'_, Arc<App>>, peer: String) -> serde_json::Value {
+    let v = app.phones.lock().unwrap().view(&peer);
+    serde_json::json!({ "battery": phone::battery_text(&v), "state": v })
+}
+
+/// A button on a phone notification, with the typed reply for a reply button.
+#[tauri::command]
+async fn notification_action(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    key: String,
+    button: String,
+    reply: String,
+) -> CmdResult<()> {
+    let b = app
+        .phones
+        .lock()
+        .unwrap()
+        .button(&peer, &key, &button)
+        .ok_or("That notification is gone from the phone.")?;
+    if b.reply && !logic::reply_ok(&reply) {
+        return Err("Type a reply first.".into());
+    }
+    let reply_text = if b.reply { reply } else { String::new() };
+    let failure = if b.reply {
+        "Your reply wasn't sent."
+    } else {
+        "The phone didn't get that."
+    };
+    to_phone(
+        &app,
+        &peer,
+        Kind::NotificationAction(NotificationAction {
+            key: key.clone(),
+            button_id: button,
+            reply_text,
+            dismiss: false,
+        }),
+        failure,
+    )
+    .await?;
+    app.close_desktop_notification(&peer, &key);
+    app.phones.lock().unwrap().drop_notification(&peer, &key);
+    Ok(())
+}
+
+/// Dismiss: the notification goes away on the phone too.
+#[tauri::command]
+async fn notification_dismiss(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    key: String,
+) -> CmdResult<()> {
+    app.close_desktop_notification(&peer, &key);
+    app.phones.lock().unwrap().drop_notification(&peer, &key);
+    to_phone(
+        &app,
+        &peer,
+        Kind::NotificationAction(NotificationAction {
+            key,
+            button_id: String::new(),
+            reply_text: String::new(),
+            dismiss: true,
+        }),
+        "The phone didn't get that.",
+    )
+    .await
+}
+
+/// Play/pause, next, previous on what the phone is playing.
+#[tauri::command]
+async fn media(app: State<'_, Arc<App>>, peer: String, cmd: String) -> CmdResult<()> {
+    let cmd = phone::media_cmd(&cmd).ok_or("Unknown media button.")?;
+    to_phone(
+        &app,
+        &peer,
+        Kind::MediaCommand(MediaCommand { cmd: cmd as i32 }),
+        "The phone didn't get that.",
+    )
+    .await
+}
+
+/// Find my phone: it rings at full volume until stopped (here or on the phone).
+#[tauri::command]
+async fn ring(app: State<'_, Arc<App>>, peer: String, start: bool) -> CmdResult<()> {
+    let failure = if start {
+        "The phone didn't ring."
+    } else {
+        "The phone didn't stop ringing."
+    };
+    to_phone(&app, &peer, Kind::Ring(Ring { start }), failure).await
+}
+
+/// Turns the phone's Do Not Disturb on or off; the switch moves when the phone reports back.
+#[tauri::command]
+async fn set_phone_dnd(app: State<'_, Arc<App>>, peer: String, on: bool) -> CmdResult<()> {
+    to_phone(
+        &app,
+        &peer,
+        Kind::Dnd(Dnd { on }),
+        "Do Not Disturb wasn't changed.",
+    )
+    .await
+}
+
+/// Which Do Not Disturb switch this desktop has: "gnome", "kde", "focus" (Windows) or "".
+#[tauri::command]
+async fn dnd_mechanism() -> String {
+    tauri::async_runtime::spawn_blocking(|| crate::dnd::mechanism().to_string())
+        .await
+        .unwrap_or_default()
+}
+
+/// Asks the phone for one folder of its shared storage; the answer comes as "fs-list".
+#[tauri::command]
+async fn fs_list(app: State<'_, Arc<App>>, peer: String, path: String) -> CmdResult<()> {
+    let path = phone::normalized_phone_path(&path).ok_or("That isn't a folder on the phone.")?;
+    to_phone(
+        &app,
+        &peer,
+        Kind::FsListRequest(FsListRequest { path }),
+        "Couldn't reach the phone.",
+    )
+    .await
+}
+
+/// Download: the phone sends these files and folders from `dir` to the download folder.
+#[tauri::command]
+async fn fs_get(
+    app: State<'_, Arc<App>>,
+    peer: String,
+    dir: String,
+    names: Vec<String>,
+) -> CmdResult<()> {
+    let paths: Vec<String> = names
+        .iter()
+        .filter_map(|n| phone::phone_path(&dir, n))
+        .collect();
+    if paths.is_empty() {
+        return Err("Pick files to download first.".into());
+    }
+    to_phone(
+        &app,
+        &peer,
+        Kind::FsGet(FsGet { paths }),
+        "The download didn't start.",
+    )
+    .await
+}
+
+/// Watches this computer's Do Not Disturb while sync is on and tells the phones when it changes.
+async fn watch_dnd(app: Arc<App>) {
+    let mechanism = tauri::async_runtime::spawn_blocking(crate::dnd::mechanism)
+        .await
+        .unwrap_or("");
+    if mechanism.is_empty() {
+        return;
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(3));
+    loop {
+        tick.tick().await;
+        if !app.settings().dnd_sync {
+            *app.dnd.lock().unwrap() = Default::default();
+            continue;
+        }
+        let Ok(Some(now)) = tauri::async_runtime::spawn_blocking(crate::dnd::get).await else {
+            continue;
+        };
+        let tell = app.dnd.lock().unwrap().computer_read(now);
+        if let Some(on) = tell {
+            app.to_phones(&Event {
+                kind: Some(Kind::Dnd(Dnd { on })),
+            })
+            .await;
+        }
+    }
+}
+
 fn download_folder(s: &Settings) -> PathBuf {
     s.download_dir.clone().unwrap_or_else(|| {
         directories::UserDirs::new()
@@ -809,6 +1201,7 @@ async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
         watch_phone_link(app.clone(), node.clone());
     }
     start_control(&app, &node);
+    tauri::async_runtime::spawn(watch_dnd(app.clone()));
     watch_network(node);
     Ok(())
 }
@@ -1574,6 +1967,9 @@ pub fn run() {
                 remotes: Default::default(),
                 cameras: Default::default(),
                 update: Mutex::default(),
+                phones: Mutex::default(),
+                dnd: Mutex::default(),
+                shown: Mutex::default(),
             });
             t.manage(app.clone());
             if let Err(e) = tray(&handle, &app) {
@@ -1692,6 +2088,15 @@ pub fn run() {
             camera_start,
             camera_keyframe,
             camera_stop,
+            phone_state,
+            notification_action,
+            notification_dismiss,
+            media,
+            ring,
+            set_phone_dnd,
+            dnd_mechanism,
+            fs_list,
+            fs_get,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferry");
