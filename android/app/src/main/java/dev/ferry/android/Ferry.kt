@@ -300,6 +300,7 @@ class Bridge(private val ctx: Context) : FerryDelegate {
 
     /** Mac → phone events; each acts only if its grant is on. Hops to main (listener, ringer, clipboard live there). */
     override fun onEvent(peerId: String, event: FfiEvent) {
+        Outbox.retryNow(peerId) // it can reach us, so what it missed can go
         Ferry.scope.launch(Dispatchers.Main) {
             try {
                 handle(peerId, event)

@@ -254,6 +254,7 @@ class FerryService : Service() {
                     else -> ongoing("Waiting for your computer", "Connects over the same Wi-Fi, a USB cable or Bluetooth", grants)
                 }
                 Notifs.post(this, Notifs.ID_ONGOING, n)
+                Outbox.retryNow() // a Mac may have appeared: what it missed goes now
                 sendBattery() // a Mac appeared or the grant changed: tell it now, not in 5 min
             }
     }

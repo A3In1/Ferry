@@ -42,6 +42,8 @@ final class AppModel {
     var pendingCaptures: [PendingCapture] = []
     /// "Bluetooth off" etc. while Bluetooth should run but can't.
     private(set) var bluetoothNote: String?
+    /// macOS doesn't show Ferry's notifications (denied, or no banners); the menu says so.
+    private(set) var notificationsOff = false
     // UNUserNotificationCenter traps outside an app bundle (`swift run`).
     let canNotify = Bundle.main.bundleIdentifier != nil
 
@@ -438,6 +440,23 @@ final class AppModel {
         if error.contains("several phones") { return "More than one phone is plugged in. Unplug all but the one you want to pair." }
         if error.contains("is it installed") { return "Install Ferry on your phone and open it once, then try again." }
         return "Make sure your phone is plugged in and unlocked, then try again. Or pair with the QR code instead."
+    }
+
+    /// macOS never says when the person changes this, so ask each time the menu opens.
+    func checkNotifications() {
+        guard canNotify else { return }
+        Task {
+            let s = await UNUserNotificationCenter.current().notificationSettings()
+            let off = s.authorizationStatus == .denied || (s.authorizationStatus == .authorized && s.alertStyle == .none)
+            guard off != notificationsOff else { return }
+            notificationsOff = off
+            onChange()
+        }
+    }
+
+    func openNotificationSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
     }
 
     /// Removes delivered notifications that `match` (stale texts, a forgotten phone's).

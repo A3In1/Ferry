@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// then what you can do with the phone, then Pair, Settings, About and Quit.
     func menuNeedsUpdate(_ menu: NSMenu) {
         model.refreshPeers()
+        model.checkNotifications()
         menu.removeAllItems()
         let update = ClosureItem("") { [weak self] in self?.updates.check() }
         updateItem = update
@@ -297,6 +298,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         } else if model.peers.isEmpty {
             items.append(label("No phone paired").symbol("iphone.slash"))
             items.append(note("Pair your phone to send files, share the clipboard, and see texts, calls and notifications on this Mac."))
+        }
+        if model.notificationsOff {
+            items.append(label("Notifications are off").symbol("bell.slash")
+                .tip("macOS is hiding your phone's messages and calls, and the files that arrive"))
+            items.append(ClosureItem("Turn On in System Settings…") { [weak self] in self?.model.openNotificationSettings() }.indented())
         }
         for peer in model.peers {
             items.append(.sectionHeader(title: peer.name))

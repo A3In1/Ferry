@@ -1,6 +1,7 @@
 package dev.ferry.android
 
 import android.app.Notification
+import dev.ferry.core.FfiEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,6 +50,30 @@ class Phase2Test {
         assertFalse(FerryListener.shouldForward("com.chat", me, Notification.FLAG_GROUP_SUMMARY, "Ann", "hi"))
         assertFalse(FerryListener.shouldForward("com.chat", me, Notification.FLAG_LOCAL_ONLY, "Ann", "hi"))
         assertFalse(FerryListener.shouldForward("com.chat", me, 0, " ", ""))
+    }
+
+    @Test
+    fun unreachableMacKeepsNotificationsButNotStaleEvents() {
+        fun n(key: String, text: String = "hi") = FfiEvent.Notification(key, "Chat", "com.chat", "Ann", text, emptyList())
+        val battery = FfiEvent.Battery(50u, false)
+
+        // the one that failed goes back first; the battery level isn't worth keeping
+        val q = ArrayDeque<FfiEvent>(listOf(battery, n("b")))
+        Outbox.keepAfterFailure(q, n("a"))
+        assertEquals(listOf(n("a"), n("b")), q.toList())
+        Outbox.keepAfterFailure(q, battery)
+        assertEquals(listOf(n("a"), n("b")), q.toList())
+
+        // an update replaces the waiting one, and a dismissed one is never shown
+        Outbox.supersede(q, n("a", "new")); q.addLast(n("a", "new"))
+        assertEquals(listOf(n("b"), n("a", "new")), q.toList())
+        Outbox.supersede(q, FfiEvent.NotificationRemoved("b"))
+        assertEquals(listOf<FfiEvent>(n("a", "new")), q.toList())
+
+        // dismissed while its send was failing: it doesn't come back
+        val gone = ArrayDeque<FfiEvent>(listOf(FfiEvent.NotificationRemoved("c")))
+        Outbox.keepAfterFailure(gone, n("c"))
+        assertEquals(listOf<FfiEvent>(FfiEvent.NotificationRemoved("c")), gone.toList())
     }
 
     @Test
