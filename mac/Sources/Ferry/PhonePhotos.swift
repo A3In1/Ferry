@@ -26,7 +26,7 @@ extension AppModel {
 
     /// A received file: if it is a photo or scan asked for here, put it on the clipboard.
     func captureSaved(_ url: URL) {
-        pendingCaptures.removeAll { Date().timeIntervalSince($0.at) > 300 }
+        pendingCaptures.removeAll { Date().timeIntervalSince($0.at) > 1800 } // CAPTURE_WAIT_S in the core
         guard let i = pendingCaptures.firstIndex(where: { isCapture(saved: url.lastPathComponent, expected: $0.name) }) else { return }
         pendingCaptures.remove(at: i)
         let pb = NSPasteboard.general

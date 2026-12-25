@@ -13,8 +13,8 @@ pub const MAX_PHOTOS: usize = 24;
 pub const PREVIEW_PX: u32 = 256;
 /// Largest preview.
 pub const MAX_PREVIEW_BYTES: usize = 32 << 10;
-/// How long a computer waits for a photo or a scan it asked for.
-pub const CAPTURE_WAIT_S: u64 = 300;
+/// How long a computer waits for a photo or a scan it asked for; a scan can have many pages.
+pub const CAPTURE_WAIT_S: u64 = 1800;
 
 /// How many photos the phone sends for a request of `limit` (0 = the most).
 pub fn list_len(limit: u32) -> usize {
