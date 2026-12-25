@@ -166,7 +166,11 @@ async fn a_browser_sends_and_downloads() {
     let page = String::from_utf8(page).unwrap();
     let src = page.split("<script src=\"").nth(1).unwrap();
     let src = src.split('"').next().unwrap();
-    let (st, js) = http(port, format!("GET /{src} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await;
+    let (st, js) = http(
+        port,
+        format!("GET /{src} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(),
+    )
+    .await;
     assert_eq!(st, 200, "{src}");
     assert!(String::from_utf8_lossy(&js).contains("async function info"));
     let (st, info) = http(
