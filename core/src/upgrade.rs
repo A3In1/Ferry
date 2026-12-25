@@ -39,8 +39,14 @@ pub use crate::proto::upgrade_result::Reason;
 
 /// A transfer at least this big triggers an upgrade (screen control and camera always do).
 pub const MIN_BYTES: u64 = 5 << 20;
+/// Files at least this big also upgrade when both share a Wi-Fi: a direct link skips the router,
+/// but the joiner may lose its internet meanwhile, so it must be worth the switch.
+pub const SAME_WIFI_MIN_BYTES: u64 = 500 << 20;
 /// The host closes the network after this long without stream traffic.
 pub const IDLE_CLOSE: Duration = Duration::from_secs(60);
+/// The same after a file transfer between devices that also reach each other another way than
+/// Bluetooth: nothing is lost by closing, and the joiner gets its internet back.
+pub const IDLE_CLOSE_FILES: Duration = Duration::from_secs(10);
 /// Waits after the 1st, 2nd and later failures with one peer.
 pub const BACKOFF: [Duration; 3] = [
     Duration::from_secs(10),
@@ -206,6 +212,9 @@ pub fn wanted(purpose: Purpose, bytes: u64, p: &Paths) -> Result<(), Reason> {
     if p.usb {
         return Err(Reason::NotSupported);
     }
+    if purpose == Purpose::Files && bytes >= SAME_WIFI_MIN_BYTES {
+        return Ok(());
+    }
     let same = !p.our_tag.is_empty() && p.our_tag == p.their_tag;
     if same {
         return Err(Reason::SameNetwork);
@@ -256,7 +265,7 @@ pub fn addrs(ips: &[std::net::IpAddr], port: u16) -> Vec<String> {
 // --- The node side: state, triggers and the Control exchange ---
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 use iroh::TransportAddr;
@@ -265,13 +274,15 @@ use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 
 use crate::capabilities::LINK_UPGRADE;
-use crate::node::{Node, Shared, send_control};
+use crate::node::{Node, Shared, paths_on, rx_by_path, send_control};
 use crate::proto::{Control, UpgradeClose, UpgradeOffer, UpgradeRequest, UpgradeResult, control};
 
 /// How long the host waits for the joiner's answer (it may be asking its user).
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the joiner waits for a path to the host after joining.
 const PATH_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the session gets to find that path by itself before it is replaced by a new one.
+const MOVE_AFTER: Duration = Duration::from_secs(3);
 /// How often the idle watch looks.
 const WATCH_EVERY: Duration = Duration::from_secs(5);
 
@@ -301,6 +312,8 @@ pub(crate) struct State {
     link: Mutex<Option<Arc<dyn DirectLink>>>,
     peers: Mutex<HashMap<EndpointId, PeerUp>>,
     idle: Mutex<Duration>,
+    /// Tests: replace the session even though it already has a path to the host.
+    always_move: std::sync::atomic::AtomicBool,
 }
 
 impl Default for State {
@@ -309,6 +322,7 @@ impl Default for State {
             link: Mutex::new(None),
             peers: Mutex::default(),
             idle: Mutex::new(IDLE_CLOSE),
+            always_move: Default::default(),
         }
     }
 }
@@ -348,6 +362,26 @@ impl Node {
     #[doc(hidden)]
     pub fn set_direct_idle(&self, idle: Duration) {
         *self.up.idle.lock().unwrap() = idle;
+    }
+
+    /// Tests: see `State::always_move`.
+    #[doc(hidden)]
+    pub fn set_direct_always_move(&self) {
+        self.up.always_move.store(true, Relaxed);
+    }
+
+    /// The session with `id` as it is now: joining may have replaced the one we started on.
+    /// True if it did; the upgrade's state then belongs to the new one.
+    fn current(&self, sh: &Arc<Shared>, conn: &Connection) -> (Arc<Shared>, Connection, bool) {
+        let now = self
+            .live_session(sh.id)
+            .and_then(|c| self.shared(sh.id, &c).map(|s| (s, c)));
+        let (sh, now) = now.unwrap_or_else(|| (sh.clone(), conn.clone()));
+        let moved = now.stable_id() != conn.stable_id();
+        if let Some(p) = self.up.peers.lock().unwrap().get_mut(&sh.id) {
+            p.conn = now.stable_id();
+        }
+        (sh, now, moved)
     }
 
     /// The upgrade with `peer_id`, if one is starting or up.
@@ -579,6 +613,10 @@ impl Node {
         purpose: Purpose,
         bytes: u64,
     ) -> Result<(), Reason> {
+        let mut idle = *self.up.idle.lock().unwrap();
+        if purpose == Purpose::Files && !self.paths(sh.id, conn, sh).bluetooth_only {
+            idle = idle.min(IDLE_CLOSE_FILES);
+        }
         let ssid = ssid(&self.endpoint.id(), &sh.id);
         let pass = passphrase();
         let platform = sh.peer.lock().unwrap().platform.clone();
@@ -601,7 +639,7 @@ impl Node {
             passphrase: pass,
             channel_mhz: hosted.channel_mhz,
             host_addrs: addrs(&hosted.ips, self.port()),
-            idle_close_s: self.up.idle.lock().unwrap().as_secs() as u32,
+            idle_close_s: idle.as_secs() as u32,
             pending_bytes: bytes,
             purpose: purpose as i32,
         };
@@ -620,8 +658,9 @@ impl Node {
             link.stop_host();
             return Err(reason_of(&r));
         }
+        let (sh, conn, moved) = self.current(sh, conn);
         self.finish(sh.id, Ok(Role::Host));
-        self.watch(link.clone(), sh.clone(), conn.clone(), Role::Host);
+        self.watch(link.clone(), sh, conn, Role::Host, idle, moved);
         Ok(())
     }
 
@@ -730,11 +769,10 @@ impl Node {
             Some(link) => self.join(link, sh, conn, &offer).await,
         };
         let ok = r.ok;
+        let (sh, conn, moved) = self.current(sh, conn);
         let waiting = {
             let mut peers = self.up.peers.lock().unwrap();
-            let p = peers.entry(sh.id).or_default();
-            p.conn = conn.stable_id();
-            p.answer.take()
+            peers.entry(sh.id).or_default().answer.take()
         };
         // the state first, so whoever waits sees it up
         self.finish(
@@ -748,19 +786,20 @@ impl Node {
         if let Some(tx) = waiting {
             let _ = tx.send(r.clone());
         }
-        let sent = send_control(sh, &result_msg(r)).await;
+        let sent = send_control(&sh, &result_msg(r)).await;
         if let (true, Some(link)) = (ok, link) {
             if sent.is_err() {
                 link.leave();
                 self.finish(sh.id, Err(Reason::JoinFailed));
                 return;
             }
-            self.watch(link, sh.clone(), conn.clone(), Role::Join);
+            let idle = *self.up.idle.lock().unwrap();
+            self.watch(link, sh, conn, Role::Join, idle, moved);
         }
     }
 
     async fn join(
-        &self,
+        self: &Arc<Self>,
         link: &Arc<dyn DirectLink>,
         sh: &Shared,
         conn: &Connection,
@@ -775,13 +814,10 @@ impl Node {
             p.status = Some(Status::Starting(Role::Join));
             p.conn = conn.stable_id();
         }
-        let host_ips: Vec<IpAddr> = offer
-            .host_addrs
-            .iter()
-            .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
-            .map(|a| a.ip())
+        let host: Vec<SocketAddr> = (offer.host_addrs.iter())
+            .filter_map(|a| a.parse().ok())
             .collect();
-        if host_ips.is_empty() || offer.ssid != ssid(&self.endpoint.id(), &sh.id) {
+        if host.is_empty() || offer.ssid != ssid(&self.endpoint.id(), &sh.id) {
             return fail(Reason::NotSupported, "bad offer");
         }
         let (bytes, purpose) = {
@@ -807,15 +843,32 @@ impl Node {
         {
             return fail(Reason::JoinFailed, format!("{e:#}"));
         }
+        let before = rx_by_path(conn);
         self.endpoint.network_change().await;
-        // the host's addresses must become a path of this session
-        let deadline = Instant::now() + PATH_TIMEOUT;
+        // the session must carry on over the host's network; an answer to this shows it does
+        let _ = self.send_link_update(sh).await;
+        let force = self.up.always_move.load(Relaxed);
+        // a send resumes on a new session, a screen or camera would end with the old one
+        let movable = purpose == Purpose::Files && !self.screen_live();
+        let started = Instant::now();
+        let deadline = started + PATH_TIMEOUT;
         loop {
-            let reached = conn.paths().iter().any(
-                |p| matches!(p.remote_addr(), TransportAddr::Ip(a) if host_ips.contains(&a.ip())),
-            );
-            if reached {
+            // alive there: a new path (opened, so answered), or one that received since we joined
+            let on = paths_on(conn, &host);
+            if !force
+                && on
+                    .iter()
+                    .any(|(p, rx)| before.get(p).is_none_or(|b| rx > b))
+            {
                 return ok();
+            }
+            if movable && (force || started.elapsed() >= MOVE_AFTER) {
+                let back = || link.leave();
+                return if self.move_session(conn, host, PATH_TIMEOUT, back).await {
+                    ok()
+                } else {
+                    fail(Reason::JoinFailed, "no path to the host")
+                };
             }
             if Instant::now() >= deadline || conn.close_reason().is_some() {
                 link.leave();
@@ -833,6 +886,8 @@ impl Node {
         sh: Arc<Shared>,
         conn: Connection,
         role: Role,
+        idle: Duration,
+        moved: bool,
     ) {
         let node = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -843,10 +898,7 @@ impl Node {
             let mut last = stream(&conn);
             let mut quiet_since = Instant::now();
             loop {
-                let every = node
-                    .upgrade()
-                    .map_or(WATCH_EVERY, |n| *n.up.idle.lock().unwrap() / 4);
-                tokio::time::sleep(every.clamp(Duration::from_millis(50), WATCH_EVERY)).await;
+                tokio::time::sleep((idle / 4).clamp(Duration::from_millis(50), WATCH_EVERY)).await;
                 let Some(n) = node.upgrade() else {
                     return match role {
                         Role::Host => link.stop_host(),
@@ -866,21 +918,31 @@ impl Node {
                     n.end(&link, sh.id, role);
                     return;
                 }
+                let busy = n.transfer_live();
                 if role == Role::Join {
+                    if busy {
+                        // the host may not know of it yet: any message keeps the network up
+                        let _ = n.send_link_update(&sh).await;
+                    }
                     continue;
                 }
                 let now = stream(&conn);
-                if now != last {
+                if busy || now != last {
                     last = now;
                     quiet_since = Instant::now();
                     continue;
                 }
-                let idle = *n.up.idle.lock().unwrap();
                 if quiet_since.elapsed() >= idle {
-                    let msg = Control {
-                        kind: Some(control::Kind::UpgradeClose(UpgradeClose {})),
-                    };
-                    let _ = send_control(&sh, &msg).await;
+                    if moved {
+                        // the session lives on this network only: end it, so both dial afresh
+                        conn.close(crate::node::ERR_IDLE.into(), b"direct link idle");
+                        tokio::time::sleep(Duration::from_millis(300)).await; // let it out
+                    } else {
+                        let msg = Control {
+                            kind: Some(control::Kind::UpgradeClose(UpgradeClose {})),
+                        };
+                        let _ = send_control(&sh, &msg).await;
+                    }
                     n.end(&link, sh.id, role);
                     info!(peer = %sh.id, "direct Wi-Fi link closed after {idle:?} idle");
                     return;
@@ -904,13 +966,21 @@ impl Node {
 fn size_of(paths: &[std::path::PathBuf]) -> u64 {
     let mut total = 0u64;
     let mut left = 100_000usize;
-    let mut stack: Vec<std::path::PathBuf> = paths.to_vec();
-    while let Some(p) = stack.pop() {
+    // The paths themselves may be links (Android sends `/proc/self/fd/N`); links inside folders
+    // are never followed.
+    let mut stack: Vec<(std::path::PathBuf, bool)> =
+        paths.iter().map(|p| (p.clone(), true)).collect();
+    while let Some((p, given)) = stack.pop() {
         if left == 0 {
             break;
         }
         left -= 1;
-        let Ok(m) = std::fs::symlink_metadata(&p) else {
+        let m = if given {
+            std::fs::metadata(&p)
+        } else {
+            std::fs::symlink_metadata(&p)
+        };
+        let Ok(m) = m else {
             continue;
         };
         if m.is_file() {
@@ -918,7 +988,7 @@ fn size_of(paths: &[std::path::PathBuf]) -> u64 {
         } else if m.is_dir()
             && let Ok(rd) = std::fs::read_dir(&p)
         {
-            stack.extend(rd.flatten().map(|e| e.path()));
+            stack.extend(rd.flatten().map(|e| (e.path(), false)));
         }
     }
     total
@@ -1052,11 +1122,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            wanted(Purpose::Files, 1 << 30, &same),
+            wanted(Purpose::Files, SAME_WIFI_MIN_BYTES - 1, &same),
             Err(Reason::SameNetwork)
         );
-        let lan = Paths::default(); // on a LAN without Wi-Fi tags: nothing to gain
-        assert!(wanted(Purpose::Files, 1 << 30, &lan).is_err());
+        assert_eq!(wanted(Purpose::Screen, 0, &same), Err(Reason::SameNetwork));
+        // Android never sends a tag, so this is also what a phone on the same Wi-Fi looks like
+        let lan = Paths::default();
+        assert!(wanted(Purpose::Files, SAME_WIFI_MIN_BYTES - 1, &lan).is_err());
+        assert!(wanted(Purpose::Screen, 0, &lan).is_err());
+        // huge files skip the router
+        assert_eq!(wanted(Purpose::Files, SAME_WIFI_MIN_BYTES, &same), Ok(()));
+        assert_eq!(wanted(Purpose::Files, SAME_WIFI_MIN_BYTES, &lan), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn size_of_follows_only_the_given_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let big = d.path().join("big");
+        std::fs::write(&big, [0u8; 1000]).unwrap();
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&big, &link).unwrap();
+        assert_eq!(size_of(&[link]), 1000);
+        assert_eq!(size_of(&[d.path().to_path_buf()]), 1000);
     }
 
     #[test]

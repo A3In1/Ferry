@@ -59,7 +59,7 @@ class DirectRadios(private val ctx: Context) : FfiDirectLink {
 
     override suspend fun host(ssid: String, passphrase: String, peerPlatform: String): FfiHosted {
         check(Direct.canHost(ctx)) { "Nearby devices permission is off" }
-        return if (peerPlatform != "android" && Build.VERSION.SDK_INT >= 36) hotspot(ssid, passphrase) else group(ssid, passphrase)
+        return if (peerPlatform != "android" && Build.VERSION.SDK_INT >= 36) hotspot(ssid, passphrase) else group(ssid, passphrase, peerPlatform == "macos")
     }
 
     @RequiresApi(36)
@@ -91,16 +91,21 @@ class DirectRadios(private val ctx: Context) : FfiDirectLink {
     }
 
     @SuppressLint("MissingPermission") // checked in host()
-    private suspend fun group(ssid: String, passphrase: String): FfiHosted {
+    private suspend fun group(ssid: String, passphrase: String, prefer5Ghz: Boolean): FfiHosted {
         val (m, ch) = p2pOrThrow()
         // a group left over from an earlier run would keep its old credentials
         call { l -> m.removeGroup(ch, l) }
-        val config = WifiP2pConfig.Builder()
-            .setNetworkName(ssid)
-            .setPassphrase(passphrase)
-            .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
-            .build()
-        call { l -> m.createGroup(ch, config, l) }.let { err -> if (err != null) throw FerryException.Failed("Wi-Fi Direct group failed ($err)") }
+        suspend fun create(band: Int): Int? {
+            val config = WifiP2pConfig.Builder()
+                .setNetworkName(ssid)
+                .setPassphrase(passphrase)
+                .setGroupOperatingBand(band)
+                .build()
+            return call { l -> m.createGroup(ch, config, l) }
+        }
+        // AUTO often lands on slow 2.4 GHz; every Mac has 5 GHz
+        val err5 = if (prefer5Ghz) create(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) else -1
+        (if (err5 == null) null else create(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)).let { err -> if (err != null) throw FerryException.Failed("Wi-Fi Direct group failed ($err)") }
         group = true
         val g: WifiP2pGroup = withTimeout(15_000) {
             while (true) {
@@ -112,7 +117,7 @@ class DirectRadios(private val ctx: Context) : FfiDirectLink {
             error("unreachable")
         }
         val ips = g.`interface`?.let { ipv4s(it) }.orEmpty().ifEmpty { listOf(GROUP_OWNER_IP) }
-        Log.i(TAG, "direct link: Wi-Fi Direct group up")
+        Log.i(TAG, "direct link: Wi-Fi Direct group up on ${g.frequency} MHz")
         return FfiHosted(channelMhz = g.frequency.toUInt(), ips = ips)
     }
 

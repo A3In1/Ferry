@@ -18,7 +18,7 @@ public enum DirectJoin {
         case "camera": what = "to use \(peer) as a camera"
         default:
             let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
-            what = bytes > 0 ? "to receive \(size) from \(peer)" : "for a faster link with \(peer)"
+            what = bytes > 0 ? "to transfer \(size) with \(peer)" : "for a faster link with \(peer)"
         }
         let back = current.map { "It goes back to “\($0)” when the transfer ends." } ?? "It reconnects when the transfer ends."
         return ("Your Mac will leave \(wifi) \(what)",

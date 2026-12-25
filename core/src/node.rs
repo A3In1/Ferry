@@ -1467,7 +1467,7 @@ impl Node {
         self.dial_addrs(id, candidates).await.map(drop)
     }
 
-    async fn send_link_update(&self, sh: &Shared) -> Result<()> {
+    pub(crate) async fn send_link_update(&self, sh: &Shared) -> Result<()> {
         let msg = Control {
             kind: Some(control::Kind::LinkUpdate(self.link_info(&sh.net_key))),
         };
@@ -1692,6 +1692,45 @@ impl Node {
         Ok(conn)
     }
 
+    /// Replaces `old` with a session dialed straight to `addrs`: once this device has left the
+    /// network `old` ran on, no message gets through it to open a new path. Sends on `old` fail
+    /// and resume on the new session; the dial lock keeps them waiting until there is one.
+    /// False: no session there; `back` was called and, if possible, the peer reached as before.
+    pub(crate) async fn move_session(
+        self: &Arc<Self>,
+        old: &Connection,
+        addrs: Vec<SocketAddr>,
+        wait: Duration,
+        back: impl FnOnce() + Send,
+    ) -> bool {
+        let id = old.remote_id();
+        let slot = DialSlot::new(&self.dials, id);
+        let _dialing = slot.lock.lock().await;
+        old.close(ERR_REPLACED.into(), b"moving to the direct link");
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            if let Ok(c) = self.dial_addrs(id, addrs.clone()).await {
+                if !paths_on(&c, &addrs).is_empty() {
+                    return true;
+                }
+                // reached some other way: the direct network leads nowhere. Not kept either,
+                // as `back` may change the network under it
+                c.close(ERR_REPLACED.into(), b"leaving the direct link");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        back();
+        // the previous Wi-Fi takes a while to come back
+        let deadline = Instant::now() + 3 * wait;
+        while self.live_session(id).is_none() && Instant::now() < deadline {
+            if self.dial(id).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        false
+    }
+
     /// Per-session state from the peer's Hello. With control.v2/1 on both sides, the control
     /// stream carries Control messages from here on; otherwise it is only held open.
     fn session_state(
@@ -1762,6 +1801,16 @@ impl Node {
                 debug!("send settings: {e:#}");
             }
         }
+    }
+
+    /// A file transfer is under way here, also while it only checksums and nothing is on the wire.
+    pub(crate) fn transfer_live(&self) -> bool {
+        !self.receiver.cancels().lock().unwrap().is_empty()
+    }
+
+    /// A screen session runs on this device.
+    pub(crate) fn screen_live(&self) -> bool {
+        self.screens.load(Ordering::Relaxed) > 0
     }
 
     pub(crate) fn live_session(&self, id: EndpointId) -> Option<Connection> {
@@ -2230,6 +2279,47 @@ impl Drop for UnauthSlot<'_> {
 type DialLock = tokio::sync::Mutex<Option<(Instant, String)>>;
 type DialLocks = Mutex<HashMap<EndpointId, Arc<DialLock>>>;
 
+/// Packets received so far on each path of `conn`.
+pub(crate) fn rx_by_path(conn: &Connection) -> HashMap<String, u64> {
+    rx_where(conn, |_| true)
+}
+
+/// [`rx_by_path`] of the paths that run over the network `hosts` are on. The peer's address alone
+/// doesn't tell: joined to a phone, this device also reaches the phone's other addresses there.
+pub(crate) fn paths_on(conn: &Connection, hosts: &[SocketAddr]) -> HashMap<String, u64> {
+    rx_where(
+        conn,
+        |a| matches!(a, iroh::TransportAddr::Ip(a) if goes_over(*a, hosts)),
+    )
+}
+
+fn rx_where(
+    conn: &Connection,
+    keep: impl Fn(&iroh::TransportAddr) -> bool,
+) -> HashMap<String, u64> {
+    (conn.paths().iter())
+        .filter(|p| keep(p.remote_addr()))
+        .map(|p| (format!("{:?}", p.id()), p.stats().udp_rx.datagrams))
+        .collect()
+}
+
+/// Whether packets to `to` leave from an address in the same /24 as one of `hosts` (every
+/// platform's hosted network is one), or `to` is one of them.
+fn goes_over(to: SocketAddr, hosts: &[SocketAddr]) -> bool {
+    use std::net::IpAddr::V4;
+    let ip = to.ip().to_canonical();
+    if hosts.iter().any(|h| h.ip() == ip) {
+        return true;
+    }
+    // connecting a UDP socket sends nothing: it only looks up the route
+    let from = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| s.connect((ip, to.port())).and_then(|()| s.local_addr()));
+    let Ok(V4(from)) = from.map(|a| a.ip()) else {
+        return false;
+    };
+    (hosts.iter()).any(|h| matches!(h.ip(), V4(h) if h.octets()[..3] == from.octets()[..3]))
+}
+
 /// One caller's share of a peer's dial lock; the map entry is removed when the last one drops
 /// (also when the dialing future is cancelled).
 struct DialSlot<'a> {
@@ -2588,6 +2678,15 @@ pub fn local_ip(ip: std::net::IpAddr) -> bool {
 
 #[cfg(test)]
 mod local_ip_tests {
+    #[test]
+    fn which_network_packets_take() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let to = a("127.0.0.1:9");
+        assert!(super::goes_over(to, &[a("127.0.0.77:1")]), "same network");
+        assert!(super::goes_over(a("192.0.2.1:9"), &[a("192.0.2.1:1")]));
+        assert!(!super::goes_over(to, &[a("192.0.2.1:1")]), "another one");
+    }
+
     #[test]
     fn local_addresses() {
         for a in [

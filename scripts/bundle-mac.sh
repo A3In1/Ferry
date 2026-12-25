@@ -66,9 +66,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key>
   <string>With Talk on the Mac on, Ferry sends your voice to the call while its audio is on this Mac. Nothing is recorded.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
-  <string>macOS only shows apps your Wi-Fi network's name with Location access. Ferry uses it to share the network with your phone, never your location.</string>
+  <string>macOS only shows apps your Wi-Fi network's name with Location access. Ferry uses it to share the network with your phone and to join your phone directly for big files, never your location.</string>
   <key>NSLocationUsageDescription</key>
-  <string>macOS only shows apps your Wi-Fi network's name with Location access. Ferry uses it to share the network with your phone, never your location.</string>
+  <string>macOS only shows apps your Wi-Fi network's name with Location access. Ferry uses it to share the network with your phone and to join your phone directly for big files, never your location.</string>
   <key>NSBonjourServices</key>
   <array><string>_ferry._udp</string></array>
   <key>NSServices</key>

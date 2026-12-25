@@ -44,6 +44,11 @@ final class MacDirectLink: FfiDirectLink, @unchecked Sendable {
     func stopHost() {}
 
     func allowJoin(peerId: String, peerName: String, bytes: UInt64, purpose: FfiPurpose) async -> Bool {
+        // without names the phone's network can't be found, nor the old one again: don't ask in vain
+        guard await canSeeWifiNames() else {
+            log.notice("no direct link: Ferry has no Location access, so macOS hides Wi-Fi names")
+            return false
+        }
         let key = DirectJoin.alwaysKey(peer: peerId)
         if UserDefaults.standard.bool(forKey: key) { return true }
         let current = wifi?.ssid()
@@ -86,6 +91,7 @@ final class MacDirectLink: FfiDirectLink, @unchecked Sendable {
         guard let network = found else {
             try? FileManager.default.removeItem(at: markerURL)
             // macOS hides network names from apps without Location access
+            log.notice("the phone's network wasn't found")
             throw FerryError.Failed(reason: "the phone's network wasn't found (Ferry may need Location access)")
         }
         do {

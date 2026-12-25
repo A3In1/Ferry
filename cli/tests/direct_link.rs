@@ -6,6 +6,7 @@
 mod common;
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,6 +23,10 @@ struct Fake {
     creds: Mutex<Option<(String, String)>>,
     /// The "hosted network's" addresses: this node's own, so the session already has a path.
     ips: Mutex<Vec<IpAddr>>,
+    /// Joining takes until a partial file here has this many bytes.
+    join_after: Mutex<Option<(PathBuf, u64)>>,
+    /// The network comes up, but the host can't be reached on it.
+    dead_end: AtomicBool,
 }
 
 impl Fake {
@@ -49,6 +54,9 @@ impl DirectLink for Fake {
             anyhow::ensure!(!self.fail_host.load(Ordering::Relaxed), "no hotspot");
             let mut ips = self.ips.lock().unwrap().clone();
             ips.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            if self.dead_end.load(Ordering::Relaxed) {
+                ips = vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]; // documentation range
+            }
             Ok(Hosted {
                 channel_mhz: 2437,
                 ips,
@@ -85,6 +93,16 @@ impl DirectLink for Fake {
                 .unwrap()
                 .push(format!("join {ssid} {channel_mhz}"));
             *self.creds.lock().unwrap() = Some((ssid.into(), passphrase.into()));
+            let after = self.join_after.lock().unwrap().clone();
+            if let Some((dir, bytes)) = after {
+                until("part of the file arrived", || {
+                    std::fs::read_dir(&dir).is_ok_and(|d| {
+                        d.flatten()
+                            .any(|e| e.metadata().is_ok_and(|m| m.len() >= bytes))
+                    })
+                })
+                .await;
+            }
             Ok(())
         })
     }
@@ -121,6 +139,9 @@ async fn pair(
     let (fa, fb) = (Arc::new(Fake::default()), Arc::new(Fake::default()));
     *fa.ips.lock().unwrap() = a.local_addrs().iter().map(|s| s.ip()).collect();
     *fb.ips.lock().unwrap() = b.local_addrs().iter().map(|s| s.ip()).collect();
+    // whatever runs the tests: two Apple devices never use this link
+    a.set_platform("linux", "");
+    b.set_platform("linux", "");
     a.set_direct_link(Some(fa.clone()));
     b.set_direct_link(Some(fb.clone()));
     common::pair(&a, &b).await;
@@ -137,7 +158,7 @@ async fn pair(
     (a, b, fa, fb)
 }
 
-/// Both run Linux here, so the larger device id hosts (the spec's tie-break).
+/// Both say they run Linux, so the larger device id hosts (the spec's tie-break).
 fn host_first<'a>(
     a: &'a Arc<Node>,
     b: &'a Arc<Node>,
@@ -270,11 +291,17 @@ async fn host_failure_is_reported() {
 async fn not_when_it_cannot_help() {
     let root = tempfile::tempdir().unwrap();
     // same Wi-Fi: already as fast as it gets
-    let (a, b, fa, fb) = pair(root.path(), true).await;
+    let (a, b, _, _) = pair(root.path(), true).await;
     let r = a
         .request_direct_link(&b.device_id(), Purpose::Files, 8 << 20)
         .await;
     assert_eq!(r, Err(Reason::SameNetwork));
+    // unless it is huge: then it skips the router
+    let r = a
+        .request_direct_link(&b.device_id(), Purpose::Files, 1 << 30)
+        .await;
+    assert_eq!(r, Ok(()));
+    let (a, b, fa, fb) = pair(&root.path().join("2"), true).await;
     // a small file never asks
     let r = a
         .request_direct_link(&b.device_id(), Purpose::Files, 1 << 20)
@@ -321,4 +348,62 @@ async fn a_big_send_upgrades_on_its_own() {
     a2.send_files(&b2.device_id(), &[small]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(fa2.calls().is_empty() && fb2.calls().is_empty());
+}
+
+/// Leaving the shared Wi-Fi kills the session it ran on: the joiner replaces it with one over
+/// the direct network, and the send under way carries on there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_survives_the_move() {
+    for joiner_sends in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let (a, b, fa, fb) = pair(root.path(), false).await;
+        let (host, joiner, fh, fj) = host_first(&a, &b, &fa, &fb);
+        host.set_direct_idle(Duration::from_millis(800));
+        joiner.set_direct_idle(Duration::from_millis(800));
+        joiner.set_direct_always_move();
+        let (from, to) = if joiner_sends {
+            (joiner, host)
+        } else {
+            (host, joiner)
+        };
+        let data: Vec<u8> = (0..48u32 << 18).flat_map(u32::to_le_bytes).collect();
+        let file = root.path().join("big.bin");
+        std::fs::write(&file, &data).unwrap();
+        let dl = root.path().join(to.device_name()).join("dl");
+        *fj.join_after.lock().unwrap() = Some((dl.join(".ferry-partial"), 4 << 20));
+        let r = from.send_files(&to.device_id(), &[file]).await.unwrap();
+        assert_eq!(r.files_sent, 1);
+        assert!(r.bytes_sent <= (44 << 20), "resumed: {r:?}");
+        assert!(std::fs::read(dl.join("big.bin")).unwrap() == data, "whole");
+        until("moved", || fj.count("join") == 1).await;
+        until("closed when idle", || {
+            fh.count("stop_host") == 1 && fj.count("leave") == 1
+        })
+        .await;
+        // and the two still reach each other
+        let small = root.path().join("small.txt");
+        std::fs::write(&small, b"hi").unwrap();
+        from.send_files(&to.device_id(), &[small]).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_end_network_does_not_break_the_send() {
+    let root = tempfile::tempdir().unwrap();
+    let (a, b, fa, fb) = pair(root.path(), false).await;
+    let (host, joiner, fh, fj) = host_first(&a, &b, &fa, &fb);
+    fh.dead_end.store(true, Ordering::Relaxed);
+    let dl = root.path().join(host.device_name()).join("dl");
+    *fj.join_after.lock().unwrap() = Some((dl.join(".ferry-partial"), 4 << 20));
+    let data = vec![7u8; 48 << 20];
+    let file = root.path().join("big.bin");
+    std::fs::write(&file, &data).unwrap();
+    joiner.send_files(&host.device_id(), &[file]).await.unwrap();
+    assert!(std::fs::read(dl.join("big.bin")).unwrap() == data);
+    until("both gave the network up", || {
+        fh.count("stop_host") == 1 && fj.count("leave") == 1
+    })
+    .await;
+    assert_eq!(joiner.direct_link_status(&host.device_id()), None);
+    assert_eq!(host.direct_link_status(&joiner.device_id()), None);
 }
