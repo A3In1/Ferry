@@ -199,6 +199,8 @@ pub struct Paths {
     pub usb: bool,
     /// Every open path goes over a Bluetooth bridge.
     pub bluetooth_only: bool,
+    /// The session runs across the internet, e.g. the phone's mobile data.
+    pub internet: bool,
     /// Both network tags, as sent in LinkInfo (empty = no Wi-Fi).
     pub our_tag: Vec<u8>,
     pub their_tag: Vec<u8>,
@@ -220,7 +222,9 @@ pub fn wanted(purpose: Purpose, bytes: u64, p: &Paths) -> Result<(), Reason> {
         return Err(Reason::SameNetwork);
     }
     let apart = !p.our_tag.is_empty() && !p.their_tag.is_empty();
-    if p.bluetooth_only || apart {
+    // mobile data costs money; screen and camera may well be used from far away, so files only
+    let costly = p.internet && purpose == Purpose::Files;
+    if p.bluetooth_only || apart || costly {
         Ok(())
     } else {
         Err(Reason::NotSupported)
@@ -465,6 +469,7 @@ impl Node {
         Paths {
             usb,
             bluetooth_only: ips > 0 && ble == ips,
+            internet: self.route_of(id, conn) == crate::node::Route::Internet,
             our_tag,
             their_tag: sh.peer.lock().unwrap().link.network_tag.clone(),
         }
@@ -1130,6 +1135,13 @@ mod tests {
         let lan = Paths::default();
         assert!(wanted(Purpose::Files, SAME_WIFI_MIN_BYTES - 1, &lan).is_err());
         assert!(wanted(Purpose::Screen, 0, &lan).is_err());
+        let far = Paths {
+            internet: true,
+            ..Default::default()
+        };
+        assert_eq!(wanted(Purpose::Files, MIN_BYTES, &far), Ok(()));
+        assert!(wanted(Purpose::Files, MIN_BYTES - 1, &far).is_err());
+        assert!(wanted(Purpose::Screen, 0, &far).is_err());
         // huge files skip the router
         assert_eq!(wanted(Purpose::Files, SAME_WIFI_MIN_BYTES, &same), Ok(()));
         assert_eq!(wanted(Purpose::Files, SAME_WIFI_MIN_BYTES, &lan), Ok(()));

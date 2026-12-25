@@ -182,16 +182,23 @@ final class AppModel {
 
     func peerName(_ id: String) -> String? { peer(id)?.name }
 
-    /// How the phone is reached, for the menu: (line, SF Symbol). USB and Bluetooth links are known; Wi-Fi is
-    /// inferred from the phone having sent something lately (the core doesn't expose live connection state).
+    /// How the phone is reached, for the menu: (line, SF Symbol).
     func connection(_ id: String) -> (String, String) {
         if stoppedPhones.contains(id) { return ("Not connected: Ferry is stopped on the phone", "iphone.slash") }
-        if let link = usbLinks.first(where: { $0.peerId == id }) {
-            return link.serial.hasPrefix("ble:") ? ("Connected over Bluetooth", "dot.radiowaves.left.and.right")
-                : ("Connected over USB", "cable.connector")
+        let link = usbLinks.first { $0.peerId == id }
+        let cable = link?.serial.hasPrefix("ble:") == false
+        let route = node?.route(peerId: id)
+        // The phone opens Bluetooth only when it can't reach this Mac otherwise; a dead Wi-Fi session can outlive that by 45 s.
+        if link != nil, !cable, route != .internet { return ("Connected over Bluetooth", "dot.radiowaves.left.and.right") }
+        switch route {
+        case .network: return (cable ? "Connected over Wi-Fi and USB" : "Connected over Wi-Fi", "wifi")
+        case .internet: return ("Connected over the internet", "globe")
+        case .usb: return ("Connected over USB", "cable.connector")
+        case .bluetooth: return ("Connected over Bluetooth", "dot.radiowaves.left.and.right")
+        case nil: break
         }
-        guard let heard = lastHeard[id] else { return ("Paired", "iphone") }
-        if Date.now.timeIntervalSince(heard) < 600 { return ("Connected over Wi-Fi", "wifi") }
+        if cable { return ("Connected over USB", "cable.connector") } // it carries the next connection
+        guard let heard = lastHeard[id] else { return ("Paired, not connected", "iphone") }
         return ("Last seen \(heard.formatted(.relative(presentation: .named)))", "iphone")
     }
 

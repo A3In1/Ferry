@@ -47,6 +47,8 @@ class BleTest {
         c.hold("mac", 61_000, 300_000) // check-in worked: longer quiet time
         assertFalse(c.take("mac", 200_000, 60_000))
         assertTrue(c.take("mac", 361_000, 60_000))
+        c.clear() // the link it was quiet for is gone
+        assertTrue(c.take("mac", 361_001, 60_000))
     }
 
     @Test

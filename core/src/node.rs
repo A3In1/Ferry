@@ -1,6 +1,7 @@
 //! The running device: iroh endpoint + trust store + channel routing.
 //!
-//! Relays and n0 DNS lookups are disabled (no traffic leaves the LAN). Peer addresses
+//! Relays and n0 DNS lookups are disabled; two paired devices with public IPv6 addresses can
+//! still reach each other directly across the internet. Peer addresses
 //! come from mDNS (feature `mdns`), from native discovery via [`Node::add_peer_addrs`],
 //! or from the last addresses stored in the trust record. USB bridge addresses live in a
 //! separate lookup ([`crate::usb`]) so they come and go without touching the others.
@@ -191,6 +192,17 @@ const EVENT_ACK_TIMEOUT: Duration = Duration::from_secs(3);
 /// QUIC keep-alive and idle timeout, one value for every session (T3).
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// How a session reaches its peer ([`Node::route`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The local network, or a direct link.
+    Network,
+    Usb,
+    Bluetooth,
+    /// Another network, or the relay.
+    Internet,
+}
 /// The ordered events stream goes ahead of file data (default priority 0).
 const EVENTS_PRIORITY: i32 = 10;
 /// After a network change, peers not seen by any discovery this long get a subnet probe (T40).
@@ -1330,6 +1342,28 @@ impl Node {
         drop(sessions);
         // or both on the same Wi-Fi access point (by the phone's own report of it)
         local || self.peer_session(peer_id).is_some_and(|p| p.same_network)
+    }
+
+    /// What the live session with `peer_id` runs over right now; `None` without a session.
+    pub fn route(&self, peer_id: &str) -> Option<Route> {
+        let id = identity::parse_device_id(peer_id).ok()?;
+        Some(self.route_of(id, &self.live_session(id)?))
+    }
+
+    pub(crate) fn route_of(&self, id: EndpointId, conn: &Connection) -> Route {
+        let paths = conn.paths();
+        // none is selected while iroh still prefers a dead older session's path: take what this one has
+        let path = (paths.iter().find(|p| p.is_selected())).or_else(|| paths.iter().next());
+        match path.map(|p| p.remote_addr().clone()) {
+            Some(iroh::TransportAddr::Ip(a)) => match self.bridge_of(id) {
+                Some((label, shim)) if shim == a && label.starts_with("ble:") => Route::Bluetooth,
+                Some((_, shim)) if shim == a => Route::Usb,
+                _ if local_ip(a.ip()) || same_v6_network(a, &self.local_addrs()) => Route::Network,
+                _ => Route::Internet,
+            },
+            Some(_) => Route::Internet,
+            None => Route::Network, // between paths
+        }
     }
 
     /// The capability table with `peer_id` (T2, T50): from the live session's agreed features
@@ -2676,8 +2710,28 @@ pub fn local_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// Whether `a` is a public IPv6 address in the same /64 as one of `ours`: devices on one Wi-Fi
+/// often reach each other that way.
+fn same_v6_network(a: SocketAddr, ours: &[SocketAddr]) -> bool {
+    use std::net::IpAddr::V6;
+    let V6(a) = a.ip() else { return false };
+    (ours.iter()).any(|o| matches!(o.ip(), V6(o) if o.segments()[..4] == a.segments()[..4]))
+}
+
 #[cfg(test)]
 mod local_ip_tests {
+    #[test]
+    fn public_v6_on_the_same_wifi() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let ours = [a("192.168.1.2:1"), a("[2001:db8:1:2::5]:1")];
+        assert!(super::same_v6_network(a("[2001:db8:1:2:9::1]:7"), &ours));
+        assert!(
+            !super::same_v6_network(a("[2001:db8:1:3::5]:7"), &ours),
+            "mobile data"
+        );
+        assert!(!super::same_v6_network(a("192.0.2.1:7"), &ours));
+    }
+
     #[test]
     fn which_network_packets_take() {
         let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();

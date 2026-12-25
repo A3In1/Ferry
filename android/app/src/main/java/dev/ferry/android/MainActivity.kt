@@ -451,6 +451,7 @@ private fun Home(ui: HomeUi) {
     val nearby by Ferry.nearby.collectAsStateWithLifecycle()
     val usb by Ferry.usb.collectAsStateWithLifecycle()
     val ble by Ferry.ble.collectAsStateWithLifecycle()
+    val internet by Ferry.internet.collectAsStateWithLifecycle()
     val recent by Ferry.recent.collectAsStateWithLifecycle()
     val transfers by Transfers.cards.collectAsStateWithLifecycle()
     val pairing by Ferry.pairing.collectAsStateWithLifecycle()
@@ -463,7 +464,7 @@ private fun Home(ui: HomeUi) {
     val photoAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val unlockPeers by Unlock.allowed.collectAsStateWithLifecycle()
     var forgetting by remember { mutableStateOf<FfiPeer?>(null) }
-    val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble) }
+    val links = { p: FfiPeer -> Ferry.links(p.id, nearby, usb, ble, internet) }
     val running = node != null
 
     Scaffold { pad ->
