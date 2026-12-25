@@ -409,7 +409,7 @@ Received names are cleaned, never replace a file, and get the download mark (`fe
 | Core: window, mDNS `r=1`, app offers, share page, link sharing, caps (2 offers waiting, 16 page connections, 1000 files, free space) | ✅ `core/src/drop.rs` tests, `cli/tests/share_nearby.rs` |
 | Windows and Linux: **Share with anyone nearby** (receive with QR code, share by link, send to someone nearby) | ✅ builds; ⏳ on devices |
 | Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** in the menu | ✅ builds; ⏳ on devices |
-| Android: **Share with anyone nearby** on the main screen; offers asked about in a notification | ✅ builds; ⏳ on devices |
+| Android: **Share with anyone nearby** on the main screen, sending only (a paired computer sends to the phone directly) | ✅ with a Mac |
 | Not here: iPhone and iPad (they can use the share page in Safari) | |
 ## The phone as a remote
 

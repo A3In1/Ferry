@@ -215,7 +215,6 @@ class FerryService : Service() {
         RemoteAccess.apply(applicationContext) // P10: off unless Remote phone is on
         PhoneCamera.apply(applicationContext) // P11: off unless Camera is on
         PhoneAudio.apply(applicationContext) // off unless Sound is on
-        Nearby.init(applicationContext) // P13.3: asks about every offer from devices that aren't paired
         // Android 17 with local network refused: no mDNS (USB, Bluetooth and the device picker still work)
         if (Lan.allowed(this)) presence = NsdPresence(this, node).also { it.start(Ferry.scope) }
         catching { node.usbServe() }
