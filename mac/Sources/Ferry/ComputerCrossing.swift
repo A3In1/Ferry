@@ -293,7 +293,8 @@ final class MacInjector: FfiInjector, @unchecked Sendable {
             modifiers = mods
             guard let kvk = hidToMacKey(hid: hidUsage),
                   let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kvk), keyDown: down) else { return }
-            e.flags = CGEventFlags(rawValue: cgFlags(mods))
+            // arrows keep the marks macOS gives them, or Control-arrow doesn't switch Spaces
+            e.flags = CGEventFlags(rawValue: cgFlags(mods)).union(e.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
             e.post(tap: .cghidEventTap)
         case let .scroll(dx, dy, _):
             CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(dy.rounded()),

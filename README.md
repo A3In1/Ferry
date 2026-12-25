@@ -421,7 +421,7 @@ Mac) stops it.
 
 | Item | Result |
 |---|---|
-| Touchpad (drag, tap, two-finger tap for right click, two-finger scroll), typing (US layout: `keymap::char_to_hid`, `text_keys` in the FFI), slides (arrows, F5, Esc), media (play/pause, next, previous, volume, mute) | ✅ keymap tests, Android unit tests; ⏳ with a phone |
+| Touchpad (drag, tap, two-finger tap for right click, three-finger tap for middle click, two-finger scroll, and three-finger swipes on a Mac: Spaces, Mission Control, app windows), typing (US layout: `keymap::char_to_hid`, `text_keys` in the FFI), slides (arrows, F5, Esc), media (play/pause, next, previous, volume, mute) | ✅ keymap tests, Android unit tests; ⏳ with a phone |
 | Media keys: mute and volume are keyboard-page usages; play/pause, next and previous use Ferry's codes 0xF0 to 0xF2; Windows sends them as media virtual keys | ✅ tests; ⏳ on Windows and Linux; the Mac takes volume only |
 | Saved commands (`CommandListRequest`, `CommandList`, `RunCommand`, `CommandResult`, events 35 to 38): Windows and Linux run commands the person saved in Settings, for phones allowed under their More; the Mac runs the Shortcuts in the folder named “Ferry” for phones allowed with **Use as a Remote**. The phone names a command by id only; a notification says which phone ran what | ✅ `desktop/src/logic.rs` tests, proto vectors; ⏳ with a phone |
 ## Instant hotspot
