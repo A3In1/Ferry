@@ -36,9 +36,7 @@ final class AppModel {
     private var networkWatch: NetworkWatch?
     /// Instant hotspot (PhoneHotspot.swift).
     private(set) var phoneHotspot: PhoneHotspot?
-    /// Photos and scans (PhonePhotos.swift): open Recent Photos windows by phone, and photos or
-    /// scans asked for and not here yet.
-    var photoWindows: [String: PhotosWindow] = [:]
+    /// Photos and scans asked for and not here yet (PhonePhotos.swift).
     var pendingCaptures: [PendingCapture] = []
     /// "Bluetooth off" etc. while Bluetooth should run but can't.
     private(set) var bluetoothNote: String?
