@@ -20,7 +20,9 @@ no Open at Login.
 The bundle is ad-hoc signed by default, so macOS asks again for **Downloads folder access** after every
 rebuild (the grant is tied to the binary hash). Until you click Allow, received files stay in
 `~/Downloads/.ferry-partial` and the sender hangs at 100%. `FERRY_SIGN_IDENTITY="Apple Development: …"
-scripts/bundle-mac.sh` signs with a stable identity so the grant sticks.
+scripts/bundle-mac.sh` signs with a stable identity so the grant sticks. Without an Apple account, a self-signed
+code-signing certificate named `Ferry Local Signing` in the login keychain does the same on your own Mac (Keychain
+Access → Certificate Assistant → Create a Certificate…, type Code Signing); the script uses it when it's there.
 
 The xcframework and `FerryCore.swift` are generated and git-ignored.
 

@@ -96,14 +96,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc by default: runs locally only, and macOS re-asks for Downloads access after each rebuild
-# (the privacy grant is tied to the binary hash). FERRY_SIGN_IDENTITY="Apple Development: …" keeps it.
+# Ad-hoc by default: runs locally only, and macOS drops Ferry's privacy grants (Downloads, Accessibility) on each
+# rebuild, since they're tied to the binary hash. A certificate keeps them: FERRY_SIGN_IDENTITY="Apple Development: …",
+# or a self-signed one named "Ferry Local Signing" in the login keychain, used when it's there (mac/README.md).
 # Release builds need a Developer ID + notarization.
-IDENTITY="${FERRY_SIGN_IDENTITY:--}"
-# Hardened runtime only with a real identity: with it, an ad-hoc app refuses to load the ad-hoc Sparkle.framework
-# (library validation wants matching Team IDs, and ad-hoc has none). Notarization needs both anyway.
+LOCAL="$(security find-identity -p codesigning | awk '/"Ferry Local Signing"/ { print $2; exit }')"
+IDENTITY="${FERRY_SIGN_IDENTITY:-${LOCAL:--}}"
+# Hardened runtime only with an identity from Apple: with it, an ad-hoc app refuses to load the ad-hoc Sparkle.framework
+# (library validation wants matching Team IDs, and ad-hoc or self-signed has none). Notarization needs both anyway.
 sign() {
-  if [[ "$IDENTITY" == "-" ]]; then codesign --force --sign - "$@"; else codesign --force --sign "$IDENTITY" --options runtime "$@"; fi
+  if [[ -z "${FERRY_SIGN_IDENTITY:-}" || "$IDENTITY" == "-" ]]; then codesign --force --sign "$IDENTITY" "$@"; else codesign --force --sign "$IDENTITY" --options runtime "$@"; fi
 }
 # Inside-out, no --deep (Sparkle's docs): its helpers, then the framework, then the app.
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
