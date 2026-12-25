@@ -74,9 +74,13 @@ import UserNotifications
 }
 
 extension AppModel {
+    /// Tested on macOS 27.3: the phone connects and calls can be answered, but macOS refuses the call's audio
+    /// both ways (the phone's SCO request is declined, connectSCO() fails with kIOReturnUnsupported).
+    var talkOnMacBlocked: Bool { if #available(macOS 27, *) { true } else { false } }
+
     /// Settings → "Talk on the Mac (trial)", default off.
     var talkOnMac: Bool {
-        get { UserDefaults.standard.bool(forKey: "talkOnMac") }
+        get { !talkOnMacBlocked && UserDefaults.standard.bool(forKey: "talkOnMac") }
         set {
             UserDefaults.standard.set(newValue, forKey: "talkOnMac")
             tick()

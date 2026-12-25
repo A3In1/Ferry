@@ -137,7 +137,7 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | Send and reply from the Mac; incoming texts as Mac notifications with Reply | ✅ |
 | One-time codes in texts: code first in the notification, **Copy code** | ✅ |
 | Calls: ringing notification with Answer / Decline, hang up, dial from the Mac, recent calls | ✅ (audio stays on the phone) |
-| Talk on the Mac over Bluetooth hands-free | ⚠️ trial only (`mac/README.md`, Trial: talk on the Mac) |
+| Talk on the Mac over Bluetooth hands-free | ⚠️ trial only, not on macOS 27: it refuses call audio (`mac/README.md`, Trial: talk on the Mac) |
 | Read state back to the phone, MMS and group chats, paging | ⏳ not built |
 | Play release with SMS and call-log permissions | ⏳ needs Google's permissions declaration |
 

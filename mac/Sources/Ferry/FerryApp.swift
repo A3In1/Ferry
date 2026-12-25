@@ -241,8 +241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             .tip("Reach your phone over Bluetooth when it isn't on the same Wi-Fi")
         bluetooth.state = model.bluetoothEnabled ? .on : .off
         let talk = ClosureItem("Talk on the Mac (trial)") { [weak self] in self?.model.talkOnMac.toggle() }
-            .enabled(hasPhone)
-            .tip(hasPhone ? "Answer calls on this Mac and talk with its microphone and speakers, or the earphones connected to it. Pair the phone "
+            .enabled(hasPhone && !model.talkOnMacBlocked)
+            .tip(model.talkOnMacBlocked ? "This version of macOS doesn't let apps play a phone call's sound. To talk away from the phone, connect earphones to the phone."
+                : hasPhone ? "Answer calls on this Mac and talk with its microphone and speakers, or the earphones connected to it. Pair the phone "
                 + "with this Mac in System Settings → Bluetooth first. While it's on, the phone may send every call's audio here." : "Pair a phone first")
         talk.state = model.talkOnMac ? .on : .off
         let edge = submenu("Cursor Crosses At", ScreenEdge.allCases.map { edge in
