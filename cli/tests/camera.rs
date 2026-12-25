@@ -190,4 +190,18 @@ async fn camera_frames_reach_the_desktop() {
     session.stop().await;
     wait(|| *cam.stopped.lock().unwrap() >= 2).await;
     assert_eq!(cam.started.lock().unwrap().len(), 2);
+
+    // the phone's camera is taken by another app: the desktop hears why, and can start again
+    let (s, _rx, mut ended) = open(req).await;
+    let _session = s.unwrap();
+    let feed = cam.feed.lock().unwrap().clone().unwrap();
+    feed.finish("another app took the camera");
+    let why = tokio::time::timeout(Duration::from_secs(5), ended.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(why, "another app took the camera");
+    wait(|| *cam.stopped.lock().unwrap() >= 3).await;
+    let (s, _rx, _) = open(req).await;
+    s.unwrap().stop().await;
 }

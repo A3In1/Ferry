@@ -36,12 +36,12 @@ final class AppModel {
     private var networkWatch: NetworkWatch?
     /// Instant hotspot (PhoneHotspot.swift).
     private(set) var phoneHotspot: PhoneHotspot?
-    /// Photos and scans (PhonePhotos.swift): open Recent Photos windows by phone, and photos or
-    /// scans asked for and not here yet.
-    var photoWindows: [String: PhotosWindow] = [:]
+    /// Photos and scans asked for and not here yet (PhonePhotos.swift).
     var pendingCaptures: [PendingCapture] = []
     /// "Bluetooth off" etc. while Bluetooth should run but can't.
     private(set) var bluetoothNote: String?
+    /// macOS doesn't show Ferry's notifications (denied, or no banners); the menu says so.
+    private(set) var notificationsOff = false
     // UNUserNotificationCenter traps outside an app bundle (`swift run`).
     let canNotify = Bundle.main.bundleIdentifier != nil
 
@@ -67,8 +67,6 @@ final class AppModel {
     /// P9: sessions in which another computer uses this Mac's mouse and keyboard.
     var remoteInputTasks: [Task<Void, Never>] = []
     var remoteInputMonitor: Any?
-    /// P10: remote-phone windows by phone.
-    var remoteWindows: [String: RemotePhoneWindow] = [:]
     var cameraWindows: [String: PhoneCameraWindow] = [:]
     /// Phones whose sound plays on this Mac (PhoneSound.swift).
     var phoneSounds: [String: PhoneSound] = [:]
@@ -180,16 +178,23 @@ final class AppModel {
 
     func peerName(_ id: String) -> String? { peer(id)?.name }
 
-    /// How the phone is reached, for the menu: (line, SF Symbol). USB and Bluetooth links are known; Wi-Fi is
-    /// inferred from the phone having sent something lately (the core doesn't expose live connection state).
+    /// How the phone is reached, for the menu: (line, SF Symbol).
     func connection(_ id: String) -> (String, String) {
         if stoppedPhones.contains(id) { return ("Not connected: Ferry is stopped on the phone", "iphone.slash") }
-        if let link = usbLinks.first(where: { $0.peerId == id }) {
-            return link.serial.hasPrefix("ble:") ? ("Connected over Bluetooth", "dot.radiowaves.left.and.right")
-                : ("Connected over USB", "cable.connector")
+        let link = usbLinks.first { $0.peerId == id }
+        let cable = link?.serial.hasPrefix("ble:") == false
+        let route = node?.route(peerId: id)
+        // The phone opens Bluetooth only when it can't reach this Mac otherwise; a dead Wi-Fi session can outlive that by 45 s.
+        if link != nil, !cable, route != .internet { return ("Connected over Bluetooth", "dot.radiowaves.left.and.right") }
+        switch route {
+        case .network: return (cable ? "Connected over Wi-Fi and USB" : "Connected over Wi-Fi", "wifi")
+        case .internet: return ("Connected over the internet", "globe")
+        case .usb: return ("Connected over USB", "cable.connector")
+        case .bluetooth: return ("Connected over Bluetooth", "dot.radiowaves.left.and.right")
+        case nil: break
         }
-        guard let heard = lastHeard[id] else { return ("Paired", "iphone") }
-        if Date.now.timeIntervalSince(heard) < 600 { return ("Connected over Wi-Fi", "wifi") }
+        if cable { return ("Connected over USB", "cable.connector") } // it carries the next connection
+        guard let heard = lastHeard[id] else { return ("Paired, not connected", "iphone") }
         return ("Last seen \(heard.formatted(.relative(presentation: .named)))", "iphone")
     }
 
@@ -440,6 +445,23 @@ final class AppModel {
         return "Make sure your phone is plugged in and unlocked, then try again. Or pair with the QR code instead."
     }
 
+    /// macOS never says when the person changes this, so ask each time the menu opens.
+    func checkNotifications() {
+        guard canNotify else { return }
+        Task {
+            let s = await UNUserNotificationCenter.current().notificationSettings()
+            let off = s.authorizationStatus == .denied || (s.authorizationStatus == .authorized && s.alertStyle == .none)
+            guard off != notificationsOff else { return }
+            notificationsOff = off
+            onChange()
+        }
+    }
+
+    func openNotificationSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
+    }
+
     /// Removes delivered notifications that `match` (stale texts, a forgotten phone's).
     func removeNotifications(_ match: @escaping (UNNotification) -> Bool) {
         guard canNotify else { return }
@@ -561,5 +583,18 @@ final class AppKeys: FfiKeyStore {
 
     func delete(name: String) throws {
         do { try store.delete(name) } catch { throw FerryError.Failed(reason: "\(error)") }
+    }
+}
+
+extension AppModel {
+    /// P10.4: Apple's iPhone Mirroring (macOS 15) for an iPhone; Ferry only opens it.
+    static let iPhoneMirroring = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")
+
+    func openIPhoneMirroring() {
+        guard FileManager.default.fileExists(atPath: Self.iPhoneMirroring.path) else {
+            showAlert("iPhone Mirroring isn't on this Mac", "It needs macOS 15 or later, and isn't available in the EU.")
+            return
+        }
+        NSWorkspace.shared.open(Self.iPhoneMirroring)
     }
 }

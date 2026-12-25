@@ -1,6 +1,7 @@
 package dev.ferry.android
 
 import android.app.Notification
+import dev.ferry.core.FfiEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,6 +53,30 @@ class Phase2Test {
     }
 
     @Test
+    fun unreachableMacKeepsNotificationsButNotStaleEvents() {
+        fun n(key: String, text: String = "hi") = FfiEvent.Notification(key, "Chat", "com.chat", "Ann", text, emptyList())
+        val battery = FfiEvent.Battery(50u, false)
+
+        // the one that failed goes back first; the battery level isn't worth keeping
+        val q = ArrayDeque<FfiEvent>(listOf(battery, n("b")))
+        Outbox.keepAfterFailure(q, n("a"))
+        assertEquals(listOf(n("a"), n("b")), q.toList())
+        Outbox.keepAfterFailure(q, battery)
+        assertEquals(listOf(n("a"), n("b")), q.toList())
+
+        // an update replaces the waiting one, and a dismissed one is never shown
+        Outbox.supersede(q, n("a", "new")); q.addLast(n("a", "new"))
+        assertEquals(listOf(n("b"), n("a", "new")), q.toList())
+        Outbox.supersede(q, FfiEvent.NotificationRemoved("b"))
+        assertEquals(listOf<FfiEvent>(n("a", "new")), q.toList())
+
+        // dismissed while its send was failing: it doesn't come back
+        val gone = ArrayDeque<FfiEvent>(listOf(FfiEvent.NotificationRemoved("c")))
+        Outbox.keepAfterFailure(gone, n("c"))
+        assertEquals(listOf<FfiEvent>(FfiEvent.NotificationRemoved("c")), gone.toList())
+    }
+
+    @Test
     fun boundedQueueDropsOldestNotificationFirst() {
         val q = ArrayDeque<String>()
         listOf("n1", "b1", "n2").forEach { Outbox.pushBounded(q, it, 3) { e -> e.startsWith("n") } }
@@ -61,5 +86,15 @@ class Phase2Test {
         assertEquals(listOf("b1", "b2", "b3"), q.toList())
         Outbox.pushBounded(q, "b4", 3) { it.startsWith("n") } // nothing droppable: oldest goes
         assertEquals(listOf("b2", "b3", "b4"), q.toList())
+    }
+
+    @Test
+    fun hiddenMessageIsTheNewestOne() {
+        assertTrue(Sms.chatIsNewer(null, 100))
+        assertTrue(Sms.chatIsNewer(100_900, 100)) // same second
+        assertTrue(Sms.chatIsNewer(90_000, 100))
+        assertFalse(Sms.chatIsNewer(101_000, 100))
+        assertFalse(Sms.chatIsNewer(null, null))
+        assertFalse(Sms.chatIsNewer(100_000, null))
     }
 }

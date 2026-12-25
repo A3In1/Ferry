@@ -71,6 +71,8 @@ async fn pair_and_events_over_byte_stream_only() {
         .await
         .unwrap();
     assert_eq!(got, Some(ring));
+    assert!(mac.route(&phone.device_id()).is_some());
+    assert_eq!(mac.route(&mac.device_id()), None); // no session
 
     // a Bluetooth bridge never replaces a live USB one
     let (c, d) = tokio::io::duplex(1024);

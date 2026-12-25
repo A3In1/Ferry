@@ -26,7 +26,8 @@ S = under a day, M = a few days including both apps.
 **Right choice.** TLS 1.3 with raw public keys gives mutual authentication by device key for free,
 streams give per-channel flow control, and the same session runs over Wi-Fi, the USB shim and the
 Bluetooth bridge because each just looks like one more UDP path. Relays and n0 DNS are off, so
-nothing leaves the LAN.
+no third party carries traffic; two paired devices with public IPv6 can still connect directly
+across the internet (a phone on mobile data).
 
 - **Keepalive / idle:** iroh pings an open path every few seconds and noq's idle timeout is 30 s;
   Ferry adds its own reaper that closes sessions after ~30 s without stream frames, so a phone's

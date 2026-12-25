@@ -4,8 +4,8 @@ import Testing
 
 @Test func directJoinPrompt() {
     let p = DirectJoin.prompt(current: "Home", peer: "Pixel", bytes: 2_100_000_000, purpose: "files")
-    #expect(p.title.hasPrefix("Your Mac will leave “Home” to receive "))
-    #expect(p.title.hasSuffix(" from Pixel"))
+    #expect(p.title.hasPrefix("Your Mac will leave “Home” to transfer "))
+    #expect(p.title.hasSuffix(" with Pixel"))
     #expect(p.info.contains("goes back to “Home”"))
     let s = DirectJoin.prompt(current: nil, peer: "Pixel", bytes: 0, purpose: "screen")
     #expect(s.title == "Your Mac will leave its Wi-Fi for a faster screen link with Pixel")

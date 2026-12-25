@@ -20,7 +20,9 @@ no Open at Login.
 The bundle is ad-hoc signed by default, so macOS asks again for **Downloads folder access** after every
 rebuild (the grant is tied to the binary hash). Until you click Allow, received files stay in
 `~/Downloads/.ferry-partial` and the sender hangs at 100%. `FERRY_SIGN_IDENTITY="Apple Development: …"
-scripts/bundle-mac.sh` signs with a stable identity so the grant sticks.
+scripts/bundle-mac.sh` signs with a stable identity so the grant sticks. Without an Apple account, a self-signed
+code-signing certificate named `Ferry Local Signing` in the login keychain does the same on your own Mac (Keychain
+Access → Certificate Assistant → Create a Certificate…, type Code Signing); the script uses it when it's there.
 
 The xcframework and `FerryCore.swift` are generated and git-ignored.
 
@@ -347,8 +349,9 @@ A path or name with `.` / `..` or a `/` inside a name is refused, never sent.
 
 Experimental: the Mac as a Bluetooth **hands-free unit** (HFP, like a car kit or headset) for the phone, so
 call audio uses the Mac's mic and speakers. It uses IOBluetooth's `IOBluetoothHandsFreeDevice` (macOS 10.7+,
-still in the SDK, not deprecated). Whether it still works end to end on current macOS is **unknown**:
-`hfp-probe` is there to find out. The code is `Sources/FerryHandsFree/HandsFree.swift` (shared by the app and the
+still in the SDK, not deprecated). **It doesn't work on macOS 27** (tested on 27.3 with a vivo V2222): the
+connection and answering work, but macOS declines the phone's audio link and `connectSCO()` fails with
+`kIOReturnUnsupported`, so Ferry turns the setting off there. Earlier versions are untested; `hfp-probe` is there to find out. The code is `Sources/FerryHandsFree/HandsFree.swift` (shared by the app and the
 probe); the probe is `Tools/hfp-probe/main.swift`. Ferry's own link (Wi-Fi/BLE) isn't involved: hands-free
 needs the phone paired with the Mac over **Classic Bluetooth**.
 

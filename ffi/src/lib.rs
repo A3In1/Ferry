@@ -161,6 +161,28 @@ impl ferry_core::keystore::KeyStore for AppKeys {
 
 /// What a direct Wi-Fi link is for (P5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiRoute {
+    /// The local network, or a direct link.
+    Network,
+    Usb,
+    Bluetooth,
+    /// Another network, or the relay.
+    Internet,
+}
+
+impl From<ferry_core::node::Route> for FfiRoute {
+    fn from(r: ferry_core::node::Route) -> Self {
+        use ferry_core::node::Route;
+        match r {
+            Route::Network => Self::Network,
+            Route::Usb => Self::Usb,
+            Route::Bluetooth => Self::Bluetooth,
+            Route::Internet => Self::Internet,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiPurpose {
     Files,
     Screen,
@@ -681,6 +703,12 @@ impl CameraFeed {
 
     pub fn is_closed(&self) -> bool {
         self.0.is_closed()
+    }
+
+    /// The camera stopped on its own (another app took it): the computer is told why. (Not
+    /// `close`: generated Kotlin objects already have that, for freeing them.)
+    pub fn finish(&self, why: String) {
+        self.0.finish(&why)
     }
 }
 
@@ -2868,6 +2896,11 @@ impl FerryNode {
     /// network right now (never only over the relay).
     pub fn nearby(&self, peer_id: String) -> bool {
         self.node.nearby(&peer_id)
+    }
+
+    /// What the live connection to `peer_id` runs over; none while it isn't connected.
+    pub fn route(&self, peer_id: String) -> Option<FfiRoute> {
+        self.node.route(&peer_id).map(Into::into)
     }
 
     /// The live session's view of `peer_id`; none while not connected.

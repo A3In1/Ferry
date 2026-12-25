@@ -1,6 +1,7 @@
 //! The running device: iroh endpoint + trust store + channel routing.
 //!
-//! Relays and n0 DNS lookups are disabled (no traffic leaves the LAN). Peer addresses
+//! Relays and n0 DNS lookups are disabled; two paired devices with public IPv6 addresses can
+//! still reach each other directly across the internet. Peer addresses
 //! come from mDNS (feature `mdns`), from native discovery via [`Node::add_peer_addrs`],
 //! or from the last addresses stored in the trust record. USB bridge addresses live in a
 //! separate lookup ([`crate::usb`]) so they come and go without touching the others.
@@ -191,6 +192,17 @@ const EVENT_ACK_TIMEOUT: Duration = Duration::from_secs(3);
 /// QUIC keep-alive and idle timeout, one value for every session (T3).
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// How a session reaches its peer ([`Node::route`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The local network, or a direct link.
+    Network,
+    Usb,
+    Bluetooth,
+    /// Another network, or the relay.
+    Internet,
+}
 /// The ordered events stream goes ahead of file data (default priority 0).
 const EVENTS_PRIORITY: i32 = 10;
 /// After a network change, peers not seen by any discovery this long get a subnet probe (T40).
@@ -1332,6 +1344,28 @@ impl Node {
         local || self.peer_session(peer_id).is_some_and(|p| p.same_network)
     }
 
+    /// What the live session with `peer_id` runs over right now; `None` without a session.
+    pub fn route(&self, peer_id: &str) -> Option<Route> {
+        let id = identity::parse_device_id(peer_id).ok()?;
+        Some(self.route_of(id, &self.live_session(id)?))
+    }
+
+    pub(crate) fn route_of(&self, id: EndpointId, conn: &Connection) -> Route {
+        let paths = conn.paths();
+        // none is selected while iroh still prefers a dead older session's path: take what this one has
+        let path = (paths.iter().find(|p| p.is_selected())).or_else(|| paths.iter().next());
+        match path.map(|p| p.remote_addr().clone()) {
+            Some(iroh::TransportAddr::Ip(a)) => match self.bridge_of(id) {
+                Some((label, shim)) if shim == a && label.starts_with("ble:") => Route::Bluetooth,
+                Some((_, shim)) if shim == a => Route::Usb,
+                _ if local_ip(a.ip()) || same_v6_network(a, &self.local_addrs()) => Route::Network,
+                _ => Route::Internet,
+            },
+            Some(_) => Route::Internet,
+            None => Route::Network, // between paths
+        }
+    }
+
     /// The capability table with `peer_id` (T2, T50): from the live session's agreed features
     /// and platforms, or, without a session, as if the peer spoke only what it spoke before
     /// negotiation (the safe answer until it connects).
@@ -1467,7 +1501,7 @@ impl Node {
         self.dial_addrs(id, candidates).await.map(drop)
     }
 
-    async fn send_link_update(&self, sh: &Shared) -> Result<()> {
+    pub(crate) async fn send_link_update(&self, sh: &Shared) -> Result<()> {
         let msg = Control {
             kind: Some(control::Kind::LinkUpdate(self.link_info(&sh.net_key))),
         };
@@ -1692,6 +1726,45 @@ impl Node {
         Ok(conn)
     }
 
+    /// Replaces `old` with a session dialed straight to `addrs`: once this device has left the
+    /// network `old` ran on, no message gets through it to open a new path. Sends on `old` fail
+    /// and resume on the new session; the dial lock keeps them waiting until there is one.
+    /// False: no session there; `back` was called and, if possible, the peer reached as before.
+    pub(crate) async fn move_session(
+        self: &Arc<Self>,
+        old: &Connection,
+        addrs: Vec<SocketAddr>,
+        wait: Duration,
+        back: impl FnOnce() + Send,
+    ) -> bool {
+        let id = old.remote_id();
+        let slot = DialSlot::new(&self.dials, id);
+        let _dialing = slot.lock.lock().await;
+        old.close(ERR_REPLACED.into(), b"moving to the direct link");
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            if let Ok(c) = self.dial_addrs(id, addrs.clone()).await {
+                if !paths_on(&c, &addrs).is_empty() {
+                    return true;
+                }
+                // reached some other way: the direct network leads nowhere. Not kept either,
+                // as `back` may change the network under it
+                c.close(ERR_REPLACED.into(), b"leaving the direct link");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        back();
+        // the previous Wi-Fi takes a while to come back
+        let deadline = Instant::now() + 3 * wait;
+        while self.live_session(id).is_none() && Instant::now() < deadline {
+            if self.dial(id).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        false
+    }
+
     /// Per-session state from the peer's Hello. With control.v2/1 on both sides, the control
     /// stream carries Control messages from here on; otherwise it is only held open.
     fn session_state(
@@ -1762,6 +1835,16 @@ impl Node {
                 debug!("send settings: {e:#}");
             }
         }
+    }
+
+    /// A file transfer is under way here, also while it only checksums and nothing is on the wire.
+    pub(crate) fn transfer_live(&self) -> bool {
+        !self.receiver.cancels().lock().unwrap().is_empty()
+    }
+
+    /// A screen session runs on this device.
+    pub(crate) fn screen_live(&self) -> bool {
+        self.screens.load(Ordering::Relaxed) > 0
     }
 
     pub(crate) fn live_session(&self, id: EndpointId) -> Option<Connection> {
@@ -2230,6 +2313,47 @@ impl Drop for UnauthSlot<'_> {
 type DialLock = tokio::sync::Mutex<Option<(Instant, String)>>;
 type DialLocks = Mutex<HashMap<EndpointId, Arc<DialLock>>>;
 
+/// Packets received so far on each path of `conn`.
+pub(crate) fn rx_by_path(conn: &Connection) -> HashMap<String, u64> {
+    rx_where(conn, |_| true)
+}
+
+/// [`rx_by_path`] of the paths that run over the network `hosts` are on. The peer's address alone
+/// doesn't tell: joined to a phone, this device also reaches the phone's other addresses there.
+pub(crate) fn paths_on(conn: &Connection, hosts: &[SocketAddr]) -> HashMap<String, u64> {
+    rx_where(
+        conn,
+        |a| matches!(a, iroh::TransportAddr::Ip(a) if goes_over(*a, hosts)),
+    )
+}
+
+fn rx_where(
+    conn: &Connection,
+    keep: impl Fn(&iroh::TransportAddr) -> bool,
+) -> HashMap<String, u64> {
+    (conn.paths().iter())
+        .filter(|p| keep(p.remote_addr()))
+        .map(|p| (format!("{:?}", p.id()), p.stats().udp_rx.datagrams))
+        .collect()
+}
+
+/// Whether packets to `to` leave from an address in the same /24 as one of `hosts` (every
+/// platform's hosted network is one), or `to` is one of them.
+fn goes_over(to: SocketAddr, hosts: &[SocketAddr]) -> bool {
+    use std::net::IpAddr::V4;
+    let ip = to.ip().to_canonical();
+    if hosts.iter().any(|h| h.ip() == ip) {
+        return true;
+    }
+    // connecting a UDP socket sends nothing: it only looks up the route
+    let from = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| s.connect((ip, to.port())).and_then(|()| s.local_addr()));
+    let Ok(V4(from)) = from.map(|a| a.ip()) else {
+        return false;
+    };
+    (hosts.iter()).any(|h| matches!(h.ip(), V4(h) if h.octets()[..3] == from.octets()[..3]))
+}
+
 /// One caller's share of a peer's dial lock; the map entry is removed when the last one drops
 /// (also when the dialing future is cancelled).
 struct DialSlot<'a> {
@@ -2586,8 +2710,37 @@ pub fn local_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// Whether `a` is a public IPv6 address in the same /64 as one of `ours`: devices on one Wi-Fi
+/// often reach each other that way.
+fn same_v6_network(a: SocketAddr, ours: &[SocketAddr]) -> bool {
+    use std::net::IpAddr::V6;
+    let V6(a) = a.ip() else { return false };
+    (ours.iter()).any(|o| matches!(o.ip(), V6(o) if o.segments()[..4] == a.segments()[..4]))
+}
+
 #[cfg(test)]
 mod local_ip_tests {
+    #[test]
+    fn public_v6_on_the_same_wifi() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let ours = [a("192.168.1.2:1"), a("[2001:db8:1:2::5]:1")];
+        assert!(super::same_v6_network(a("[2001:db8:1:2:9::1]:7"), &ours));
+        assert!(
+            !super::same_v6_network(a("[2001:db8:1:3::5]:7"), &ours),
+            "mobile data"
+        );
+        assert!(!super::same_v6_network(a("192.0.2.1:7"), &ours));
+    }
+
+    #[test]
+    fn which_network_packets_take() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let to = a("127.0.0.1:9");
+        assert!(super::goes_over(to, &[a("127.0.0.77:1")]), "same network");
+        assert!(super::goes_over(a("192.0.2.1:9"), &[a("192.0.2.1:1")]));
+        assert!(!super::goes_over(to, &[a("192.0.2.1:1")]), "another one");
+    }
+
     #[test]
     fn local_addresses() {
         for a in [

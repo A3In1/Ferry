@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// then what you can do with the phone, then Pair, Settings, About and Quit.
     func menuNeedsUpdate(_ menu: NSMenu) {
         model.refreshPeers()
+        model.checkNotifications()
         menu.removeAllItems()
         let update = ClosureItem("") { [weak self] in self?.updates.check() }
         updateItem = update
@@ -172,17 +173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             ClosureItem("Messages", key: keys ? "2" : "") { [weak self] in self?.model.openMessages(peer) }.symbol("message")
                 .unreadBadge(model.phoneTexts[peer.id]?.unread ?? 0),
             ClosureItem("Browse Files", key: keys ? "3" : "") { [weak self] in self?.model.openFiles(peer) }.symbol("folder"),
-            ClosureItem("Use Phone Remotely…") { [weak self] in self?.model.openRemotePhone(peer) }.symbol("iphone.gen3")
-                .tip("Show and use \(peer.name) here, even locked and far away. Needs Developer options and Wireless debugging on the phone, "
-                    + "and Remote phone turned on in Ferry there."),
             ClosureItem("Use as Camera…") { [weak self] in self?.model.openPhoneCamera(peer) }.symbol("camera")
                 .tip("Show \(peer.name)'s camera here. Turn on Camera in Ferry on the phone first."),
             ClosureItem(model.phoneSounds[peer.id] == nil ? "Play Phone Sound" : "Stop Phone Sound") { [weak self] in
                 self?.model.togglePhoneSound(peer)
             }.symbol("speaker.wave.2")
                 .tip("Play \(peer.name)'s music and video sound on this Mac. Turn on Sound in Ferry on the phone first; Android asks there."),
-            ClosureItem("Recent Photos…") { [weak self] in self?.model.openPhotos(peer) }.symbol("photo.on.rectangle")
-                .tip("See \(peer.name)'s recent photos and copy the ones you pick. Allow this Mac under Photos and scans in Ferry on the phone first."),
             ClosureItem("Take Photo") { [weak self] in self?.model.askCapture(peer, scan: false) }.symbol("camera.viewfinder")
                 .tip("Take a photo on \(peer.name). It goes on this Mac's clipboard, ready to paste."),
             ClosureItem("Scan Document") { [weak self] in self?.model.askCapture(peer, scan: true) }.symbol("doc.viewfinder")
@@ -240,8 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             .tip("Reach your phone over Bluetooth when it isn't on the same Wi-Fi")
         bluetooth.state = model.bluetoothEnabled ? .on : .off
         let talk = ClosureItem("Talk on the Mac (trial)") { [weak self] in self?.model.talkOnMac.toggle() }
-            .enabled(hasPhone)
-            .tip(hasPhone ? "Answer calls on this Mac and talk with its microphone and speakers, or the earphones connected to it. Pair the phone "
+            .enabled(hasPhone && !model.talkOnMacBlocked)
+            .tip(model.talkOnMacBlocked ? "This version of macOS doesn't let apps play a phone call's sound. To talk away from the phone, connect earphones to the phone."
+                : hasPhone ? "Answer calls on this Mac and talk with its microphone and speakers, or the earphones connected to it. Pair the phone "
                 + "with this Mac in System Settings → Bluetooth first. While it's on, the phone may send every call's audio here." : "Pair a phone first")
         talk.state = model.talkOnMac ? .on : .off
         let edge = submenu("Cursor Crosses At", ScreenEdge.allCases.map { edge in
@@ -297,6 +294,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         } else if model.peers.isEmpty {
             items.append(label("No phone paired").symbol("iphone.slash"))
             items.append(note("Pair your phone to send files, share the clipboard, and see texts, calls and notifications on this Mac."))
+        }
+        if model.notificationsOff {
+            items.append(label("Notifications are off").symbol("bell.slash")
+                .tip("macOS is hiding your phone's messages and calls, and the files that arrive"))
+            items.append(ClosureItem("Turn On in System Settings…") { [weak self] in self?.model.openNotificationSettings() }.indented())
         }
         for peer in model.peers {
             items.append(.sectionHeader(title: peer.name))

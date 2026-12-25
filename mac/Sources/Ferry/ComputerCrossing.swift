@@ -121,6 +121,7 @@ import UserNotifications
                 self?.opening = false
                 return
             }
+            armedAt = .now // the prompt may have taken a while: still cross once it's ready
             let listener = Listener(self)
             Task {
                 do {
@@ -183,7 +184,7 @@ import UserNotifications
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            takeBack("event tap disabled by macOS")
+            if crossed, !tapSurvives(tap, type) { takeBack("event tap disabled by macOS (\(type.rawValue))") }
             return false
         }
         guard crossed, let link else { return false }
@@ -249,6 +250,7 @@ final class MacInjector: FfiInjector, @unchecked Sendable {
     private var held = Set<UInt8>()
     private var position = CGPoint.zero
     private var modifiers: UInt8 = 0
+    private var scrolled = ScrollPixels()
     private let onEnter: @Sendable (Bool) -> Void
 
     /// `onEnter(true)` when the other pointer arrives, `false` when it leaves.
@@ -292,11 +294,14 @@ final class MacInjector: FfiInjector, @unchecked Sendable {
             modifiers = mods
             guard let kvk = hidToMacKey(hid: hidUsage),
                   let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kvk), keyDown: down) else { return }
-            e.flags = CGEventFlags(rawValue: cgFlags(mods))
+            // arrows keep the marks macOS gives them, or Control-arrow doesn't switch Spaces
+            e.flags = CGEventFlags(rawValue: cgFlags(mods)).union(e.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
             e.post(tap: .cghidEventTap)
         case let .scroll(dx, dy, _):
-            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(dy.rounded()),
-                    wheel2: Int32(dx.rounded()), wheel3: 0)?.post(tap: .cghidEventTap)
+            let px = scrolled.take(dx: dx, dy: dy)
+            guard px.x != 0 || px.y != 0 else { return }
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: px.y,
+                    wheel2: px.x, wheel3: 0)?.post(tap: .cghidEventTap)
         case .leave:
             onEnter(false)
         }

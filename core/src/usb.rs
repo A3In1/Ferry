@@ -977,6 +977,12 @@ mod tests {
             .carried(r.phone.send_files(&r.mac.device_id(), files))
             .await;
         assert_eq!(sent.unwrap().bytes_sent, big.len() as u64);
+        if carried >= big.len() as u64 {
+            // it stayed on the bridge: both ends say so
+            let usb = Some(crate::node::Route::Usb);
+            assert_eq!(r.mac.route(&r.phone.device_id()), usb);
+            assert_eq!(r.phone.route(&r.mac.device_id()), usb);
+        }
         bridge_carried(carried, big.len());
         let dl = r.root.path().join("mac/dl/big.bin");
         assert_eq!(std::fs::read(dl).unwrap(), big);

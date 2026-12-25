@@ -83,6 +83,9 @@ class Cooldown {
     fun hold(key: String, now: Long, ms: Long) {
         until[key] = now + ms
     }
+
+    @Synchronized
+    fun clear() = until.clear()
 }
 
 /** Per-key retry delays that double on each failure ([base], 2×, 4×…, at most [max]) until [reset]. */
@@ -143,6 +146,9 @@ object Ble {
     fun armFromBackground(ctx: Context) {
         if (allowed(ctx) && Paired.any(ctx)) startScan(ctx)
     }
+
+    /** Wi-Fi or the cable went away: the next scan hit may connect at once, not when the quiet time ends. */
+    fun linkLost() = cooldown.clear()
 
     /** Bluetooth turned off drops all scans; the next [sync] re-registers. */
     fun adapterReset() {
@@ -215,6 +221,7 @@ object Ble {
     /** A paired Mac is in Bluetooth range: prefer Wi-Fi/USB (check-in), else bridge over BLE. */
     private suspend fun handle(ctx: Context, node: FerryNode, device: BluetoothDevice, peer: String) {
         if (Ferry.ble.value == peer || link?.isActive == true) return
+        if (catching { node.route(peer) }.getOrNull() != null) return // connected already: a check-in would replace that session, cutting transfers
         if (!cooldown.take(peer, SystemClock.elapsedRealtime(), RETRY_MS)) return
         catching { node.checkIn(peer) }
             .onSuccess {

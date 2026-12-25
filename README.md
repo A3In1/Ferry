@@ -137,7 +137,7 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 | Send and reply from the Mac; incoming texts as Mac notifications with Reply | ✅ |
 | One-time codes in texts: code first in the notification, **Copy code** | ✅ |
 | Calls: ringing notification with Answer / Decline, hang up, dial from the Mac, recent calls | ✅ (audio stays on the phone) |
-| Talk on the Mac over Bluetooth hands-free | ⚠️ trial only (`mac/README.md`, Trial: talk on the Mac) |
+| Talk on the Mac over Bluetooth hands-free | ⚠️ trial only, not on macOS 27: it refuses call audio (`mac/README.md`, Trial: talk on the Mac) |
 | Read state back to the phone, MMS and group chats, paging | ⏳ not built |
 | Play release with SMS and call-log permissions | ⏳ needs Google's permissions declaration |
 
@@ -222,8 +222,8 @@ vivo notes: app Info logs are hidden (`log.tag=M`), so Kotlin diagnostics use `L
 |---|---|
 | Host election for every pair of platforms (Android hosts for anyone; Windows and Linux for Apple; two Apple devices never; ties go to the larger device id), retry with the other host after a failure | ✅ `core/src/upgrade.rs` (`elect`, table test) |
 | Network name `DIRECT-Fy-<6 hex of BLAKE3(pairing)>` fixed per pairing; 32-character passphrase fresh each time, sent only inside the session | ✅ |
-| Trigger: a send over 5 MB (or screen control or camera) while only Bluetooth links the two, or both are on different Wi-Fi; never with the same Wi-Fi or a USB cable | ✅ automatic in `send_files`; apps call `request_direct_link` |
-| Exchange: UpgradeRequest, UpgradeOffer (now also carrying the size and purpose for the joiner's question), UpgradeResult, UpgradeClose; the joiner waits for a path to the host before answering; the host closes after 60 s without stream traffic; both clean up when the session ends | ✅ `cli/tests/direct_link.rs` with fake radios over loopback |
+| Trigger: a send over 5 MB (or screen control or camera) while only Bluetooth links the two, or both are on different Wi-Fi; files over 500 MB also on the same Wi-Fi; never with a USB cable | ✅ automatic in `send_files`; apps call `request_direct_link` |
+| Exchange: UpgradeRequest, UpgradeOffer (now also carrying the size and purpose for the joiner's question), UpgradeResult, UpgradeClose; the joiner waits for a path to the host before answering; the host closes after 60 s without stream traffic (10 s after files, unless only Bluetooth is left); both clean up when the session ends | ✅ `cli/tests/direct_link.rs` with fake radios over loopback |
 | Backoff 10 s, 30 s, 120 s per peer | ✅ |
 | Android host: local-only hotspot with Ferry's name on Android 16+ for a computer, Wi-Fi Direct group on 10 to 15 and always for another phone (which joins as a Wi-Fi Direct client and keeps its Wi-Fi) | ✅ app (`Direct.kt`); ⏳ [D6] on three phone makers, [D10] |
 | Mac join through CoreWLAN: asks first (Allow Once, Always for This Device, Decline), writes a marker with the previous Wi-Fi, goes back to it on close and at the next launch after a crash | ✅ app (`DirectLink.swift`); ⏳ 20 runs including Ferry killed mid-transfer |
@@ -306,13 +306,14 @@ device list; Mac: Share Cursor and Cursor Crosses At) and push the pointer past 
 Use an Android phone, even locked and far away, from a computer (developer mode). On the phone:
 Developer options and Wireless debugging on, this computer's adb key allowed once, and Remote
 phone turned on in Ferry (off by default, and never switched on by "Turn on all sharing"). Then
-**Use phone** in the Windows and Linux window, or **Use Phone Remotely…** in the Mac menu.
+**Use phone** in the Windows and Linux window. The Mac app doesn't have it: each session needs wireless
+debugging turned on at the phone first.
 
 | Item | Result |
 |---|---|
 | P10.1 adb carried inside the Ferry session (`core/src/tunnel.rs`, channel 0x05): the phone connects each stream to its own wireless debugging port, only for computers it allows; the fallback straight to that port on the same Wi-Fi is `RemotePhone::start_direct` | ✅ `cli/tests/tunnel.rs`; ⏳ [D15] |
 | P10.2 Server inside the app (`remote/Server.kt`), started over adb as the shell user: the screen mirrored into H.264 media frames (`core/src/media.rs`, shared with P11), touch, keys, wheel, text, Back, Home, Recents, Power, phone screen off | ✅ builds; ⏳ on a phone |
-| P10.3 Viewers: Windows and Linux (WebCodecs), Mac (AVSampleBufferDisplayLayer); the laptop's own login first each session (Windows Hello, polkit, Touch ID or password); an ongoing notification on the phone while a computer is connected; ending the session stops the server and turns wireless debugging off | ✅ builds and unit tests; ⏳ [D15] |
+| P10.3 Viewers: Windows and Linux (WebCodecs); the laptop's own login first each session (Windows Hello, polkit); an ongoing notification on the phone while a computer is connected; ending the session stops the server and turns wireless debugging off | ✅ builds and unit tests; ⏳ [D15] |
 | P10.4 iPhone Mirroring item on the Mac for iPhones; Extend Unlock guidance | ✅ link; guidance text not yet |
 
 Open decision (yours): starting a session while the phone is far away needs wireless debugging
@@ -408,7 +409,7 @@ Received names are cleaned, never replace a file, and get the download mark (`fe
 | Core: window, mDNS `r=1`, app offers, share page, link sharing, caps (2 offers waiting, 16 page connections, 1000 files, free space) | ✅ `core/src/drop.rs` tests, `cli/tests/share_nearby.rs` |
 | Windows and Linux: **Share with anyone nearby** (receive with QR code, share by link, send to someone nearby) | ✅ builds; ⏳ on devices |
 | Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** in the menu | ✅ builds; ⏳ on devices |
-| Android: **Share with anyone nearby** on the main screen; offers asked about in a notification | ✅ builds; ⏳ on devices |
+| Android: **Share with anyone nearby** on the main screen, sending only (a paired computer sends to the phone directly) | ✅ with a Mac |
 | Not here: iPhone and iPad (they can use the share page in Safari) | |
 ## The phone as a remote
 
@@ -420,7 +421,7 @@ Mac) stops it.
 
 | Item | Result |
 |---|---|
-| Touchpad (drag, tap, two-finger tap for right click, two-finger scroll), typing (US layout: `keymap::char_to_hid`, `text_keys` in the FFI), slides (arrows, F5, Esc), media (play/pause, next, previous, volume, mute) | ✅ keymap tests, Android unit tests; ⏳ with a phone |
+| Touchpad (drag, tap, two-finger tap for right click, three-finger tap for middle click, two-finger scroll, and three-finger swipes on a Mac: Spaces, Mission Control, app windows), typing (US layout: `keymap::char_to_hid`, `text_keys` in the FFI), slides (arrows, F5, Esc), media (play/pause, next, previous, volume, mute) | ✅ keymap tests, Android unit tests; ⏳ with a phone |
 | Media keys: mute and volume are keyboard-page usages; play/pause, next and previous use Ferry's codes 0xF0 to 0xF2; Windows sends them as media virtual keys | ✅ tests; ⏳ on Windows and Linux; the Mac takes volume only |
 | Saved commands (`CommandListRequest`, `CommandList`, `RunCommand`, `CommandResult`, events 35 to 38): Windows and Linux run commands the person saved in Settings, for phones allowed under their More; the Mac runs the Shortcuts in the folder named “Ferry” for phones allowed with **Use as a Remote**. The phone names a command by id only; a notification says which phone ran what | ✅ `desktop/src/logic.rs` tests, proto vectors; ⏳ with a phone |
 ## Instant hotspot
@@ -446,8 +447,8 @@ An Android phone's recent photos on a computer, and a photo or a document scan t
 | Item | Result |
 |---|---|
 | Off until the person allows each computer under *Photos and scans* on the phone (Android then asks for photo access, or the photos picked on Android 14+); a computer that isn't allowed gets a note saying so | ✅ `PhotosTest` |
-| **Recent photos**: the 24 newest with previews (256 px, at most 32 KiB each, checked again on the computer); the ones picked come as an ordinary transfer into Downloads; the computer names photos only by the phone's own ids, which must be digits | ✅ `photos.rs` and `PhotosTest` tests; ⏳ with a phone |
-| **Take photo** and **Scan document**: the phone shows a notification (or opens the camera at once while Ferry is open), the person takes it with the phone's camera app, and it comes under the name the computer asked for. A scan is a one-page PDF, greyscale with more contrast (no edge finding yet). On the Mac it goes on the clipboard, ready to paste, like Continuity Camera; on Windows and Linux it opens in its app. Cancelling on the phone tells the computer | ✅ code; ⏳ with a phone |
+| **Recent photos** (Windows and Linux; on the Mac, Browse Files has them): the 24 newest with previews (256 px, at most 32 KiB each, checked again on the computer); the ones picked come as an ordinary transfer into Downloads; the computer names photos only by the phone's own ids, which must be digits | ✅ `photos.rs` and `PhotosTest` tests; ⏳ with a phone |
+| **Take photo** and **Scan document**: the phone shows a notification (or opens the camera at once while Ferry is open), the person takes it with the phone's camera app, and it comes under the name the computer asked for. A scan is one PDF, greyscale with more contrast (no edge finding yet): after each page the phone asks to add another or send, up to 20 pages. On the Mac it goes on the clipboard, ready to paste, like Continuity Camera; on Windows and Linux it opens in its app. Cancelling on the phone tells the computer | ✅ code; ⏳ with a phone |
 | iPhone: Apple's own Continuity Camera covers a Mac | – |
 ## Unlock the computer with the phone (Linux)
 

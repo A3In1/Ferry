@@ -102,6 +102,13 @@ object PhoneCamera : FfiCameraSource {
             }
     }
 
+    /**
+     * The exposure range for [fps]: the slowest upper bound that reaches it, then the lowest lower bound,
+     * so in a dim room the camera may expose for longer instead of sending a black picture.
+     */
+    fun pickFps(ranges: List<Pair<Int, Int>>, fps: Int): Pair<Int, Int>? =
+        ranges.filter { it.second >= fps }.minWithOrNull(compareBy({ it.second }, { it.first })) ?: ranges.maxByOrNull { it.second }
+
     /** Which camera: 0 back, 1 front, 2 external (falls back to any). */
     fun pickCamera(cm: CameraManager, lens: Int): String? {
         val facing = when (lens) {
@@ -150,7 +157,7 @@ object PhoneCamera : FfiCameraSource {
             Thread({ drain(c) }, "ferry-camera-out").start()
 
             val fpsRange = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                ?.filter { it.upper >= req.fps }?.minByOrNull { it.upper - it.lower } ?: Range(req.fps, req.fps)
+                ?.let { r -> pickFps(r.map { it.lower to it.upper }, req.fps) }?.let { (lo, hi) -> Range(lo, hi) } ?: Range(req.fps, req.fps)
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) {
                     if (closed) return d.close()
@@ -168,12 +175,12 @@ object PhoneCamera : FfiCameraSource {
                             runCatching { s.setRepeatingRequest(r, null, handler) }
                         }
 
-                        override fun onConfigureFailed(s: CameraCaptureSession) = ended("the camera couldn't start")
+                        override fun onConfigureFailed(s: CameraCaptureSession) = ended("The phone's camera couldn't start")
                     }, handler)
                 }
 
-                override fun onDisconnected(d: CameraDevice) = ended("another app took the camera")
-                override fun onError(d: CameraDevice, error: Int) = ended("camera error $error")
+                override fun onDisconnected(d: CameraDevice) = ended("Another app on the phone took the camera")
+                override fun onError(d: CameraDevice, error: Int) = ended("The phone's camera stopped (error $error)")
             }, handler)
         }
 
@@ -183,7 +190,8 @@ object PhoneCamera : FfiCameraSource {
 
         private fun ended(why: String) {
             Log.w(TAG, "camera ended: $why")
-            PhoneCamera.stop() // closing the feed ends the session; the computer sees the stream end
+            if (!closed) feed.finish(why) // ends the session and tells the computer
+            PhoneCamera.stop()
         }
 
         private fun drain(c: MediaCodec) {
@@ -209,7 +217,7 @@ object PhoneCamera : FfiCameraSource {
             } catch (e: IllegalStateException) {
                 // the codec was released by close()
             }
-            if (!closed) PhoneCamera.stop()
+            if (!closed) ended("The phone's video encoder stopped") // no-op for the computer if it ended the session
         }
 
         fun keyframe() {

@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -76,6 +77,11 @@ object PhoneRemote {
     const val PAGE_DOWN = 0x4E
     const val ESCAPE = 0x29
     const val BACKSPACE = 0x2A
+
+    /** Mouse buttons as in core/src/fsp2.rs. */
+    const val LEFT_CLICK = 1
+    const val RIGHT_CLICK = 2
+    const val MIDDLE_CLICK = 3
     const val ENTER = 0x28
     const val F5 = 0x3E
     const val MUTE = 0x7F
@@ -85,6 +91,15 @@ object PhoneRemote {
     const val NEXT = 0xF1
     const val PREVIOUS = 0xF2
     const val SHIFT = 0x02
+    const val CONTROL = 0x01
+
+    /** The arrow a Mac takes with Control for a three-finger swipe, as on its trackpad: left and
+     * right switch Spaces, up opens Mission Control, down shows the app's windows. */
+    fun swipeKey(dx: Float, dy: Float, min: Float): Int? = when {
+        maxOf(abs(dx), abs(dy)) < min -> null
+        abs(dx) > abs(dy) -> if (dx < 0) RIGHT else LEFT
+        else -> if (dy < 0) UP else DOWN
+    }
 
     /** The computer's saved commands, by computer, as it last said (with its note when empty). */
     val commands = MutableStateFlow<Map<String, Pair<List<FfiSavedCommand>, String>>>(emptyMap())
@@ -100,7 +115,7 @@ object PhoneRemote {
     }
 
     /** Touchpad movement scaled for a phone screen: slow moves stay precise, fast ones go far. */
-    fun accel(d: Float): Float = d * (1.6f + minOf(abs(d), 40f) / 20f)
+    fun gain(speed: Float): Float = 1.6f + minOf(speed, 40f) / 20f
 
     fun open(ctx: Context, peerId: String) =
         ctx.startActivity(Intent(ctx, RemoteActivity::class.java).putExtra("peer", peerId))
@@ -199,16 +214,21 @@ class RemoteActivity : ComponentActivity() {
     @Composable
     private fun Touchpad() {
         var text by remember { mutableStateOf("") }
+        // shortcut: swipes are for a Mac only; add Windows and Linux shortcuts when someone can try them there
+        val mac = Ferry.peers.value.any { it.id == peer && it.platform == "macos" }
         Column(Modifier.padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .semantics { contentDescription = "Touchpad: drag to move, tap to click, two fingers to scroll" }
+                    .semantics { contentDescription = "Touchpad: drag to move, tap to click, two fingers to scroll, three to swipe" }
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             var moved = 0f
                             var fingers = 1
+                            var swipe = Offset.Zero
+                            var swiped = false
+                            var speed = 0f
                             val start = System.currentTimeMillis()
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -217,18 +237,34 @@ class RemoteActivity : ComponentActivity() {
                                 fingers = maxOf(fingers, pressed.size)
                                 val d = pressed.first().positionChange()
                                 moved += abs(d.x) + abs(d.y)
-                                if (pressed.size >= 2) link?.scroll(0f, -d.y / 40f, 0.toUByte())
-                                else link?.motion(PhoneRemote.accel(d.x), PhoneRemote.accel(d.y))
+                                // by the most fingers seen, so lifting them one by one doesn't move anything
+                                if (fingers >= 3) {
+                                    swipe += d
+                                    val arrow = PhoneRemote.swipeKey(swipe.x, swipe.y, 48.dp.toPx())
+                                    if (mac && !swiped && arrow != null) {
+                                        swiped = true
+                                        key(arrow, PhoneRemote.CONTROL)
+                                    }
+                                } else if (fingers == 2) link?.scroll(0f, -d.y / 40f, 0.toUByte())
+                                else {
+                                    // one gain for both directions, eased, so diagonals stay straight and the speed doesn't flicker
+                                    speed += (d.getDistance() - speed) * 0.4f
+                                    val g = PhoneRemote.gain(speed)
+                                    link?.motion(d.x * g, d.y * g)
+                                }
                                 ev.changes.forEach { it.consume() }
                             }
-                            if (moved < 12f && System.currentTimeMillis() - start < 300) click(if (fingers >= 2) 2 else 0)
+                            if (moved < viewConfiguration.touchSlop && System.currentTimeMillis() - start < 300) {
+                                click(when (fingers) { 1 -> PhoneRemote.LEFT_CLICK; 2 -> PhoneRemote.RIGHT_CLICK; else -> PhoneRemote.MIDDLE_CLICK })
+                            }
                             down.consume()
                         }
                     },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { click(0) }, modifier = Modifier.weight(1f)) { Text("Left click") }
-                OutlinedButton(onClick = { click(2) }, modifier = Modifier.weight(1f)) { Text("Right click") }
+                OutlinedButton(onClick = { click(PhoneRemote.LEFT_CLICK) }, modifier = Modifier.weight(1f).semantics { contentDescription = "Left click" }) { Text("Left") }
+                OutlinedButton(onClick = { click(PhoneRemote.MIDDLE_CLICK) }, modifier = Modifier.weight(1f).semantics { contentDescription = "Middle click" }) { Text("Middle") }
+                OutlinedButton(onClick = { click(PhoneRemote.RIGHT_CLICK) }, modifier = Modifier.weight(1f).semantics { contentDescription = "Right click" }) { Text("Right") }
             }
             OutlinedTextField(
                 value = text,
@@ -244,7 +280,7 @@ class RemoteActivity : ComponentActivity() {
                 keyboardActions = KeyboardActions(onSend = { key(PhoneRemote.ENTER); text = "" }),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text("Letters and symbols are typed as on a US keyboard.", style = MaterialTheme.typography.bodySmall)
+            Text((if (mac) "Swipe with three fingers to switch desktops or open Mission Control. " else "") + "Letters and symbols are typed as on a US keyboard.", style = MaterialTheme.typography.bodySmall)
         }
     }
 

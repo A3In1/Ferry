@@ -66,6 +66,8 @@ object Ferry {
     val ble = MutableStateFlow<String?>(null)
     /** Paired peers with a live USB cable link (polled by [FerryService]). */
     val usb = MutableStateFlow<Set<String>>(emptySet())
+    /** Paired peers whose live session runs across the internet, e.g. on mobile data (same poll). */
+    val internet = MutableStateFlow<Set<String>>(emptySet())
     /** A pairing started here is in progress. */
     val pairing = MutableStateFlow(false)
     /** A ferry://pair link opened from outside the app, waiting for the user's tap (S5: never auto-pairs). */
@@ -97,11 +99,12 @@ object Ferry {
         if (i >= 0) list.toMutableList().also { it[i] = r } else (listOf(r) + list).take(5)
     }
 
-    /** How [peerId] is reachable right now, best first: "Wi-Fi", "USB", "Bluetooth". */
-    fun links(peerId: String, nearby: Set<String>, usb: Set<String>, ble: String?) = buildList {
+    /** How [peerId] is reachable right now, best first: "Wi-Fi", "USB", "Bluetooth", "the internet". */
+    fun links(peerId: String, nearby: Set<String>, usb: Set<String>, ble: String?, internet: Set<String>) = buildList {
         if (peerId in nearby) add("Wi-Fi")
         if (peerId in usb) add("USB")
         if (peerId == ble) add("Bluetooth")
+        if (peerId in internet) add("the internet")
     }
 
     /** The running node, waiting briefly if the service is still starting it. */
@@ -300,6 +303,7 @@ class Bridge(private val ctx: Context) : FerryDelegate {
 
     /** Mac → phone events; each acts only if its grant is on. Hops to main (listener, ringer, clipboard live there). */
     override fun onEvent(peerId: String, event: FfiEvent) {
+        Outbox.retryNow(peerId) // it can reach us, so what it missed can go
         Ferry.scope.launch(Dispatchers.Main) {
             try {
                 handle(peerId, event)

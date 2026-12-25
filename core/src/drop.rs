@@ -752,7 +752,8 @@ async fn handle_http(mut s: TcpStream, node: &Weak<Node>, state: &SharedDrop) ->
                 &mut s,
                 "200 OK",
                 "text/html; charset=utf-8",
-                PAGE.as_bytes(),
+                PAGE.replace("app.js?k=KEY", &format!("app.js?k={key}")) // its script needs the key too
+                    .as_bytes(),
                 "",
             )
             .await

@@ -7,6 +7,18 @@ import FerryCore
 /// Only asked for authorization: macOS hides the Wi-Fi name from apps without Location access.
 @MainActor private let locationManager = CLLocationManager()
 
+/// Whether macOS shows Ferry Wi-Fi names; the first time, asks and waits up to a minute for the answer.
+@MainActor func canSeeWifiNames() async -> Bool {
+    if locationManager.authorizationStatus == .notDetermined, CLLocationManager.locationServicesEnabled() {
+        NSApp.activate()
+        locationManager.requestWhenInUseAuthorization()
+        for _ in 0..<120 where locationManager.authorizationStatus == .notDetermined {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+    return locationManager.authorizationStatus == .authorizedAlways
+}
+
 /// Phase 6: "Share Wi-Fi…" and Do Not Disturb sync.
 extension AppModel {
     /// The password comes from the System keychain through `security`, which shows macOS's own prompt. It's never logged.

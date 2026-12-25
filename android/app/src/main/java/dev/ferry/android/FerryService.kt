@@ -26,6 +26,7 @@ import dev.ferry.android.screen.Fsp
 import dev.ferry.android.screen.Screen
 import dev.ferry.core.FerryNode
 import dev.ferry.core.FfiEvent
+import dev.ferry.core.FfiRoute
 import dev.ferry.core.FfiPeer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -65,6 +67,7 @@ class FerryService : Service() {
     }
 
     private var checkIn: Job? = null
+    private var presenceNet: Network? = null // the network [presence] last searched on; main only
 
     /** Turning Bluetooth off drops our PendingIntent scan: re-register when it's back on. */
     private val bluetoothChanged = object : BroadcastReceiver() {
@@ -79,6 +82,10 @@ class FerryService : Service() {
      * without the cable (networks that block mDNS give it no other way to find out). */
     private val networkChanged = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = scheduleCheckIn()
+        override fun onLost(network: Network) {
+            Ble.linkLost()
+            scheduleCheckIn()
+        }
         override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = scheduleCheckIn()
     }
 
@@ -88,6 +95,14 @@ class FerryService : Service() {
             delay(3_000) // let addresses settle; collapses bursts of callbacks
             val node = Ferry.node.value ?: return@launch
             val cm = getSystemService(ConnectivityManager::class.java)
+            // Computers found on the old network aren't "on the same Wi-Fi" any more: forget them, search here.
+            withContext(Dispatchers.Main) {
+                val net = cm.activeNetwork
+                if (net != presenceNet) {
+                    presenceNet = net
+                    readvertise()
+                }
+            }
             val onWifi = cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             // The core updates each Mac in place where it can (same connection, new LinkInfo) and
             // re-handshakes with the rest, so every Mac learns our new addresses (T6).
@@ -164,6 +179,7 @@ class FerryService : Service() {
         Ferry.usbListening.value = false
         Ferry.nearby.value = emptySet()
         Ferry.usb.value = emptySet()
+        Ferry.internet.value = emptySet()
         Transfers.clear(this)
         Ferry.status.value = STOPPED
         Ferry.node.getAndUpdate { null }?.let { node ->
@@ -199,13 +215,11 @@ class FerryService : Service() {
         RemoteAccess.apply(applicationContext) // P10: off unless Remote phone is on
         PhoneCamera.apply(applicationContext) // P11: off unless Camera is on
         PhoneAudio.apply(applicationContext) // off unless Sound is on
-        Nearby.init(applicationContext) // P13.3: asks about every offer from devices that aren't paired
         // Android 17 with local network refused: no mDNS (USB, Bluetooth and the device picker still work)
         if (Lan.allowed(this)) presence = NsdPresence(this, node).also { it.start(Ferry.scope) }
-        val usbUp = catching { node.usbServe() }
+        catching { node.usbServe() }
             .onSuccess { Ferry.usbListening.value = true }
             .onFailure { Log.w(TAG, "USB bridge unavailable", it) } // Wi-Fi still works without it.
-            .isSuccess
         // Re-send now and then so a Mac that just connected learns the level.
         coroutineScope {
             // A Mac may be showing "stopped" and may take a moment to reach. It also dropped the battery and media lines.
@@ -227,12 +241,18 @@ class FerryService : Service() {
                     sendBattery()
                 }
             }
-            // The core has no USB link events; a cheap poll keeps "Connected over USB" honest. Off the
-            // main thread (it's a blocking core call), and only when the USB bridge is listening at all.
-            if (usbUp) launch(Dispatchers.Default) {
+            // The core has no link events; a cheap poll keeps "Connected over…" honest. Off the
+            // main thread (these are blocking core calls).
+            launch(Dispatchers.Default) {
                 while (true) {
                     // Bluetooth bridges are listed too ("ble:…"); they're Ferry.ble, not USB.
-                    Ferry.usb.value = catching { node.usbLinks().filterNot { it.serial.startsWith("ble:") }.map { it.peerId }.toSet() }.getOrDefault(emptySet())
+                    val now = catching { node.usbLinks().filterNot { it.serial.startsWith("ble:") }.map { it.peerId }.toSet() }.getOrDefault(emptySet())
+                    if (!now.containsAll(Ferry.usb.value)) { // unplugged
+                        Ble.linkLost()
+                        scheduleCheckIn()
+                    }
+                    Ferry.usb.value = now
+                    Ferry.internet.value = catching { node.peers().map { it.id }.filter { node.route(it) == FfiRoute.INTERNET }.toSet() }.getOrDefault(emptySet())
                     delay(3_000)
                 }
             }
@@ -241,8 +261,8 @@ class FerryService : Service() {
     }
 
     private suspend fun showStatus() {
-        combine(Ferry.peers, Ferry.nearby, Grants.on, Ferry.ble, Ferry.usb) { peers, near, grants, ble, usb ->
-            Shown(peers, peers.associate { it.name to Ferry.links(it.id, near, usb, ble) }.filterValues { it.isNotEmpty() }, grants)
+        combine(Ferry.peers, Ferry.nearby, Grants.on, Ferry.ble, combine(Ferry.usb, Ferry.internet, ::Pair)) { peers, near, grants, ble, (usb, internet) ->
+            Shown(peers, peers.associate { it.name to Ferry.links(it.id, near, usb, ble, internet) }.filterValues { it.isNotEmpty() }, grants)
         }
             .distinctUntilChanged()
             .collect { (peers, linked, grants) ->
@@ -254,6 +274,7 @@ class FerryService : Service() {
                     else -> ongoing("Waiting for your computer", "Connects over the same Wi-Fi, a USB cable or Bluetooth", grants)
                 }
                 Notifs.post(this, Notifs.ID_ONGOING, n)
+                Outbox.retryNow() // a Mac may have appeared: what it missed goes now
                 sendBattery() // a Mac appeared or the grant changed: tell it now, not in 5 min
             }
     }
