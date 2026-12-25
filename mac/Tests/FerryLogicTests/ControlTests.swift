@@ -26,3 +26,12 @@ import Testing
     #expect(isTakeBackKey(0x35, flags: 0x40000 | 0x80000))
     #expect(!isTakeBackKey(0x35, flags: 0x40000))
 }
+
+@Test func slowScrollsAddUp() {
+    var s = ScrollPixels()
+    let sum = (0..<40).reduce(0) { n, _ in n + Int(s.take(dx: 0, dy: -0.05).y) } // each half a pixel
+    #expect((-20 ... -19).contains(sum))
+    #expect(s.take(dx: 1, dy: 0).x == 10)
+    #expect(s.take(dx: .infinity, dy: .nan) == (0, 0))
+    #expect(s.take(dx: 0, dy: 1e30).y == 10_000)
+}

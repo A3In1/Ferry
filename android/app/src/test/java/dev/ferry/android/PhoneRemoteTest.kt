@@ -30,8 +30,7 @@ class PhoneRemoteTest {
 
     @Test
     fun touchpadAccelerates() {
-        assertEquals(0f, PhoneRemote.accel(0f))
-        assertTrue(PhoneRemote.accel(30f) / 30f > PhoneRemote.accel(2f) / 2f)
-        assertEquals(-PhoneRemote.accel(5f), PhoneRemote.accel(-5f), 0.0001f)
+        assertTrue(PhoneRemote.gain(30f) > PhoneRemote.gain(2f))
+        assertEquals("no runaway", PhoneRemote.gain(40f), PhoneRemote.gain(400f))
     }
 }

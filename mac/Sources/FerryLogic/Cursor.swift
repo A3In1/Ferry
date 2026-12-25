@@ -123,6 +123,26 @@ public func wireButton(_ cg: Int64) -> UInt8? {
     }
 }
 
+/// Scroll lines from the wire as whole pixels, 10 to a line, keeping the fraction for the next
+/// one: rounding each to lines loses a slow scroll and makes the rest jump.
+public struct ScrollPixels {
+    private var restX = 0.0, restY = 0.0
+
+    public init() {}
+
+    public mutating func take(dx: Float, dy: Float) -> (x: Int32, y: Int32) {
+        restX += Double(dx) * 10
+        restY += Double(dy) * 10
+        // clamped: Int32 of a huge or broken number would crash
+        guard restX.isFinite, restY.isFinite else { restX = 0; restY = 0; return (0, 0) }
+        let x = max(-10_000, min(10_000, restX.rounded(.towardZero)))
+        let y = max(-10_000, min(10_000, restY.rounded(.towardZero)))
+        restX = abs(restX) > 10_000 ? 0 : restX - x
+        restY = abs(restY) > 10_000 ? 0 : restY - y
+        return (Int32(x), Int32(y))
+    }
+}
+
 /// The wire button as a CGMouseButton number.
 public func cgButton(_ wire: UInt8) -> Int64? {
     (1...5).contains(wire) ? Int64(wire) - 1 : nil

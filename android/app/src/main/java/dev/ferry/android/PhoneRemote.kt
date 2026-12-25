@@ -115,7 +115,7 @@ object PhoneRemote {
     }
 
     /** Touchpad movement scaled for a phone screen: slow moves stay precise, fast ones go far. */
-    fun accel(d: Float): Float = d * (1.6f + minOf(abs(d), 40f) / 20f)
+    fun gain(speed: Float): Float = 1.6f + minOf(speed, 40f) / 20f
 
     fun open(ctx: Context, peerId: String) =
         ctx.startActivity(Intent(ctx, RemoteActivity::class.java).putExtra("peer", peerId))
@@ -228,6 +228,7 @@ class RemoteActivity : ComponentActivity() {
                             var fingers = 1
                             var swipe = Offset.Zero
                             var swiped = false
+                            var speed = 0f
                             val start = System.currentTimeMillis()
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -245,7 +246,12 @@ class RemoteActivity : ComponentActivity() {
                                         key(arrow, PhoneRemote.CONTROL)
                                     }
                                 } else if (fingers == 2) link?.scroll(0f, -d.y / 40f, 0.toUByte())
-                                else link?.motion(PhoneRemote.accel(d.x), PhoneRemote.accel(d.y))
+                                else {
+                                    // one gain for both directions, eased, so diagonals stay straight and the speed doesn't flicker
+                                    speed += (d.getDistance() - speed) * 0.4f
+                                    val g = PhoneRemote.gain(speed)
+                                    link?.motion(d.x * g, d.y * g)
+                                }
                                 ev.changes.forEach { it.consume() }
                             }
                             if (moved < viewConfiguration.touchSlop && System.currentTimeMillis() - start < 300) {
