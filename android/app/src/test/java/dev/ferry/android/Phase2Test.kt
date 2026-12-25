@@ -87,4 +87,14 @@ class Phase2Test {
         Outbox.pushBounded(q, "b4", 3) { it.startsWith("n") } // nothing droppable: oldest goes
         assertEquals(listOf("b2", "b3", "b4"), q.toList())
     }
+
+    @Test
+    fun hiddenMessageIsTheNewestOne() {
+        assertTrue(Sms.chatIsNewer(null, 100))
+        assertTrue(Sms.chatIsNewer(100_900, 100)) // same second
+        assertTrue(Sms.chatIsNewer(90_000, 100))
+        assertFalse(Sms.chatIsNewer(101_000, 100))
+        assertFalse(Sms.chatIsNewer(null, null))
+        assertFalse(Sms.chatIsNewer(100_000, null))
+    }
 }

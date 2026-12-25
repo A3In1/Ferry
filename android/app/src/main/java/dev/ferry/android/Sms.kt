@@ -29,11 +29,12 @@ const val PHONE_TAG = "FerryPhone"
  * Texts for the Mac, read from the Telephony provider. Ferry is not the default SMS app: it reads,
  * hears SMS_RECEIVED and sends through SmsManager. Callers check [Grant.MESSAGES] first.
  */
-// shortcut: SMS only, no MMS (pictures, group chats); add the mms-sms provider when the Mac needs them.
+// shortcut: the lists are SMS only, no MMS or RCS chats; add the mms-sms provider when the Mac needs them.
 object Sms {
     /** Room under the core's 1 MiB message cap for the event envelope; per-record overheads below are protobuf worst cases. */
     const val BUDGET = (1 shl 20) - (64 shl 10)
     const val SNIPPET = 200
+    private const val MMS_FROM = 137 // PduHeaders.FROM
     private const val NOT_DRAFT = "${Col.TYPE} != ${Col.MESSAGE_TYPE_DRAFT}"
 
     /** Newest thread first: one pass over all texts by date, first hit per thread_id wins. */
@@ -75,6 +76,44 @@ object Sms {
             FfiSmsMessage(0, threadOf(ctx, address), address, name(address), ps.joinToString("") { it.displayMessageBody.orEmpty() }, ps.first().timestampMillis, false)
         }
     }
+
+    /** An incoming message: [chat] for a chat (RCS) or MMS message, null for an SMS. */
+    class Arrived(val chat: FfiSmsMessage?)
+
+    /** The newest incoming message since [sinceMs], or null. Google Messages keeps its RCS chats in the MMS tables. */
+    fun newestSince(ctx: Context, sinceMs: Long): Arrived? {
+        var smsMs: Long? = null
+        ctx.eachRow(Telephony.Sms.Inbox.CONTENT_URI, arrayOf(Col.DATE), "${Col.DATE} >= ?", arrayOf(sinceMs.toString()), "${Col.DATE} DESC") { c ->
+            smsMs = c.getLong(0)
+            false
+        }
+        var mms: Triple<Long, Long, Long>? = null // id, thread, seconds
+        ctx.eachRow(
+            Telephony.Mms.Inbox.CONTENT_URI, arrayOf(BaseColumns._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.DATE),
+            "${Telephony.Mms.DATE} >= ?", arrayOf((sinceMs / 1000).toString()), "${Telephony.Mms.DATE} DESC",
+        ) { c ->
+            mms = Triple(c.getLong(0), c.getLong(1), c.getLong(2))
+            false
+        }
+        if (!chatIsNewer(smsMs, mms?.third)) return smsMs?.let { Arrived(null) }
+        val (id, thread, seconds) = mms ?: return null
+        val uri = Telephony.Mms.CONTENT_URI.buildUpon().appendPath(id.toString()).build()
+        val body = StringBuilder()
+        ctx.eachRow(uri.buildUpon().appendPath("part").build(), arrayOf(Telephony.Mms.Part.TEXT), "${Telephony.Mms.Part.CONTENT_TYPE} = 'text/plain'") { c ->
+            body.append(c.getString(0).orEmpty())
+            true
+        }
+        if (body.isEmpty()) return null // not stored yet
+        var address = ""
+        ctx.eachRow(uri.buildUpon().appendPath("addr").build(), arrayOf(Telephony.Mms.Addr.ADDRESS), "${Telephony.Mms.Addr.TYPE} = $MMS_FROM") { c ->
+            address = c.getString(0).orEmpty()
+            false
+        }
+        return Arrived(FfiSmsMessage(0, thread, address, Names.of(ctx, address), body.toString(), seconds * 1000, false))
+    }
+
+    /** SMS times are in ms, MMS and chat times in whole seconds. */
+    fun chatIsNewer(smsMs: Long?, chatS: Long?) = chatS != null && (smsMs == null || chatS >= smsMs / 1000)
 
     /**
      * Sends [body] to [address] only. As a non-default SMS app, Android writes it to the sent box

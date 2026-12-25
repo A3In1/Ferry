@@ -6,6 +6,7 @@ import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -14,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -21,6 +23,9 @@ import androidx.core.app.NotificationManagerCompat
 import dev.ferry.core.FfiEvent
 import dev.ferry.core.FfiMediaCmd
 import dev.ferry.core.FfiNotifButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Notification mirroring and media sessions both need notification access. The system binds
@@ -36,6 +41,7 @@ class FerryListener : NotificationListenerService() {
     private var lastPlaying: FfiEvent? = null
     private var mediaPending = false
     private val labels = HashMap<String, String>() // package -> app label
+    private var lastChatMs = 0L // the last hidden chat message sent on
 
     private val component get() = ComponentName(this, FerryListener::class.java)
 
@@ -75,8 +81,41 @@ class FerryListener : NotificationListenerService() {
             FfiNotifButton(i.toString(), a.title?.toString().orEmpty(), a.remoteInputs.orEmpty().any { it.allowFreeFormInput })
         }
         val e = FfiEvent.Notification(sbn.key, label(sbn.packageName), sbn.packageName, title, text, buttons)
-        if (forwarded.put(sbn.key, e) == e) return
-        Outbox.broadcast(e)
+        if (text == HIDDEN && sbn.packageName == Telephony.Sms.getDefaultSmsPackage(this) && Grants.allowed(this, Grant.MESSAGES)) {
+            unhide(e, sbn.postTime)
+        } else {
+            forward(e)
+        }
+    }
+
+    private fun forward(e: FfiEvent.Notification) {
+        if (forwarded.put(e.key, e) != e) Outbox.broadcast(e)
+    }
+
+    /** Android 15+ hides messages with a code from notification listeners; with SMS access Ferry reads the message itself. */
+    private fun unhide(e: FfiEvent.Notification, postedMs: Long) {
+        Ferry.scope.launch(Dispatchers.IO) {
+            var found: Sms.Arrived? = null
+            for (i in 0 until 4) { // the messaging app may store it just after notifying
+                if (i > 0) delay(1_000)
+                found = runCatching { Sms.newestSince(applicationContext, postedMs - HIDDEN_WINDOW_MS) }
+                    .onFailure { Log.w(PHONE_TAG, "hidden message", it) }.getOrNull()
+                if (found != null) break
+            }
+            val chat = found?.chat
+            Log.w(PHONE_TAG, "hidden message: ${if (found == null) "not found" else if (chat == null) "sms" else "chat"}")
+            main.post {
+                when {
+                    found == null -> forward(e)
+                    chat == null -> {} // an SMS: SmsReceiver sends it, with its code
+                    chat.dateMs != lastChatMs -> { // the messaging app re-posts the same message
+                        lastChatMs = chat.dateMs
+                        val code = Codes.of(chat)
+                        if (code != null) Outbox.broadcast(code) else forward(e.copy(title = chat.name.ifEmpty { chat.address }, text = chat.body))
+                    }
+                }
+            }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -195,6 +234,14 @@ class FerryListener : NotificationListenerService() {
     }
 
     companion object {
+        private const val HIDDEN_WINDOW_MS = 120_000L
+
+        /** What Android 15+ shows listeners in place of a sensitive text, in the phone's language; null on older ones. */
+        private val HIDDEN: String? by lazy {
+            val r = Resources.getSystem()
+            r.getIdentifier("redacted_notification_message", "string", "android").takeIf { it != 0 }?.let(r::getString)
+        }
+
         /** The connected listener (main thread only); null without notification access. */
         var instance: FerryListener? = null
 
