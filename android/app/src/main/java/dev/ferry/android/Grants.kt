@@ -33,7 +33,7 @@ enum class Grant(val key: String, val label: String, val short: String, val why:
     /** P10: needs Developer options and wireless debugging, and the computer's adb key accepted here. */
     REMOTE(
         "remote", "Remote phone", "Remote phone",
-        "Use this phone from your computers, even locked and far away (developer mode: turn on wireless debugging and allow the computer once)",
+        "Use this phone from your Windows and Linux computers, even locked and far away (developer mode: turn on wireless debugging and allow the computer once)",
     ),
     /** P11: the camera runs only while a computer uses it, with Android's camera indicator on. */
     CAMERA(

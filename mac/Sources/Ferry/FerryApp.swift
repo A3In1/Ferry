@@ -173,9 +173,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             ClosureItem("Messages", key: keys ? "2" : "") { [weak self] in self?.model.openMessages(peer) }.symbol("message")
                 .unreadBadge(model.phoneTexts[peer.id]?.unread ?? 0),
             ClosureItem("Browse Files", key: keys ? "3" : "") { [weak self] in self?.model.openFiles(peer) }.symbol("folder"),
-            ClosureItem("Use Phone Remotely…") { [weak self] in self?.model.openRemotePhone(peer) }.symbol("iphone.gen3")
-                .tip("Show and use \(peer.name) here, even locked and far away. Needs Developer options and Wireless debugging on the phone, "
-                    + "and Remote phone turned on in Ferry there."),
             ClosureItem("Use as Camera…") { [weak self] in self?.model.openPhoneCamera(peer) }.symbol("camera")
                 .tip("Show \(peer.name)'s camera here. Turn on Camera in Ferry on the phone first."),
             ClosureItem(model.phoneSounds[peer.id] == nil ? "Play Phone Sound" : "Stop Phone Sound") { [weak self] in

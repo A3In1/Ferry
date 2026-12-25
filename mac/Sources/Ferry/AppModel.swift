@@ -69,8 +69,6 @@ final class AppModel {
     /// P9: sessions in which another computer uses this Mac's mouse and keyboard.
     var remoteInputTasks: [Task<Void, Never>] = []
     var remoteInputMonitor: Any?
-    /// P10: remote-phone windows by phone.
-    var remoteWindows: [String: RemotePhoneWindow] = [:]
     var cameraWindows: [String: PhoneCameraWindow] = [:]
     /// Phones whose sound plays on this Mac (PhoneSound.swift).
     var phoneSounds: [String: PhoneSound] = [:]
@@ -587,5 +585,18 @@ final class AppKeys: FfiKeyStore {
 
     func delete(name: String) throws {
         do { try store.delete(name) } catch { throw FerryError.Failed(reason: "\(error)") }
+    }
+}
+
+extension AppModel {
+    /// P10.4: Apple's iPhone Mirroring (macOS 15) for an iPhone; Ferry only opens it.
+    static let iPhoneMirroring = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")
+
+    func openIPhoneMirroring() {
+        guard FileManager.default.fileExists(atPath: Self.iPhoneMirroring.path) else {
+            showAlert("iPhone Mirroring isn't on this Mac", "It needs macOS 15 or later, and isn't available in the EU.")
+            return
+        }
+        NSWorkspace.shared.open(Self.iPhoneMirroring)
     }
 }
