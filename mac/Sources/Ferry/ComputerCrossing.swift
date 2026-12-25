@@ -121,6 +121,7 @@ import UserNotifications
                 self?.opening = false
                 return
             }
+            armedAt = .now // the prompt may have taken a while: still cross once it's ready
             let listener = Listener(self)
             Task {
                 do {
@@ -183,7 +184,7 @@ import UserNotifications
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            takeBack("event tap disabled by macOS")
+            if crossed, !tapSurvives(tap, type) { takeBack("event tap disabled by macOS (\(type.rawValue))") }
             return false
         }
         guard crossed, let link else { return false }

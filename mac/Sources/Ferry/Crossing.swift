@@ -31,6 +31,8 @@ import FerryLogic
     private var previousApp: NSRunningApplication?
     /// A push got through the dead zone while the control stream was still opening: cross once it's ready.
     private var armedAt = Date.distantPast
+    /// The owner just confirmed a prompt for this: cross once the phone is ready, wherever the dialog left the pointer.
+    private var confirmedAt = Date.distantPast
     private var lastRefusal: (why: String, at: Date) = ("", .distantPast)
     private var lastUsed = Date.now
     private var keepalive: Timer?
@@ -121,7 +123,10 @@ import FerryLogic
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         // Never leave the cursor hidden and frozen without a working tap. leave() keeps it off until the next crossing.
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { leave("event tap disabled by macOS"); return false }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if cursor != nil, !tapSurvives(tap, type) { leave("event tap disabled by macOS (\(type.rawValue))") }
+            return false
+        }
         guard var c = cursor else { return false }
         guard let s = session else { leave("the phone's stream closed"); return false }
         let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
@@ -218,8 +223,8 @@ import FerryLogic
             if problem?.hasPrefix("macOS") == true { problem = nil }
             return
         }
-        refuse("macOS isn't letting Ferry see the pointer: in System Settings → Privacy & Security → Accessibility, "
-            + "turn Ferry off and on again", sticky: true)
+        refuse("macOS isn't letting Ferry see the pointer: in System Settings → Privacy & Security → Accessibility "
+            + "(System & App Protection Override on macOS 27), remove Ferry with − and add it again", sticky: true)
     }
 
     private func check() {
@@ -295,8 +300,7 @@ import FerryLogic
                 self.retryAfter = .now + 10
                 return self.refuse("the Mac password wasn't confirmed")
             }
-            // After a prompt the pointer has moved on (the dialog took focus): push again to cross.
-            if Date.now.timeIntervalSince(asked) > 0.5 { self.armedAt = .distantPast }
+            if Date.now.timeIntervalSince(asked) > 0.5 { self.confirmedAt = .now }
             self.open(node)
         }
     }
@@ -309,9 +313,12 @@ import FerryLogic
             switch m {
             case .info:
                 logger.notice("cursor: phone ready (control \(s.canControl ? "on" : "off", privacy: .public))")
-                // Still pushing at the edge from before the stream was ready: cross now.
-                if cursor == nil, Date.now.timeIntervalSince(armedAt) < 2, let p = CGEvent(source: nil)?.location,
-                   let bounds = display(at: p), pushesEdge(edge, x: p.x, dx: edge == .right ? 1 : -1, screenMinX: bounds.minX, screenMaxX: bounds.maxX) {
+                // Still pushing at the edge from before the stream was ready, or just confirmed: cross now.
+                guard cursor == nil, let p = CGEvent(source: nil)?.location, let bounds = display(at: p) else { break }
+                let pushing = Date.now.timeIntervalSince(armedAt) < 2
+                    && pushesEdge(edge, x: p.x, dx: edge == .right ? 1 : -1, screenMinX: bounds.minX, screenMaxX: bounds.maxX)
+                if pushing || Date.now.timeIntervalSince(confirmedAt) < 5 {
+                    confirmedAt = .distantPast
                     cross(at: p, bounds: bounds, s)
                 }
             case let .end(reason, detail):
@@ -359,6 +366,16 @@ import FerryLogic
     }
 }
 
+/// Whether `tap` still works after a "disabled" notice. "By user input" is also how macOS reports our own switching
+/// off, delivered only once the tap is on again: turn it back on and carry on. A timeout is real unless it's on.
+@MainActor func tapSurvives(_ tap: CFMachPort?, _ why: CGEventType) -> Bool {
+    guard let tap else { return false }
+    if why == .tapDisabledByUserInput { CGEvent.tapEnable(tap: tap, enable: true) }
+    let on = CGEvent.tapIsEnabled(tap: tap)
+    logger.notice("cursor: tap disabled notice \(why.rawValue), tap \(on ? "on" : "off", privacy: .public)")
+    return on
+}
+
 extension AppModel {
     /// The phone the cursor crosses to (menu "Share Cursor"), nil = off (default).
     var cursorPeer: String? {
@@ -400,8 +417,8 @@ extension AppModel {
         if !made {
             UserDefaults.standard.removeObject(forKey: "cursorPeer")
             logger.notice("cursor: macOS refused the event tap (Ferry isn't trusted for Accessibility)")
-            if confirm("Allow Ferry to share the cursor", "Turn on Ferry in System Settings → Privacy & Security → Accessibility, then choose "
-                           + "Share Cursor again. If Ferry already looks on, that's from an older build: select it, remove it with −, and add it again.",
+            if confirm("Allow Ferry to share the cursor", "Turn on Ferry in System Settings → Privacy & Security → Accessibility "
+                           + "(System & App Protection Override on macOS 27), then choose Share Cursor again. If Ferry is already there, that's from an older build: select it, remove it with −, and add it again.",
                        "Open System Settings") {
                 AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) // lists Ferry there
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
