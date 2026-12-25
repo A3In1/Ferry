@@ -13,6 +13,15 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  svg.setAttribute('aria-hidden', 'true');
+  return svg;
+}
+
 function bytes(n) {
   const u = ['KB', 'MB', 'GB', 'TB'];
   if (n < 1000) return `${n} bytes`;
@@ -35,188 +44,291 @@ async function call(cmd, args) {
   catch (e) { notice(String(e), 20000); throw e; }
 }
 
-// --- devices ---
-// The list is redrawn only when something changed, so keyboard focus and open menus stay put.
-// Each row has Send files… and More; the rest of a device's actions sit under More.
-let lastPeers = '';
-const openMore = new Set();
+// --- pages ---
+// Every page is about one device: the one picked in the sidebar, else the first connected one.
+let peers = [];
+let picked = null; // the picked device's id
+const device = () => peers.find((p) => p.id === picked) ?? peers.find((p) => p.connected) ?? peers[0];
 
-function action(p, key, text, onclick, title) {
-  const b = el('button', { textContent: text, className: 'quiet', type: 'button' });
+function openPage(id) {
+  for (const page of document.querySelectorAll('.page')) show(page, page.id === id);
+  for (const b of $('nav').querySelectorAll('button')) {
+    if (b.dataset.open === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  $('main').scrollTop = 0;
+  if (id === 'messages' && !openThread) textsPeer = null; // ask again
+  if (id === 'photosPage') photosPeer = null;
+  fillPage();
+}
+for (const b of $('nav').querySelectorAll('button')) b.onclick = () => openPage(b.dataset.open);
+$('welcomePair').onclick = () => { openPage('devices'); $('showQr').onclick(); };
+
+// Messages, Files and Photos ask the phone when their page opens. A phone that drops out for a
+// moment keeps its page, so a half-written text isn't lost.
+function fillPage() {
+  const p = device();
+  const ready = !!(p?.phone && p.connected);
+  if (textsPeer && textsPeer.id !== p?.id) { textsPeer = null; openThread = null; }
+  if (filesPeer && filesPeer.id !== p?.id) filesPeer = null;
+  if (photosPeer && photosPeer.id !== p?.id) photosPeer = null;
+  if (ready && !textsPeer && !$('messages').hidden) openTexts(p);
+  if (ready && !filesPeer && !$('filesPage').hidden) openFiles(p);
+  if (p?.platform === 'android' && p.connected && !photosPeer && !$('photosPage').hidden) openPhotos(p);
+  for (const [box, none, on] of [['texts', 'textsNone', textsPeer], ['files', 'filesNone', filesPeer], ['photos', 'photosNone', photosPeer]]) {
+    show($(box), !!on);
+    show($(none), !on);
+  }
+}
+
+// What the search finds: words people look for, and the page that has it.
+const FEATURES = [
+  ['Send files', 'home'], ['Send clipboard', 'home'], ['Ring phone', 'home'], ['Take photo', 'home'], ['Scan document', 'home'],
+  ['Phone hotspot', 'home'], ['Do Not Disturb', 'home'], ['Phone notifications', 'home'], ['Transfers', 'home'],
+  ['Texts', 'messages'], ['Browse phone files', 'filesPage'], ['Recent photos', 'photosPage'],
+  ['Phone camera', 'camera'], ['Play phone sound here', 'camera'],
+  ['Share mouse and keyboard', 'control'], ['Phone as a touchpad', 'control'], ['Use phone screen', 'control'], ['Saved commands', 'control'],
+  ['Receive from anyone', 'nearbyPage'], ['Share files by link', 'nearbyPage'], ['Send to someone nearby', 'nearbyPage'],
+  ['Pair a device', 'devices'], ['Show QR code', 'devices'], ['Forget a device', 'devices'], ['Phone Link', 'devices'],
+  ['Clipboard sharing', 'settings'], ['Open links from phone', 'settings'], ['Automatic hotspot', 'settings'],
+  ['Unlock with phone', 'settings'], ['Check for updates', 'settings'], ['Downloads folder', 'settings'],
+];
+$('search').oninput = () => {
+  const q = $('search').value.trim().toLowerCase();
+  const found = q ? FEATURES.filter(([name]) => name.toLowerCase().includes(q)) : [];
+  $('found').replaceChildren(...found.map(([name, page]) => {
+    const b = el('button', { type: 'button', textContent: name });
+    b.onclick = () => { $('search').value = ''; $('search').oninput(); openPage(page); $('main').focus(); };
+    return el('li', {}, b);
+  }));
+  if (q && !found.length) $('found').append(el('li', { className: 'muted', textContent: 'Nothing found' }));
+  show($('found'), !!q);
+  show($('nav'), !q);
+};
+$('search').onkeydown = (e) => {
+  if (e.key === 'Enter') $('found').querySelector('button')?.click();
+  if (e.key === 'Escape') { $('search').value = ''; $('search').oninput(); }
+};
+
+// --- devices ---
+// Redrawn only when something changed, so keyboard focus and open menus stay put.
+let lastPeers = '';
+
+function action(p, key, text, onclick, title, image) {
+  const b = el('button', { className: 'quiet', type: 'button' }, ...(image ? [icon(image)] : []), text);
   if (title) b.title = title;
   b.dataset.key = `${p.id}:${key}`;
   b.onclick = onclick;
   return b;
 }
 
+/** A row with a switch. `change` gets the box. */
+function toggle(p, key, checked, change, text, sub) {
+  const box = el('input', { type: 'checkbox', checked });
+  box.dataset.key = `${p.id}:${key}`;
+  box.onchange = () => change(box);
+  return el('label', {}, box, el('span', { className: 'grow' }, text, ...(sub ? [el('span', { className: 'sub', textContent: sub })] : [])));
+}
+
+/** A row with a button or a menu at its end. */
+const line = (text, sub, end) => el('div', { className: 'row' }, el('span', { className: 'grow' }, text, el('span', { className: 'sub', textContent: sub })), end);
+
+const isPhone = (p) => ['android', 'ios', 'ipados'].includes(p.platform);
+
+async function sendTo(p) {
+  const files = await open({ multiple: true, directory: false });
+  if (!files) return;
+  await call('send_files', { peer: p.id, paths: Array.isArray(files) ? files : [files] });
+}
+
 // Phone extras (Android): battery, what's playing, Do Not Disturb, notifications, by phone id.
 const phoneStates = new Map();
 
 async function refreshPeers(force = false) {
-  let peers = [];
-  try { peers = await invoke('peers'); } catch { return; }
-  for (const p of peers) {
+  let list = [];
+  try { list = await invoke('peers'); } catch { return; }
+  for (const p of list) {
     if (p.platform === 'android' && p.connected) phoneStates.set(p.id, await invoke('phone_state', { peer: p.id }).catch(() => null));
     else phoneStates.delete(p.id);
   }
+  peers = list;
+  // settle on a device, so another one connecting doesn't switch the page
+  if (!peers.some((p) => p.id === picked)) picked = peers.find((p) => p.connected)?.id ?? null;
   drawNotifications(peers);
-  const snapshot = JSON.stringify([peers, [...openMore], [...phoneStates]]);
+  const snapshot = JSON.stringify([peers, picked, [...phoneStates]]);
   if (!force && snapshot === lastPeers) return;
   lastPeers = snapshot;
-  const ul = $('peers');
-  const focused = ul.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  ul.replaceChildren();
+  const focused = document.activeElement?.dataset.key;
+  const p = device();
+  drawPicker(p);
+  drawPeers();
+  show($('welcome'), !p);
+  show($('homeDevice'), !!p);
+  if (p) drawHome(p, phoneStates.get(p.id));
+  drawCamera(p);
+  drawControl(p);
+  fillPage();
+  if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function pick(id) {
+  picked = id;
+  refreshPeers(true);
+}
+
+function drawPicker(p) {
+  show($('device'), peers.length > 1);
+  $('device').replaceChildren(...peers.map((o) => el('option', { value: o.id, textContent: o.name, selected: o.id === p.id })));
+}
+$('device').onchange = () => pick($('device').value);
+
+function drawPeers() {
   show($('nopeers'), peers.length === 0);
-  for (const p of peers) {
-    const send = action(p, 'send', 'Send files…', async () => {
-      const picked = await open({ multiple: true, directory: false });
-      if (!picked) return;
-      const paths = Array.isArray(picked) ? picked : [picked];
-      await call('send_files', { peer: p.id, paths });
-    });
-    send.className = '';
-    send.setAttribute('aria-label', `Send files to ${p.name}`);
-    const panelId = `more-${p.id}`;
-    const isOpen = openMore.has(p.id);
-    const more = action(p, 'more', isOpen ? 'Less' : 'More', () => {
-      if (openMore.has(p.id)) openMore.delete(p.id); else openMore.add(p.id);
-      refreshPeers(true);
-    });
-    more.setAttribute('aria-expanded', String(isOpen));
-    more.setAttribute('aria-controls', panelId);
-    more.setAttribute('aria-label', `More for ${p.name}`);
-
-    const ps = phoneStates.get(p.id);
-    const status = [p.connected ? 'Connected' : 'Not connected'];
-    if (ps?.battery) status.push(`battery ${ps.battery}`);
-    if (ps?.state.dnd) status.push('Do Not Disturb on');
-    const state = el('span', { className: 'sub', textContent: status.join(' · ') });
-    const head = el('div', { className: 'head' }, el('span', { className: 'grow name' }, p.name, state), send, more);
-    const rows = [head];
-    // what the phone is playing, with its controls
-    const playing = ps?.state.playing;
-    if (playing) {
-      const what = [playing.title, playing.artist].filter(Boolean).join(' · ') || playing.app;
-      const ctl = (key, text, label, cmd) => {
-        const b = action(p, key, text, () => call('media', { peer: p.id, cmd }));
-        b.setAttribute('aria-label', label);
-        return b;
-      };
-      rows.push(el('div', { className: 'head playing' },
-        el('span', { className: 'grow sub', textContent: `${playing.playing ? 'Playing' : 'Paused'}: ${what}` }),
-        ctl('prev', '⏮', 'Previous', 'previous'),
-        ctl('pp', playing.playing ? '⏸' : '▶', playing.playing ? 'Pause' : 'Play', 'play_pause'),
-        ctl('next', '⏭', 'Next', 'next')));
-    }
-
-    const acts = el('div', { className: 'row' });
-    if (p.phone && p.connected) {
-      acts.append(action(p, 'texts', 'Texts', () => openTexts(p)));
-      acts.append(action(p, 'files', 'Files', () => openFiles(p), 'Browse the phone\'s files (turn on Files for this computer in Ferry on the phone)'));
-      acts.append(action(p, 'ring', 'Ring', async () => {
-        await call('ring', { peer: p.id, start: true });
-        if (await ask(`${p.name} is ringing`, 'It rings at full volume, even on silent, until you stop it here or on the phone.', 'Stop ringing', 'Keep ringing')) {
-          await call('ring', { peer: p.id, start: false });
-        }
-      }, 'Find my phone: ring it at full volume'));
-      // the phone's music and video sound, played here (Android asks on the phone first)
-      const on = FerrySound.isPlaying(p.id);
-      const sound = action(p, 'sound', on ? 'Stop phone sound' : 'Play phone sound here', async () => {
-        if (FerrySound.isPlaying(p.id)) { await FerrySound.stop(p.id); refreshPeers(true); return; }
-        notice(`Allow it on ${p.name}: Android asks before sharing its sound.`, 60000);
-        try {
-          await FerrySound.start(p.id, (why) => { notice(why); refreshPeers(true); });
-          notice(`Playing ${p.name}'s sound here`);
-        } catch (e) {
-          notice(String(e), 20000);
-        }
-        refreshPeers(true);
-      }, 'Turn on Sound for this computer in Ferry on the phone first');
-      sound.setAttribute('aria-pressed', String(on));
-      acts.append(sound);
-      acts.append(action(p, 'remote', 'Use phone', () => call('open_remote', { peer: p.id }),
-        'Show and use this phone here (developer mode: wireless debugging on, Remote phone on in Ferry on the phone)'));
-    }
-    // P11: any phone (Android, iPhone) as a camera here
-    if ((p.platform === 'android' || p.platform === 'ios' || p.platform === 'ipados') && p.connected) {
-      acts.append(action(p, 'camera', 'Camera', () => call('open_camera', { peer: p.id }),
-        'Use this phone as a camera (turn on Camera in Ferry on the phone)'));
-    }
-    // Instant hotspot: the phone shared its hotspot with this computer
-    if (p.hotspot) {
-      acts.append(action(p, 'hotspot', 'Use phone hotspot', async () => {
-        await call('use_hotspot', { peer: p.id });
-        notice(`Joining ${p.name}'s hotspot. If the phone asks, tap Turn on hotspot there.`);
-        refreshHotspot();
-      }, "Join this phone's hotspot (Android asks you to turn it on with one tap)"));
-    }
-    // Photos and scans from an Android phone (allowed per computer in Ferry on the phone)
-    if (p.platform === 'android' && p.connected) {
-      acts.append(action(p, 'photos', 'Recent photos', () => openPhotos(p)));
-      acts.append(action(p, 'photo', 'Take photo', () => takeCapture(p, false), 'Take a photo on the phone; it opens here'));
-      acts.append(action(p, 'scan', 'Scan document', () => takeCapture(p, true), 'Scan a document on the phone; the PDF opens here'));
-    }
-    acts.append(action(p, 'continue', 'Continue on', async () => notice(await call('continue_on', { peer: p.id })),
-      'Send the link or text on the clipboard'));
-    acts.append(action(p, 'forget', 'Forget', async () => {
+  $('peers').replaceChildren(...peers.map((p) => {
+    const use = action(p, 'use', 'Open', () => { pick(p.id); openPage('home'); });
+    use.setAttribute('aria-label', `Open ${p.name}`);
+    const forget = action(p, 'forget', 'Forget', async () => {
       if (await ask(`Forget ${p.name}?`, 'It will need to pair again to send anything here.', 'Forget', 'Cancel')) {
         await call('forget', { id: p.id });
-        openMore.delete(p.id);
         refreshPeers(true);
       }
-    }));
-    const panel = el('div', { className: 'more', id: panelId, hidden: !isOpen }, acts);
-    // P9: a computer beside this one shares the mouse and keyboard
-    if (p.computer) {
-      const side = el('select', {});
-      side.dataset.key = `${p.id}:side`;
-      for (const [v, t] of [['', 'Not beside this one'], ['left', 'On the left'], ['right', 'On the right'], ['above', 'Above'], ['below', 'Below']]) {
-        side.append(el('option', { value: v, textContent: t, selected: p.side === v }));
-      }
-      side.onchange = async () => { await call('set_layout', { peer: p.id, side: side.value }); refreshPeers(); };
-      const allow = el('input', { type: 'checkbox', checked: p.remote_input });
-      allow.dataset.key = `${p.id}:input`;
-      allow.onchange = () => call('set_remote_input', { peer: p.id, allowed: allow.checked });
-      panel.append(
-        el('label', { className: 'field' }, `Where ${p.name} sits: `, side),
-        el('label', {}, allow, ` ${p.name} can use my mouse and keyboard (Ctrl+Alt+Esc stops it)`),
-      );
-    }
-    // the phone as a remote: its touchpad and keyboard here, and the commands saved here
-    if (p.phone) {
-      const allow = el('input', { type: 'checkbox', checked: p.remote_input });
-      allow.dataset.key = `${p.id}:input`;
-      allow.onchange = () => call('set_remote_input', { peer: p.id, allowed: allow.checked });
-      const cmds = el('input', { type: 'checkbox', checked: p.run_commands });
-      cmds.dataset.key = `${p.id}:commands`;
-      cmds.onchange = () => call('set_command_peer', { peer: p.id, allowed: cmds.checked });
-      panel.append(
-        el('label', {}, allow, ` ${p.name} can be a touchpad and keyboard for this computer (Ctrl+Alt+Esc stops it)`),
-        el('label', {}, cmds, ` ${p.name} can run my saved commands`),
-      );
-    }
+    });
+    forget.classList.add('danger');
+    forget.setAttribute('aria-label', `Forget ${p.name}`);
+    const name = el('span', { className: 'grow' }, p.name, el('span', { className: 'sub', textContent: p.connected ? 'Connected' : 'Not connected' }));
     // P8.4 (Windows): Phone Link shows this phone's notifications, texts and calls instead of Ferry
     if (p.phone_link !== null && p.phone_link !== undefined) {
-      const box = el('input', { type: 'checkbox', checked: p.phone_link });
-      box.dataset.key = `${p.id}:phonelink`;
-      box.onchange = () => call('set_phone_link', { peer: p.id, linked: box.checked });
-      panel.append(el('label', {}, box, ' Phone Link shows its notifications, texts and calls'));
+      name.append(toggle(p, 'phonelink', p.phone_link, (box) => call('set_phone_link', { peer: p.id, linked: box.checked }), 'Phone Link shows its notifications, texts and calls'));
     }
-    // the phone's Do Not Disturb; the box moves when the phone reports back
-    if (p.platform === 'android' && p.connected && ps?.state.dnd !== null && ps?.state.dnd !== undefined) {
-      const dnd = el('input', { type: 'checkbox', checked: ps.state.dnd });
-      dnd.dataset.key = `${p.id}:dnd`;
-      dnd.onchange = async () => {
-        const want = dnd.checked;
-        dnd.checked = !want; // until the phone says it changed
-        await call('set_phone_dnd', { peer: p.id, on: want });
-      };
-      panel.append(el('label', {}, dnd, ` Do Not Disturb on ${p.name}`));
-    }
-    ul.append(el('li', { className: 'device' }, ...rows, panel));
-  }
-  if (focused) ul.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+    return el('li', {}, el('div', { className: `art small ${isPhone(p) ? 'phone' : 'laptop'}` }, el('i')), name, use, forget);
+  }));
 }
+
+function drawHome(p, ps) {
+  $('devName').textContent = p.name;
+  const status = [p.connected ? 'Connected' : 'Not connected'];
+  if (ps?.battery) status.push(`battery ${ps.battery}`);
+  if (ps?.state.dnd) status.push('Do Not Disturb on');
+  $('devState').textContent = status.join(', ');
+  $('devState').classList.toggle('on', p.connected);
+  $('devArt').className = `art ${isPhone(p) ? 'phone' : 'laptop'}`;
+  const send = action(p, 'send', 'Send files…', () => sendTo(p));
+  send.className = '';
+  send.setAttribute('aria-label', `Send files to ${p.name}`);
+  $('devSend').replaceChildren(send);
+
+  const acts = [action(p, 'continue', 'Send clipboard', async () => notice(await call('continue_on', { peer: p.id })),
+    'Send the link or text on the clipboard', 'clipboard')];
+  if (p.phone && p.connected) {
+    acts.push(action(p, 'ring', 'Ring phone', async () => {
+      await call('ring', { peer: p.id, start: true });
+      if (await ask(`${p.name} is ringing`, 'It rings at full volume, even on silent, until you stop it here or on the phone.', 'Stop ringing', 'Keep ringing')) {
+        await call('ring', { peer: p.id, start: false });
+      }
+    }, 'Find my phone: ring it at full volume', 'bell'));
+  }
+  // Photos and scans from an Android phone (allowed per computer in Ferry on the phone)
+  if (p.platform === 'android' && p.connected) {
+    acts.push(action(p, 'photo', 'Take photo', () => takeCapture(p, false), 'Take a photo on the phone; it opens here', 'camera'));
+    acts.push(action(p, 'scan', 'Scan document', () => takeCapture(p, true), 'Scan a document on the phone; the PDF opens here', 'scan'));
+  }
+  // the phone's Do Not Disturb; the tile changes when the phone reports back
+  if (p.platform === 'android' && p.connected && ps?.state.dnd !== null && ps?.state.dnd !== undefined) {
+    const dnd = action(p, 'dnd', 'Do Not Disturb', () => call('set_phone_dnd', { peer: p.id, on: !ps.state.dnd }), `Do Not Disturb on ${p.name}`, 'moon');
+    dnd.setAttribute('aria-pressed', String(ps.state.dnd));
+    acts.push(dnd);
+  }
+  // Instant hotspot: the phone shared its hotspot with this computer
+  if (p.hotspot) {
+    acts.push(action(p, 'hotspot', 'Use phone hotspot', async () => {
+      await call('use_hotspot', { peer: p.id });
+      notice(`Joining ${p.name}'s hotspot. If the phone asks, tap Turn on hotspot there.`);
+      refreshHotspot();
+    }, "Join this phone's hotspot (Android asks you to turn it on with one tap)", 'hotspot'));
+  }
+  $('actions').replaceChildren(...acts);
+
+  // what the phone is playing, with its controls
+  const playing = ps?.state.playing;
+  show($('playing'), !!playing);
+  if (playing) {
+    const ctl = (key, image, label, cmd) => {
+      const b = action(p, key, '', () => call('media', { peer: p.id, cmd }), label, image);
+      b.setAttribute('aria-label', label);
+      return b;
+    };
+    $('playing').replaceChildren(
+      el('span', { className: 'grow' }, playing.title || playing.app, el('span', { className: 'sub', textContent: playing.title ? playing.artist || playing.app : '' })),
+      ctl('prev', 'previous', 'Previous', 'previous'),
+      ctl('pp', playing.playing ? 'pause' : 'play', playing.playing ? 'Pause' : 'Play', 'play_pause'),
+      ctl('next', 'next', 'Next', 'next'));
+  }
+}
+
+function drawCamera(p) {
+  const rows = [];
+  // P11: any phone (Android, iPhone) as a camera here
+  if (p && isPhone(p) && p.connected) {
+    rows.push(line(`Use ${p.name} as a camera`, 'Turn on Camera in Ferry on the phone first',
+      action(p, 'camera', 'Open', () => call('open_camera', { peer: p.id }), 'Use this phone as a camera')));
+  }
+  // the phone's music and video sound, played here (Android asks on the phone first)
+  if (p?.phone && p.connected) {
+    const on = FerrySound.isPlaying(p.id);
+    const sound = action(p, 'sound', on ? 'Stop' : 'Play', async () => {
+      if (FerrySound.isPlaying(p.id)) { await FerrySound.stop(p.id); refreshPeers(true); return; }
+      notice(`Allow it on ${p.name}: Android asks before sharing its sound.`, 60000);
+      try {
+        await FerrySound.start(p.id, (why) => { notice(why); refreshPeers(true); });
+        notice(`Playing ${p.name}'s sound here`);
+      } catch (e) {
+        notice(String(e), 20000);
+      }
+      refreshPeers(true);
+    }, on ? 'Stop phone sound' : 'Play phone sound here');
+    sound.setAttribute('aria-pressed', String(on));
+    rows.push(line("Play the phone's sound here", 'Turn on Sound for this computer in Ferry on the phone first', sound));
+  }
+  $('cameraRows').replaceChildren(...rows);
+  show($('cameraRows'), rows.length > 0);
+  show($('cameraNone'), rows.length === 0);
+}
+
+function drawControl(p) {
+  const rows = [];
+  const allow = (text) => toggle(p, 'input', p.remote_input, (box) => call('set_remote_input', { peer: p.id, allowed: box.checked }), text, 'Ctrl+Alt+Esc stops it');
+  // P9: a computer beside this one shares the mouse and keyboard
+  if (p?.computer) {
+    const side = el('select', {});
+    side.dataset.key = `${p.id}:side`;
+    side.setAttribute('aria-label', `Where ${p.name} sits`);
+    for (const [v, t] of [['', 'Not beside this one'], ['left', 'On the left'], ['right', 'On the right'], ['above', 'Above'], ['below', 'Below']]) {
+      side.append(el('option', { value: v, textContent: t, selected: (p.side ?? '') === v }));
+    }
+    side.onchange = async () => { await call('set_layout', { peer: p.id, side: side.value }); refreshPeers(); };
+    rows.push(line(`Where ${p.name} sits`, 'Move the pointer past that edge to use it there', side), allow(`${p.name} can use my mouse and keyboard`));
+  }
+  // the phone as a remote: its touchpad and keyboard here, and the commands saved here
+  if (p?.phone) {
+    rows.push(allow(`${p.name} can be a touchpad and keyboard for this computer`),
+      toggle(p, 'commands', p.run_commands, (box) => call('set_command_peer', { peer: p.id, allowed: box.checked }), `${p.name} can run my saved commands`));
+    if (p.connected) {
+      rows.push(line("Use the phone's screen here", 'Needs developer mode with wireless debugging, and Remote phone on in Ferry on the phone',
+        action(p, 'remote', 'Open', () => call('open_remote', { peer: p.id }))));
+    }
+  }
+  $('controlRows').replaceChildren(...rows);
+  show($('controlRows'), rows.length > 0);
+  show($('controlNone'), rows.length === 0);
+  $('controlNone').textContent = p ? `${p.name} can't share a mouse or keyboard with this computer.` : 'Add a device first.';
+}
+
+// Files dropped on the window go to the device that's open.
+window.__TAURI__.webview.getCurrentWebview().onDragDropEvent((e) => {
+  if (e.payload.type !== 'drop' || !e.payload.paths.length) return;
+  const p = device();
+  if (!p) return notice('Add a device first, then drop files here to send them.');
+  call('send_files', { peer: p.id, paths: e.payload.paths });
+});
 
 // --- pairing ---
 // Only one way of pairing shows at a time.
@@ -242,18 +354,18 @@ $('showCode').onclick = async () => {
 };
 $('closeCode').onclick = () => { show($('codeBox'), false); invoke('stop_code'); };
 
-let picked = null;
+let pairWith = null;
 let scan = null;
 let lastNearby = '';
 $('typeCode').onclick = () => {
   closePairing('type');
   show($('typeBox'), true);
-  picked = null;
+  pairWith = null;
   lastNearby = '';
   const tick = async () => {
     const list = await invoke('pairing_devices').catch(() => []);
     // redraw only on a change, so the focused device keeps its focus
-    const snapshot = JSON.stringify([list, picked?.id]);
+    const snapshot = JSON.stringify([list, pairWith?.id]);
     if (snapshot === lastNearby) return;
     lastNearby = snapshot;
     const ul = $('nearby');
@@ -261,11 +373,11 @@ $('typeCode').onclick = () => {
     ul.replaceChildren();
     show($('nonearby'), list.length === 0);
     for (const d of list) {
-      const chosen = picked?.id === d.id;
+      const chosen = pairWith?.id === d.id;
       const b = el('button', { type: 'button', className: `pick${chosen ? ' selected' : ''}`, textContent: d.name });
       b.setAttribute('aria-pressed', String(chosen));
       b.dataset.key = d.id;
-      b.onclick = () => { picked = d; $('codeInput').disabled = false; $('pairCode').disabled = false; $('codeInput').focus(); tick(); };
+      b.onclick = () => { pairWith = d; $('codeInput').disabled = false; $('pairCode').disabled = false; $('codeInput').focus(); tick(); };
       ul.append(el('li', {}, b));
     }
     if (hadFocus) ul.querySelector(`[data-key="${CSS.escape(hadFocus)}"]`)?.focus();
@@ -276,13 +388,13 @@ $('typeCode').onclick = () => {
 $('closeType').onclick = () => {
   show($('typeBox'), false);
   clearInterval(scan);
-  picked = null;
+  pairWith = null;
   $('codeInput').disabled = true;
   $('pairCode').disabled = true;
 };
 $('pairCode').onclick = async () => {
-  if (!picked) return;
-  const name = await call('pair_code', { id: picked.id, addrs: picked.addrs, code: $('codeInput').value });
+  if (!pairWith) return;
+  const name = await call('pair_code', { id: pairWith.id, addrs: pairWith.addrs, code: $('codeInput').value });
   notice(`Paired with ${name}`);
   $('codeInput').value = '';
   $('closeType').onclick();
@@ -312,7 +424,7 @@ function drawNotifications(peers) {
   show($('notifs'), items.length > 0);
   for (const { peer, n } of items) {
     const head = [n.title || n.app, n.title ? n.app : '', phoneStates.size > 1 ? names.get(peer) : ''].filter(Boolean);
-    const body = el('span', { className: 'grow' }, head[0], el('span', { className: 'sub', textContent: [n.text, ...head.slice(1)].filter(Boolean).join(' · ') }));
+    const body = el('span', { className: 'grow' }, head[0], el('span', { className: 'sub', textContent: [head.slice(1).join(', '), n.text].filter(Boolean).join(': ') }));
     const btn = (key, text, onclick) => {
       const b = el('button', { className: 'quiet', type: 'button', textContent: text });
       b.dataset.key = `${peer}:${n.key}:${key}`;
@@ -365,8 +477,7 @@ let filesPath = '';
 let filesPicked = new Set();
 async function openFiles(p) {
   filesPeer = p;
-  $('filesTitle').textContent = `Files on ${p.name}`;
-  show($('files'), true);
+  $('filesTitle').textContent = `On ${p.name}`;
   await listFolder('');
 }
 async function listFolder(path) {
@@ -403,7 +514,7 @@ listen('fs-list', (e) => {
   const ul = $('fileList');
   ul.replaceChildren();
   for (const f of entries) {
-    const sub = f.dir ? 'Folder' : [bytes(f.size), f.modified_ms ? when(f.modified_ms) : ''].filter(Boolean).join(' · ');
+    const sub = f.dir ? 'Folder' : [bytes(f.size), f.modified_ms ? when(f.modified_ms) : ''].filter(Boolean).join(', ');
     const pick = el('input', { type: 'checkbox' });
     pick.setAttribute('aria-label', `Select ${f.name}`);
     pick.onchange = () => {
@@ -411,7 +522,7 @@ listen('fs-list', (e) => {
       $('filesDownload').disabled = filesPicked.size === 0;
     };
     const name = f.dir
-      ? el('button', { className: 'link', type: 'button', textContent: `📁 ${f.name}`, onclick: () => listFolder(path ? `${path}/${f.name}` : f.name) })
+      ? el('button', { className: 'link', type: 'button', onclick: () => listFolder(path ? `${path}/${f.name}` : f.name) }, icon('folder'), f.name)
       : el('span', { textContent: f.name });
     ul.append(el('li', {}, pick, el('span', { className: 'grow' }, name, el('span', { className: 'sub', textContent: sub }))));
   }
@@ -429,7 +540,6 @@ $('filesUpload').onclick = async () => {
   await call('send_files', { peer: filesPeer.id, paths });
   $('filesNote').textContent = 'Sending to Download/Ferry on the phone…';
 };
-$('closeFiles').onclick = () => { show($('files'), false); filesPeer = null; };
 
 // --- texts (from an Android phone) ---
 let textsPeer = null;
@@ -449,14 +559,12 @@ async function openPhotos(p) {
   show($('photosNote'), true);
   $('photoGrid').replaceChildren();
   $('photosGet').disabled = true;
-  show($('photos'), true);
   await call('photos_list', { peer: p.id });
 }
 async function takeCapture(p, scan) {
   const time = new Date().toLocaleTimeString([], { hour12: false }).replace(/:/g, '.');
   notice(await call('capture', { peer: p.id, scan, time }));
 }
-$('closePhotos').onclick = () => { show($('photos'), false); photosPeer = null; };
 $('photosGet').onclick = async () => {
   if (!photosPeer || pickedPhotos.size === 0) return;
   await call('photos_get', { peer: photosPeer.id, ids: [...pickedPhotos] });
@@ -485,14 +593,12 @@ async function openTexts(p) {
   textsPeer = p;
   openThread = null;
   $('textsTitle').textContent = `Texts on ${p.name}`;
-  show($('texts'), true);
   show($('threadsBox'), true);
   show($('convBox'), false);
   $('threads').replaceChildren();
   show($('nothreads'), true);
   await call('sms_threads', { peer: p.id });
 }
-$('closeTexts').onclick = () => { show($('texts'), false); textsPeer = null; };
 $('backThreads').onclick = () => { openThread = null; show($('convBox'), false); show($('threadsBox'), true); call('sms_threads', { peer: textsPeer.id }); };
 listen('sms-threads', (e) => {
   if (!textsPeer || e.payload.peer !== textsPeer.id) return;
@@ -500,9 +606,9 @@ listen('sms-threads', (e) => {
   const ul = $('threads');
   ul.replaceChildren();
   for (const t of e.payload.threads) {
-    const li = el('li', { className: t.unread > 0 ? 'unread' : '' },
-      el('span', { className: 'grow' }, t.who, el('span', { className: 'sub', textContent: `${t.snippet} · ${when(t.date_ms)}` })));
-    li.onclick = async () => {
+    const b = el('button', { type: 'button', className: `link${t.unread > 0 ? ' unread' : ''}` },
+      el('span', { className: 'grow' }, t.who, el('span', { className: 'sub', textContent: t.snippet })), el('span', { className: 'sub', textContent: when(t.date_ms) }));
+    b.onclick = async () => {
       openThread = t;
       $('convTitle').textContent = t.who;
       $('conv').replaceChildren();
@@ -510,7 +616,7 @@ listen('sms-threads', (e) => {
       show($('convBox'), true);
       await call('sms_messages', { peer: textsPeer.id, thread: t.id });
     };
-    ul.append(li);
+    ul.append(el('li', {}, b));
   }
 });
 listen('sms-messages', (e) => {
@@ -794,6 +900,7 @@ async function start() {
   refreshPeers(true);
 }
 
+openPage('home');
 setUpUpdates();
 start();
 setInterval(() => refreshPeers(), 3000);
