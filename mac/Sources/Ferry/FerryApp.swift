@@ -8,7 +8,7 @@ import UserNotifications
 
 /// Menu-bar agent. AppKit `NSStatusItem` (not `MenuBarExtra`) so the icon can take file drops.
 @main @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -20,11 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let model = AppModel()
     private lazy var updates = Updates(model: model)
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let menu = NSMenu()
-    private var menuOpen = false
-    private var liveItems: [NSMenuItem] = [] // the status block under the updates item, refreshed while the menu is open
-    private var transferItems: [String: NSMenuItem] = [:] // by transfer id; the row views update themselves
-    private var updateItem: NSMenuItem?
+    private let live = Live()
+    private let panel = NSPopover()
+    private var mainWindow: NSWindow?
     private var pairWindow: NSWindow?
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -39,9 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         button.window?.registerForDraggedTypes([.fileURL])
         button.window?.delegate = self
 
-        menu.delegate = self
-        menu.autoenablesItems = false // items say themselves whether they're enabled
-        statusItem.menu = menu
+        button.target = self
+        button.action = #selector(iconClicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -53,348 +51,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
 
-        model.onChange = { [weak self] in self?.refreshLive() }
-        updates.onChange = { [weak self] in self?.refreshUpdateItem() }
+        model.onChange = { [weak self] in self?.live.n += 1 }
+        updates.onChange = { [weak self] in self?.live.n += 1 }
         model.onPaired = { [weak self] name in
             self?.pairWindow?.close()
-            self?.model.notify("Paired with \(name)", "Open the Ferry menu to read messages and send files.") {
+            self?.model.notify("Paired with \(name)", "Click the Ferry icon in the menu bar to read messages and send files.") {
                 $0.threadIdentifier = "pairing"
             }
         }
+        // nothing paired yet: show what to do, instead of only an icon in the menu bar
+        Task {
+            await model.ready()
+            if model.peers.isEmpty { open(.home) }
+        }
     }
 
-    // MARK: menu
+    // MARK: the panel and the window
 
-    /// Ferry's version and Check for Updates… on top, then status (phones, now playing, transfers),
-    /// then what you can do with the phone, then Pair, Settings, About and Quit.
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    private lazy var hub = Hub(model: model, live: live, updates: updates,
+                               pair: { [weak self] in self?.showPairWindow() }, open: { [weak self] in self?.open($0) },
+                               about: { [weak self] in self?.showAbout() }, toggleLogin: { [weak self] in self?.toggleLaunchAtLogin() })
+
+    /// Click: the panel. Right-click or Control-click: a short menu with Quit.
+    @objc private func iconClicked() {
+        if panel.isShown { return panel.performClose(nil) }
+        let button = statusItem.button!, event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            let menu = NSMenu()
+            menu.items = [ClosureItem("Open Ferry") { [weak self] in self.map { $0.open($0.live.page) } }, .separator(),
+                          ClosureItem("Quit Ferry", key: "q") { NSApp.terminate(nil) }]
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY + 6 : -6), in: button)
+            return
+        }
+        refresh()
+        if panel.contentViewController == nil {
+            let host = NSHostingController(rootView: PanelView(hub: hub) { [weak self] in self?.panel.performClose(nil) })
+            host.sizingOptions = [.preferredContentSize] // grows and shrinks with what's shown
+            panel.contentViewController = host
+            panel.behavior = .transient
+        }
+        panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        panel.contentViewController?.view.window?.makeKey()
+    }
+
+    private func refresh() {
         model.refreshPeers()
         model.checkNotifications()
-        menu.removeAllItems()
-        let update = ClosureItem("") { [weak self] in self?.updates.check() }
-        updateItem = update
-        refreshUpdateItem()
-        menu.items = [.sectionHeader(title: "Ferry \(Updates.version)"), update, .separator()]
-        liveItems = []
-        insertLive()
-        let peers = model.peers, running = model.node != nil
-
-        if peers.count == 1 {
-            menu.addItem(.separator())
-            phoneActions(peers[0], keys: true).forEach(menu.addItem)
-        } else if peers.count > 1 {
-            menu.addItem(.separator())
-            for peer in peers { menu.addItem(submenu(peer.name, phoneActions(peer, keys: false)).symbol("iphone")) }
-        }
-
-        menu.addItem(.separator())
-        let notRunning = model.startFailed ? "Ferry couldn't start" : "Ferry is still starting"
-        menu.addItem(ClosureItem(peers.isEmpty ? "Pair Your Phone…" : "Pair Another Phone…", key: "n") { [weak self] in self?.showPairWindow() }
-            .symbol("qrcode").enabled(running).tip(running ? nil : notRunning))
-        menu.addItem(ClosureItem("Pair over USB…") { [weak self] in self?.model.pairOverUSB() }
-            .symbol("cable.connector").enabled(running && !model.usbUnavailable)
-            .tip(!running ? notRunning : model.usbUnavailable ? "Pairing over USB needs Android platform-tools (adb) on this Mac"
-                : "Plug your phone into this Mac with a USB cable, then choose this to pair without scanning"))
-
-        // P13.3: devices that aren't paired
-        let receiving = model.dropWindow != nil
-        menu.addItem(ClosureItem(receiving ? "Receiving from Anyone…" : "Receive from Anyone for 10 Minutes") { [weak self] in
-            guard let self else { return }
-            if receiving { self.model.showDropWindow() } else { self.model.openDrop() }
-        }.symbol("person.2.wave.2").enabled(running)
-            .tip("Let devices that aren't paired send you files, from Ferry or a web browser. You're asked about each."))
-        let targets = running ? model.dropTargets() : []
-        menu.addItem(submenu("Send to Someone Nearby", targets.isEmpty
-                ? [ClosureItem("Nobody nearby is receiving") {}.enabled(false)]
-                : targets.map { d in ClosureItem("\(d.name)…") { [weak self] in self?.model.sendDrop(to: d) } })
-            .symbol("paperplane.circle"))
-        menu.addItem(.separator())
-        menu.addItem(submenu("Settings", settingsItems()).symbol("gearshape"))
-        menu.addItem(ClosureItem("About Ferry") { [weak self] in self?.showAbout() })
-        menu.addItem(ClosureItem("Quit Ferry", key: "q") { NSApp.terminate(nil) })
+        live.n += 1
     }
 
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
-
-    /// What you can do with one phone: at the top level with one phone, in its submenu with several.
-    /// `keys`: give the main items keyboard equivalents (only one phone, so they're unambiguous).
-    private func phoneActions(_ peer: FfiPeer, keys: Bool) -> [NSMenuItem] {
-        let share = ClosureItem("Share Cursor") { [weak self] in
-            guard let model = self?.model else { return }
-            model.cursorPeer = model.cursorPeer == peer.id ? nil : peer.id
-        }.symbol("cursorarrow.motionlines")
-            .tip("Move the pointer past the \(model.cursorEdge.rawValue) edge of the screen to use it on \(peer.name). Press Escape to come back.")
-        share.state = model.cursorPeer == peer.id ? .on : .off
-        if model.cursorPeer == peer.id, let problem = model.crossing?.problem ?? model.computerCrossing?.problem {
-            share.title = "Share Cursor (not working)"
-            share.toolTip = problem
-        }
-        let dnd = ClosureItem("Do Not Disturb") { [weak self] in
-            guard let model = self?.model else { return }
-            model.setPhoneDnd(!(model.phoneDnd[peer.id] ?? false), peer: peer.id)
-        }.symbol("moon").tip("Turn Do Not Disturb on or off on \(peer.name). Set Up Focus Sync in Settings makes the Mac follow too.")
-        dnd.state = model.phoneDnd[peer.id] == true ? .on : .off
-        let clip = model.clipboardHasText
-        // P9, S7: a computer may use this Mac's mouse and keyboard only when allowed here
-        let remote = ClosureItem("Can Use This Mac's Mouse and Keyboard") { [weak self] in
-            guard let model = self?.model else { return }
-            model.setRemoteInput(!model.allowsRemoteInput(peer.id), peer: peer.id)
-        }.symbol("keyboard").tip("Lets \(peer.name) move its pointer onto this Mac and type here. Control-Option-Escape stops it.")
-        remote.state = model.allowsRemoteInput(peer.id) ? .on : .off
-        // P10.4: an iPhone is used from the Mac through Apple's iPhone Mirroring
-        if ["ios", "ipados"].contains(peer.platform) {
-            return [
-                ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane"),
-                ClosureItem("Send Clipboard") { [weak self] in self?.model.sendClipboard(to: peer.id) }.symbol("doc.on.clipboard")
-                    .enabled(clip),
-                .separator(),
-                ClosureItem("iPhone Mirroring") { [weak self] in self?.model.openIPhoneMirroring() }.symbol("iphone")
-                    .tip("Apple's iPhone Mirroring shows and controls \(peer.name) on this Mac"),
-                ClosureItem("Use as Camera") { [weak self] in self?.model.explainContinuityCamera(peer) }.symbol("camera")
-                    .tip("Continuity Camera: pick \(peer.name) as the camera in any app"),
-            ]
-        }
-        if isComputer(peer.platform) {
-            if model.computerCrossing?.problem == nil {
-                share.toolTip = "Move the pointer past the \(model.cursorEdge.rawValue) edge of the screen to use \(peer.name) with this Mac's "
-                    + "mouse and keyboard. Control-Option-Escape brings it back."
+    /// Messages, Calls and Files open in their own window; the rest are pages of the main one.
+    private func open(_ page: Page) {
+        refresh()
+        if [.messages, .calls, .files].contains(page) {
+            guard let peer = hub.peer, !isComputer(peer.platform), !["ios", "ipados"].contains(peer.platform) else {
+                model.showAlert("\(page.rawValue) needs an Android phone", hub.peer == nil ? "Add your phone first, in Devices."
+                    : "\(hub.peer!.name) doesn't share this with Ferry. Pick an Android phone in the sidebar.")
+                return
             }
-            return [
-                ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane"),
-                ClosureItem("Send Clipboard") { [weak self] in self?.model.sendClipboard(to: peer.id) }.symbol("doc.on.clipboard")
-                    .enabled(clip),
-                .separator(),
-                share,
-                remote,
-            ]
+            if page == .files { return model.openFiles(peer) }
+            model.texts(peer.id).showCalls = page == .calls
+            return model.openMessages(peer)
         }
-        return [
-            ClosureItem("Messages", key: keys ? "2" : "") { [weak self] in self?.model.openMessages(peer) }.symbol("message")
-                .unreadBadge(model.phoneTexts[peer.id]?.unread ?? 0),
-            ClosureItem("Browse Files", key: keys ? "3" : "") { [weak self] in self?.model.openFiles(peer) }.symbol("folder"),
-            ClosureItem("Use as Camera…") { [weak self] in self?.model.openPhoneCamera(peer) }.symbol("camera")
-                .tip("Show \(peer.name)'s camera here. Turn on Camera in Ferry on the phone first."),
-            ClosureItem(model.phoneSounds[peer.id] == nil ? "Play Phone Sound" : "Stop Phone Sound") { [weak self] in
-                self?.model.togglePhoneSound(peer)
-            }.symbol("speaker.wave.2")
-                .tip("Play \(peer.name)'s music and video sound on this Mac. Turn on Sound in Ferry on the phone first; Android asks there."),
-            ClosureItem("Take Photo") { [weak self] in self?.model.askCapture(peer, scan: false) }.symbol("camera.viewfinder")
-                .tip("Take a photo on \(peer.name). It goes on this Mac's clipboard, ready to paste."),
-            ClosureItem("Scan Document") { [weak self] in self?.model.askCapture(peer, scan: true) }.symbol("doc.viewfinder")
-                .tip("Scan a document on \(peer.name). The PDF goes on this Mac's clipboard, ready to paste."),
-            .separator(),
-            ClosureItem("Send Files…", key: keys ? "o" : "") { [weak self] in self?.model.chooseAndSend(to: peer) }.symbol("paperplane")
-                .tip("You can also drop files on the Ferry icon in the menu bar"),
-            ClosureItem("Send Clipboard") { [weak self] in self?.model.sendClipboard(to: peer.id) }.symbol("doc.on.clipboard")
-                .enabled(clip).tip(clip ? "Send the text or link you copied to \(peer.name)" : "The clipboard has no text to send"),
-            ClosureItem("Share Wi-Fi…") { [weak self] in self?.model.shareWifi(with: peer) }.symbol("wifi")
-                .tip("Send this Mac's Wi-Fi network and its password to \(peer.name). Ferry asks first."),
-            share,
-            .separator(),
-            ClosureItem("Use as a Remote") { [weak self] in
-                guard let self else { return }
-                self.model.setPhoneRemote(!self.model.allowsRemote(peer.id), peer: peer)
-            }.symbol("hand.point.up.left").checked(model.allowsRemote(peer.id))
-                .tip("Let \(peer.name) work as a touchpad, keyboard and remote for this Mac, and run your “Ferry” Shortcuts"),
-            ClosureItem("Ring Phone") { [weak self] in self?.model.ring(true, peer: peer.id) }.symbol("bell.and.waves.left.and.right")
-                .tip("Rings \(peer.name) at full volume, even when it's on silent"),
-            ClosureItem("Stop Ringing") { [weak self] in self?.model.ring(false, peer: peer.id) }.symbol("bell.slash"),
-            dnd,
-        ] + hotspotItems(peer)
+        live.page = page
+        if mainWindow == nil {
+            let w = EditingWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "Ferry"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isReleasedWhenClosed = false
+            w.contentMinSize = NSSize(width: 760, height: 500)
+            w.contentView = NSHostingView(rootView: MainView(hub: hub))
+            if !w.setFrameUsingName("Main") { w.center() }
+            w.setFrameAutosaveName("Main")
+            mainWindow = w
+        }
+        NSApp.activate()
+        mainWindow?.makeKeyAndOrderFront(nil)
     }
 
-    /// Instant hotspot: only once the phone has shared its hotspot with this Mac.
-    private func hotspotItems(_ peer: FfiPeer) -> [NSMenuItem] {
-        guard let hotspot = model.phoneHotspot, hotspot.phones.contains(peer.id) else { return [] }
-        let use: NSMenuItem
-        if hotspot.joinedSSID != nil {
-            use = ClosureItem("Leave Phone Hotspot") { [weak self] in self?.model.phoneHotspot?.leave() }.symbol("personalhotspot")
-                .tip("Go back to your usual Wi-Fi")
-        } else {
-            use = ClosureItem(hotspot.trying ? "Joining Phone Hotspot…" : "Use Phone Hotspot") { [weak self] in
-                self?.model.phoneHotspot?.useNow(peer.id)
-            }.symbol("personalhotspot")
-                .tip("Join \(peer.name)'s hotspot. The phone asks you to turn it on with one tap.")
-        }
-        let auto = ClosureItem("Join Hotspot When Offline") { [weak self] in
-            guard let h = self?.model.phoneHotspot else { return }
-            h.automatic.toggle()
-        }.tip("When this Mac has no network, ask \(peer.name) to turn on its hotspot and join it")
-        auto.state = hotspot.automatic ? .on : .off
-        return [.separator(), use, auto]
-    }
-
-    private func settingsItems() -> [NSMenuItem] {
-        let hasPhone = !model.peers.isEmpty
-        let sync = ClosureItem("Sync Clipboard") { [weak self] in self?.model.syncClipboard.toggle() }
-            .tip(model.syncClipboard && model.clipboardDenied
-                ? "Ferry can't read the clipboard. Allow it in System Settings → Privacy & Security → Paste from Other Apps."
-                : "Send text you copy on this Mac to your phone automatically. Text copied on the phone always comes to the Mac.")
-        sync.state = model.syncClipboard ? .on : .off
-        let bluetooth = ClosureItem("Use Bluetooth") { [weak self] in self?.model.bluetoothEnabled.toggle() }
-            .tip("Reach your phone over Bluetooth when it isn't on the same Wi-Fi")
-        bluetooth.state = model.bluetoothEnabled ? .on : .off
-        let talk = ClosureItem("Talk on the Mac (trial)") { [weak self] in self?.model.talkOnMac.toggle() }
-            .enabled(hasPhone && !model.talkOnMacBlocked)
-            .tip(model.talkOnMacBlocked ? "This version of macOS doesn't let apps play a phone call's sound. To talk away from the phone, connect earphones to the phone."
-                : hasPhone ? "Answer calls on this Mac and talk with its microphone and speakers, or the earphones connected to it. Pair the phone "
-                + "with this Mac in System Settings → Bluetooth first. While it's on, the phone may send every call's audio here." : "Pair a phone first")
-        talk.state = model.talkOnMac ? .on : .off
-        let edge = submenu("Cursor Crosses At", ScreenEdge.allCases.map { edge in
-            let item = ClosureItem(edge == .left ? "Left Edge" : "Right Edge") { [weak self] in self?.model.cursorEdge = edge }
-            item.state = model.cursorEdge == edge ? .on : .off
-            return item
-        }).enabled(hasPhone).tip(hasPhone ? "Which edge of the screen Share Cursor moves across" : "Pair a phone first")
-        let login = ClosureItem("Open at Login") { [weak self] in self?.toggleLaunchAtLogin() }
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        let autoUpdate = ClosureItem("Automatically Check for Updates") { [weak self] in self?.updates.automatic.toggle() }
-            .enabled(updates.feed != nil)
-            .tip(updates.feed != nil ? "Look for a new version of Ferry once a day" : "Updates aren't set up for this build yet")
-        autoUpdate.state = updates.automatic ? .on : .off
-        let auth = ClosureItem("Require Mac Password for Share Cursor") { MacAuth.required.toggle() }
-            .tip("Ask for Touch ID or your Mac password before Share Cursor starts (remembered for 5 minutes, until the Mac sleeps or locks)")
-        auth.state = MacAuth.required ? .on : .off
-        var items = [sync, bluetooth, talk, edge, auth,
-                     ClosureItem("Set Up Focus Sync…") { [weak self] in self?.model.showFocusSetup() }
-                         .enabled(hasPhone).tip(hasPhone ? "Have your phone follow this Mac's Focus" : "Pair a phone first"),
-                     .separator(), login, autoUpdate]
-        if hasPhone {
-            items.append(.separator())
-            items += model.peers.map { peer in ClosureItem("Forget \(peer.name)…") { [weak self] in self?.model.forget(peer) } }
-        }
-        return items
-    }
-
-    /// Refreshes the status block in place while the menu is open (progress, MB/s, battery).
-    private func refreshLive() {
-        guard menuOpen else { return } // menuNeedsUpdate rebuilds everything on the next open
-        liveItems.forEach(menu.removeItem)
-        insertLive()
-    }
-
-    /// "Check for Updates…", or the version a background check found. Enabled unless Sparkle is already busy.
-    private func refreshUpdateItem() {
-        guard let item = updateItem else { return }
-        if let version = updates.available {
-            item.title = "Update to Ferry \(version)…"
-            _ = item.symbol("arrow.down.circle.fill").tip("See what's new and install it")
-        } else {
-            item.title = "Check for Updates…"
-            _ = item.symbol("arrow.triangle.2.circlepath").tip(nil)
-        }
-        item.isEnabled = updates.canCheck
-    }
-
-    private func insertLive() {
-        var items: [NSMenuItem] = []
-        if model.node == nil {
-            items.append(label(model.status).symbol(model.startFailed ? "exclamationmark.triangle" : "hourglass"))
-            if model.startFailed { items.append(note("Quit Ferry and open it again.")) }
-        } else if model.peers.isEmpty {
-            items.append(label("No phone paired").symbol("iphone.slash"))
-            items.append(note("Pair your phone to send files, share the clipboard, and see texts, calls and notifications on this Mac."))
-        }
-        if model.notificationsOff {
-            items.append(label("Notifications are off").symbol("bell.slash")
-                .tip("macOS is hiding your phone's messages and calls, and the files that arrive"))
-            items.append(ClosureItem("Turn On in System Settings…") { [weak self] in self?.model.openNotificationSettings() }.indented())
-        }
-        for peer in model.peers {
-            items.append(.sectionHeader(title: peer.name))
-            let (link, symbol) = model.connection(peer.id)
-            items.append(label(link).symbol(symbol))
-            if let b = model.battery[peer.id] {
-                items.append(label("Battery \(b.percent)%\(b.charging ? ", charging" : "")").symbol(batterySymbol(b.percent, b.charging)))
-            }
-            if let who = model.activeCalls[peer.id] {
-                items.append(label("On a call with \(who)").symbol("phone.fill"))
-                items.append(ClosureItem("Hang Up") { [weak self] in self?.model.callCommand(.decline, peer: peer.id) }
-                    .symbol("phone.down.fill").indented())
-                if model.talkOnMac, model.talk.ready {
-                    let toMac = !model.talk.audioOnMac
-                    items.append(ClosureItem(toMac ? "Move Audio to Mac" : "Move Audio to Phone") { [weak self] in
-                        self?.model.moveCallAudio(toMac: toMac)
-                    }.symbol(toMac ? "laptopcomputer" : "iphone").indented())
-                }
-            }
-            if let np = model.nowPlaying[peer.id] {
-                let playing = label(short(np.artist.isEmpty ? np.title : "\(np.title) — \(np.artist)")).symbol(np.playing ? "music.note" : "pause")
-                playing.subtitle = np.app
-                items.append(playing)
-                items.append(ClosureItem("Previous Track") { [weak self] in self?.model.media(.previous, peer: peer.id) }
-                    .symbol("backward.fill").indented())
-                items.append(ClosureItem(np.playing ? "Pause" : "Play") { [weak self] in self?.model.media(.playPause, peer: peer.id) }
-                    .symbol(np.playing ? "pause.fill" : "play.fill").indented())
-                items.append(ClosureItem("Next Track") { [weak self] in self?.model.media(.next, peer: peer.id) }
-                    .symbol("forward.fill").indented())
-            }
-        }
-        if let note = model.bluetoothNote, model.bluetoothEnabled { items.append(label(note).symbol("exclamationmark.triangle")) }
-        if model.talkOnMac, let problem = model.talk.problem { items.append(note(problem)) }
-        if model.usbLinks.contains(where: { !$0.serial.hasPrefix("ble:") && model.peer($0.peerId) == nil }) {
-            items.append(label("A phone on USB isn't paired yet").symbol("cable.connector")
-                .tip("Choose Pair over USB… to pair it"))
-        }
-        let live = model.transferList.items
-        transferItems = transferItems.filter { id, _ in live.contains { $0.id == id } }
-        if !live.isEmpty {
-            items.append(.separator())
-            items.append(.sectionHeader(title: "Transfers"))
-            items += live.map(transferItem)
-        }
-        let recent = model.lines.filter { line in !live.contains { $0.id == line.id } }
-        if !recent.isEmpty {
-            items.append(.separator())
-            items.append(.sectionHeader(title: "Recent Transfers"))
-            items += recent.map { label(short($0.text)).symbol($0.symbol) }
-        }
-        let top = 3 // version, Check for Updates…, separator
-        for (i, item) in items.enumerated() { menu.insertItem(item, at: top + i) }
-        liveItems = items
-    }
-
-    /// A progress row (bar, bytes, speed, Cancel) that keeps updating while the menu is open.
-    private func transferItem(_ t: LiveTransfer) -> NSMenuItem {
-        if let item = transferItems[t.id] { return item }
-        let host = NSHostingView(rootView: TransferRow(transfer: t) { [weak self] in self?.model.cancel(t) }
-            .padding(.horizontal, 14).frame(width: 320, alignment: .leading))
-        host.frame.size = host.fittingSize
-        let item = NSMenuItem()
-        item.view = host
-        transferItems[t.id] = item
-        return item
-    }
-
-    private func label(_ text: String) -> NSMenuItem {
-        let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        return item
-    }
-
-    /// A short explanation in small text, wrapped to a sensible menu width.
-    private func note(_ text: String) -> NSMenuItem {
-        let item = label(text)
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byWordWrapping
-        item.attributedTitle = NSAttributedString(string: wrap(text, 46), attributes: [
-            .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style,
-        ])
-        return item
-    }
-
-    private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = NSMenu()
-        item.submenu?.autoenablesItems = false
-        item.submenu?.items = items
-        return item
-    }
-
-    private func batterySymbol(_ percent: UInt32, _ charging: Bool) -> String {
-        if charging { return "battery.100percent.bolt" }
-        return switch percent { case ..<13: "battery.0percent"; case ..<38: "battery.25percent"; case ..<63: "battery.50percent"
-                                case ..<88: "battery.75percent"; default: "battery.100percent" }
+    /// Opening Ferry again from Finder or Spotlight shows its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        open(live.page)
+        return false
     }
 
     private func showAbout() {
@@ -445,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             } else if model.node == nil {
                 model.showNotRunning()
             } else if model.peers.isEmpty {
-                model.showAlert("No phone paired", "Choose Pair Your Phone… in the Ferry menu first.")
+                model.showAlert("No phone paired", "Open Ferry from the menu bar and choose Add a Device first.")
             } else {
                 let chooser = NSMenu()
                 for peer in model.peers {
@@ -548,54 +288,6 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 
     @objc private func fire() { handler() }
 
-}
-
-extension NSMenuItem {
-    /// Unread texts on the Messages item (the ones Ferry has heard about).
-    func unreadBadge(_ n: Int) -> Self {
-        if n > 0 { badge = NSMenuItemBadge(count: n) }
-        return self
-    }
-
-    func enabled(_ on: Bool) -> Self {
-        isEnabled = on
-        return self
-    }
-
-    func symbol(_ name: String) -> Self {
-        image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-        return self
-    }
-
-    func tip(_ text: String?) -> Self {
-        toolTip = text
-        return self
-    }
-
-    func indented() -> Self {
-        indentationLevel = 1
-        return self
-    }
-
-    func checked(_ on: Bool) -> Self {
-        state = on ? .on : .off
-        return self
-    }
-}
-
-/// Menu titles grow the whole menu: long file names and song titles are cut in the middle.
-func short(_ text: String, _ max: Int = 60) -> String {
-    text.count <= max ? text : "\(text.prefix(max / 2 - 1))…\(text.suffix(max / 2 - 1))"
-}
-
-/// Hard-wraps `text` at word boundaries, for multi-line menu notes.
-func wrap(_ text: String, _ width: Int) -> String {
-    var lines: [String] = [], line = ""
-    for word in text.split(separator: " ") {
-        if !line.isEmpty, line.count + word.count + 1 > width { lines.append(line); line = "" }
-        line += line.isEmpty ? String(word) : " \(word)"
-    }
-    return (lines + [line]).joined(separator: "\n")
 }
 
 /// The pairing QR (a single-use ticket, valid 10 minutes) and what to do on the phone.

@@ -107,7 +107,7 @@ extension AppModel {
             }
             let targets = peerIds ?? peers.map(\.id)
             if targets.isEmpty, failure != nil {
-                showAlert("No phone paired", "Choose Pair Your Phone… in the Ferry menu first.")
+                showAlert("No phone paired", "Open Ferry from the menu bar and choose Add a Device first.")
             }
             let named = targets.map { ($0, peerName($0) ?? "phone") }
             // A send to an unreachable phone takes ~10 s to fail; keep it off the main actor.
