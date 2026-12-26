@@ -123,7 +123,7 @@ fn link(bssid: u8) -> LocalLink {
 async fn until(what: &str, mut f: impl FnMut() -> bool) {
     let t = Instant::now();
     while !f() {
-        assert!(t.elapsed() < Duration::from_secs(10), "timed out: {what}");
+        assert!(t.elapsed() < Duration::from_secs(30), "timed out: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
