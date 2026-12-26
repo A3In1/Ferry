@@ -178,7 +178,7 @@ private struct SettingRow<End: View>: View {
     }
 }
 
-private func switchRow(_ name: String, _ about: String? = nil, _ on: Binding<Bool>) -> some View {
+@MainActor private func switchRow(_ name: String, _ about: String? = nil, _ on: Binding<Bool>) -> some View {
     SettingRow(name: name, about: about) {
         Toggle(name, isOn: on).toggleStyle(.switch).labelsHidden().tint(.green).accessibilityHint(about ?? "")
     }
