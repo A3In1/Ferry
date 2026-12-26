@@ -1,7 +1,8 @@
 //! `pam_ferry.so`: unlocking a Linux lock screen with the phone (spec 12).
 //!
 //! The lock screen's PAM stack asks this module first (`auth sufficient pam_ferry.so` in the
-//! screen locker's own PAM file, never in login, sudo or polkit). It asks the Ferry app of the
+//! screen locker's own PAM file, never in login, sudo or polkit, where it refuses to answer:
+//! see [`REFUSED`]). It asks the Ferry app of the
 //! same user over a socket in that user's runtime folder; Ferry asks the phone, which signs only
 //! after its own fingerprint, face or screen-lock check. Anything but a clear "ok" falls through
 //! to the password: the module never returns an authentication failure, never answers for root,
@@ -17,6 +18,47 @@ use std::time::Duration;
 pub const WAIT_S: u64 = 25;
 /// The socket's name in the user's runtime folder (`/run/user/<uid>`).
 pub const SOCKET: &str = "ferry-unlock.sock";
+
+/// Services this module never answers for, even when it was added to their PAM file. The answer
+/// comes from the user's own session, so any program running as that user could give it: fine for
+/// their lock screen, but for these it would mean root or a new sign-in without the password.
+pub const REFUSED: &[&str] = &[
+    "atd",
+    "chfn",
+    "chpasswd",
+    "chsh",
+    "cron",
+    "crond",
+    "doas",
+    "gdm-autologin",
+    "groupadd",
+    "login",
+    "lightdm-autologin",
+    "newusers",
+    "other",
+    "passwd",
+    "pkexec",
+    "polkit-1",
+    "remote",
+    "runuser",
+    "runuser-l",
+    "samba",
+    "sddm-autologin",
+    "sshd",
+    "su",
+    "su-l",
+    "sudo",
+    "sudo-i",
+    "systemd-user",
+    "useradd",
+    "usermod",
+    "vsftpd",
+];
+
+/// Whether to answer for the PAM service `name` (None: it couldn't be read).
+pub fn answers_for(name: Option<&str>) -> bool {
+    name.is_some_and(|n| !n.is_empty() && !REFUSED.contains(&n.to_ascii_lowercase().as_str()))
+}
 
 pub fn socket_path(uid: u32) -> PathBuf {
     Path::new("/run/user").join(uid.to_string()).join(SOCKET)
@@ -80,10 +122,11 @@ mod module {
     use std::os::unix::fs::MetadataExt;
     use std::time::Duration;
 
-    use super::{Answer, WAIT_S, ask, socket_path};
+    use super::{Answer, WAIT_S, answers_for, ask, socket_path};
 
     const PAM_SUCCESS: c_int = 0;
     const PAM_AUTHINFO_UNAVAIL: c_int = 9;
+    const PAM_SERVICE: c_int = 1;
     const PAM_CONV: c_int = 5;
     const PAM_TEXT_INFO: c_int = 4;
 
@@ -125,6 +168,21 @@ mod module {
             return None;
         }
         Some(unsafe { CStr::from_ptr(u) }.to_str().ok()?.to_string())
+    }
+
+    /// The PAM file being used ("gdm-password", "kde", "sudo", …).
+    unsafe fn service(pamh: *mut c_void) -> Option<String> {
+        let get: GetItemFn = unsafe { sym(c"pam_get_item")? };
+        let mut item: *const c_void = std::ptr::null();
+        if unsafe { get(pamh, PAM_SERVICE, &mut item) } != PAM_SUCCESS || item.is_null() {
+            return None;
+        }
+        Some(
+            unsafe { CStr::from_ptr(item as *const c_char) }
+                .to_str()
+                .ok()?
+                .to_string(),
+        )
     }
 
     /// Shows `text` on the lock screen, where it shows information lines.
@@ -175,6 +233,9 @@ mod module {
     }
 
     fn decide(pamh: *mut c_void) -> c_int {
+        if !answers_for(unsafe { service(pamh) }.as_deref()) {
+            return PAM_AUTHINFO_UNAVAIL; // not a lock screen
+        }
         let Some(user) = (unsafe { user(pamh) }) else {
             return PAM_AUTHINFO_UNAVAIL;
         };
@@ -246,6 +307,26 @@ mod tests {
             socket_path(1000),
             PathBuf::from("/run/user/1000/ferry-unlock.sock")
         );
+    }
+
+    #[test]
+    fn only_lock_screens_get_an_answer() {
+        for ok in [
+            "gdm-password",
+            "kde",
+            "swaylock",
+            "xscreensaver",
+            "i3lock",
+            "hyprlock",
+        ] {
+            assert!(answers_for(Some(ok)), "{ok}");
+        }
+        for no in [
+            "sudo", "sudo-i", "SUDO", "su", "su-l", "polkit-1", "login", "sshd", "passwd", "",
+        ] {
+            assert!(!answers_for(Some(no)), "{no}");
+        }
+        assert!(!answers_for(None));
     }
 
     #[test]
