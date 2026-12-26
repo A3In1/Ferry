@@ -298,7 +298,7 @@ pub struct Node {
     pairing_seen: Mutex<HashMap<EndpointId, SeenPairing>>,
     /// P13.3: devices seen receiving from anyone (mDNS `r=1`), and our own window.
     drop_seen: Mutex<HashMap<EndpointId, SeenPairing>>,
-    drop: crate::drop::SharedDrop,
+    pub(crate) drop: crate::drop::SharedDrop,
     lookup: MemoryLookup,
     /// Only live USB shim addresses; iroh merges it with `lookup`.
     pub(crate) usb_lookup: MemoryLookup,
@@ -755,7 +755,7 @@ impl Node {
 
     /// Stops receiving from anyone; shared links stop working.
     pub fn close_drop(&self) {
-        crate::drop::close(&self.drop);
+        crate::drop::close(&self.drop, true);
         #[cfg(feature = "mdns")]
         self.refresh_pairing_advert();
     }
@@ -1716,6 +1716,7 @@ impl Node {
         if let Err(winner) = self.adopt(id, &conn, true, shared.clone()) {
             return Ok(winner);
         }
+        ensure!(self.keep_if_trusted(id, &conn), "this device was forgotten");
         self.session_started(&shared).await;
         let node = self.clone();
         let c = conn.clone();
@@ -1891,6 +1892,17 @@ impl Node {
                 .close(ERR_REPLACED.into(), b"replaced by a new session");
         }
         Ok(())
+    }
+
+    /// Forgetting a device closes the session it has; one whose Hello was still on its way then
+    /// isn't among those yet. So once adopted, a session ends unless the device is still trusted.
+    fn keep_if_trusted(&self, id: EndpointId, conn: &Connection) -> bool {
+        let trusted = self.is_trusted(id);
+        if !trusted {
+            conn.close(ERR_FORGOTTEN.into(), b"forgotten");
+            self.drop_session(id, conn);
+        }
+        trusted
     }
 
     fn drop_session(&self, id: EndpointId, conn: &Connection) {
@@ -2192,7 +2204,8 @@ impl Node {
                 return Err(e.context("session hello"));
             }
         };
-        if self.adopt(id, &conn, false, shared.clone()).is_err() {
+        if self.adopt(id, &conn, false, shared.clone()).is_err() || !self.keep_if_trusted(id, &conn)
+        {
             return Ok(());
         }
         self.session_started(&shared).await;
