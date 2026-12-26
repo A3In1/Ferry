@@ -34,7 +34,7 @@ pub fn clean_list(mut list: PhotoList) -> PhotoList {
             p.preview.clear();
         }
     }
-    list.note.truncate(200);
+    list.note = list.note.chars().take(200).collect(); // whole characters: cutting a byte count can panic
     list
 }
 
@@ -68,7 +68,7 @@ pub fn is_capture(saved: &str, expected: &str) -> bool {
     if saved == expected {
         return true;
     }
-    (2..1000).any(|n| crate::sanitize::numbered(expected, n) == saved)
+    (1..1000).any(|n| crate::sanitize::numbered(expected, n) == saved)
 }
 
 #[cfg(test)]
@@ -99,7 +99,7 @@ mod tests {
                     },
                 })
                 .collect(),
-            note: "x".repeat(500),
+            note: "xé".repeat(500), // byte 200 is inside a character
         };
         let c = clean_list(list);
         assert_eq!(c.photos.len(), MAX_PHOTOS);
@@ -107,7 +107,7 @@ mod tests {
         assert!(c.photos[2].preview.is_empty());
         assert!(c.photos[3].preview.is_empty());
         assert_eq!(c.photos[4].preview, jpeg);
-        assert_eq!(c.note.len(), 200);
+        assert_eq!(c.note, "xé".repeat(100));
         assert!(
             photo("1".into(), "a".into(), 0, 1, vec![0; MAX_PREVIEW_BYTES + 1])
                 .preview
@@ -121,6 +121,7 @@ mod tests {
         assert_eq!(n, "Scan from Pixel 9 18.20.31.pdf");
         assert_eq!(capture_name(false, "a/b", "1"), "Photo from a_b 1.jpg");
         assert!(is_capture(&n, &n));
+        assert!(is_capture("Scan from Pixel 9 18.20.31 (1).pdf", &n));
         assert!(is_capture("Scan from Pixel 9 18.20.31 (2).pdf", &n));
         assert!(!is_capture("Scan from Pixel 9 18.20.32.pdf", &n));
         assert!(!is_capture("IMG_1.jpg", &n));
