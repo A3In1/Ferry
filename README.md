@@ -357,7 +357,7 @@ only they move messages, call history and app data, and the report says so.
 | P13.1 Self-hosted relay (`relay/`, `ferry-relay`, with `relay/Dockerfile`): opt-in, off by default; a self-signed certificate made on first start and pinned by its BLAKE3 hash on each device (`core/src/relay.rs`), so no certificate authority is trusted; only device ids listed in `allowed.txt` get in, and there is no password. Set with `ferry relay <address> <pin>` or `set_relay` in the apps' core; used from the next start | ✅ `relay/tests/relay.rs` (two devices through the relay; unlisted device and wrong pin refused); ⏳ two devices on different networks |
 | P13.1 Relay setting in the apps' screens | ❌ not built yet (CLI and core only) |
 | P13.2 Benchmark page (`docs/benchmark.md`): loopback figures measured, every device target listed as not measured until run | ✅ |
-| P13.3 Receive from anyone for 10 minutes | ❌ not built yet |
+| P13.3 Receive from anyone for 10 minutes | ✅ see "Sharing with anyone nearby" below |
 | P13.4 Wi-Fi Aware between iPhone and Android (experiment) | ❌ not built yet |
 
 ## Phone extras on Windows and Linux
