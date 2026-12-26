@@ -620,7 +620,8 @@ listen('sms-threads', (e) => {
   }
 });
 listen('sms-messages', (e) => {
-  if (!openThread || e.payload.thread !== openThread.id) return;
+  // conversation numbers are each phone's own: another phone may have the same one
+  if (!openThread || e.payload.peer !== textsPeer?.id || e.payload.thread !== openThread.id) return;
   const ul = $('conv');
   ul.replaceChildren(...e.payload.texts.map((m) => el('li', { className: m.outgoing ? 'out' : '', textContent: m.body, title: when(m.date_ms) })));
   ul.scrollTop = ul.scrollHeight;
@@ -864,22 +865,26 @@ async function setUpUpdates() {
 }
 
 // --- questions from the Rust side (pairing codes, direct Wi-Fi link) ---
-function ask(title, text, yes, no) {
-  return new Promise((resolve) => {
-    $('promptTitle').textContent = title;
-    $('promptText').textContent = text;
-    $('promptYes').textContent = yes;
-    $('promptNo').textContent = no;
-    $('promptYes').onclick = () => { $('prompt').close(); resolve(true); };
-    $('promptNo').onclick = () => { $('prompt').close(); resolve(false); };
-    $('prompt').oncancel = () => resolve(false);
+const prompts = promptQueue({
+  show: (q) => {
+    $('promptTitle').textContent = q.title;
+    $('promptText').textContent = q.text;
+    $('promptYes').textContent = q.yes;
+    $('promptNo').textContent = q.no;
     $('prompt').showModal();
-  });
-}
+  },
+  close: () => $('prompt').close(),
+});
+$('promptYes').onclick = () => prompts.answer(true);
+$('promptNo').onclick = () => prompts.answer(false);
+$('prompt').oncancel = (e) => { e.preventDefault(); prompts.dismiss(); }; // it closes the dialog itself
+$('prompt').onclose = () => { if (!$('prompt').open) prompts.dismiss(); };
+
+const ask = (title, text, yes, no, life) => prompts.ask({ title, text, yes, no }, life);
 
 listen('prompt', async (e) => {
   const p = e.payload;
-  const yes = await ask(p.title, p.text, p.yes, p.no);
+  const yes = await ask(p.title, p.text, p.yes, p.no, PROMPT_LIFE);
   invoke('answer', { id: p.id, yes });
 });
 listen('transfers', (e) => drawTransfers(e.payload));

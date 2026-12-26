@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      - run: node --test 'site/*.test.mjs'
+      - run: node --test 'site/*.test.mjs' 'desktop/tests/*.test.mjs'
 
   fuzz-smoke:
     name: Fuzz targets (1 min each)
