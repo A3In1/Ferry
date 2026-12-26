@@ -32,8 +32,9 @@ import java.security.spec.ECGenParameterSpec
 /**
  * Unlocking a computer's lock screen with this phone (spec 12). For each computer switched on
  * here, the phone makes a P-256 key in the Android Keystore that signs only right after this
- * phone's own fingerprint, face or screen-lock check (every time), and that stops working when a
- * new fingerprint or face is added. The computer keeps the public key after the person checks
+ * phone's own fingerprint, face or screen-lock check (every time). It asks Android to stop the key
+ * when a fingerprint or face is added; Android may keep it, as the screen lock can confirm too (and
+ * adding one needs the screen lock). The computer keeps the public key after the person checks
  * the same code on both screens. Each unlock is a fresh challenge the person confirms here.
  * Linux lock screens for now; everything starts off.
  */

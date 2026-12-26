@@ -73,9 +73,7 @@ class FerryListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (Grant.NOTIFICATIONS !in Grants) return
         val n = sbn.notification
-        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = (n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: n.extras.getCharSequence(Notification.EXTRA_TEXT))
-            ?.toString().orEmpty()
+        val (title, text) = words(n)
         if (!shouldForward(sbn.packageName, packageName, n.flags, title, text)) return
         val buttons = n.actions.orEmpty().mapIndexed { i, a ->
             FfiNotifButton(i.toString(), a.title?.toString().orEmpty(), a.remoteInputs.orEmpty().any { it.allowFreeFormInput })
@@ -86,6 +84,12 @@ class FerryListener : NotificationListenerService() {
         } else {
             forward(e)
         }
+    }
+
+    /** A notification's title and text. */
+    private fun words(n: Notification): Pair<String, String> {
+        val text = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: n.extras.getCharSequence(Notification.EXTRA_TEXT)
+        return n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() to text?.toString().orEmpty()
     }
 
     private fun forward(e: FfiEvent.Notification) {
@@ -122,10 +126,15 @@ class FerryListener : NotificationListenerService() {
         if (forwarded.remove(sbn.key) != null && Grant.NOTIFICATIONS in Grants) Outbox.broadcast(FfiEvent.NotificationRemoved(sbn.key))
     }
 
-    /** From the Mac: dismiss, or press button [buttonId] (an index into `actions`), with reply text for RemoteInputs. */
+    /**
+     * From the Mac: dismiss, or press button [buttonId] (an index into `actions`), with reply text for RemoteInputs.
+     * Only for notifications computers are shown: the ones that stay on the phone can't be pressed from there either.
+     */
     fun act(e: FfiEvent.NotificationAction) {
-        if (e.dismiss) return cancelNotification(e.key)
         val sbn = getActiveNotifications(arrayOf(e.key))?.firstOrNull() ?: return
+        val (title, text) = words(sbn.notification)
+        if (!shouldForward(sbn.packageName, packageName, sbn.notification.flags, title, text)) return
+        if (e.dismiss) return cancelNotification(e.key)
         val action = sbn.notification.actions?.getOrNull(e.buttonId.toIntOrNull() ?: return) ?: return
         try {
             val inputs = action.remoteInputs.orEmpty()

@@ -162,12 +162,13 @@ object Ferry {
         }
     }
 
-    fun forget(ctx: Context, peer: FfiPeer) {
+    fun forget(ctx: Context, peer: FfiPeer) = scope.launch(Dispatchers.Main) {
+        Hotspot.withdrawNow(peer.id) // nothing can be sent to it once it's forgotten
         try {
             node.value?.forgetPeer(peer.id)
         } catch (e: Exception) {
             Log.w(TAG, "forget ${peer.name}: ${e.text()}")
-            return toast(ctx, "Couldn't forget ${peer.name}. ${e.friendly()}")
+            return@launch toast(ctx, "Couldn't forget ${peer.name}. ${e.friendly()}")
         }
         FilesPeers.set(peer.id, false)
         Hotspot.forget(peer.id)
@@ -308,7 +309,7 @@ class Bridge(private val ctx: Context) : FerryDelegate {
             try {
                 handle(peerId, event)
             } catch (e: Exception) {
-                Log.e(TAG, "event $event", e)
+                Log.e(TAG, "event ${event::class.simpleName}", e) // the kind only: its content is private
             }
         }
     }

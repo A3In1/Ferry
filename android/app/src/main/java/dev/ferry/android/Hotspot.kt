@@ -39,9 +39,11 @@ import androidx.core.content.edit
 import dev.ferry.core.FfiEvent
 import dev.ferry.core.FfiPeer
 import dev.ferry.core.hotspotDetailsProblem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Instant hotspot, the phone's side. Android lets no app switch the hotspot on (that needs a
@@ -51,11 +53,14 @@ import kotlinx.coroutines.launch
  *
  * The password is sealed with the Android Keystore like Ferry's own keys; it goes only to the
  * computers switched on here, over their paired connection, and is withdrawn when one is switched
- * off. Everything starts off.
+ * off: at once, or when that computer is next in reach. Everything starts off.
  */
 object Hotspot {
     private const val PEERS = "hotspot_peers"
     private const val ENTRY = "hotspot"
+
+    /** Computers that were given the details and haven't been told to drop them since. */
+    private const val HOLDERS = "hotspot_holders"
     private var prefs: SharedPreferences? = null
 
     /** Computers that may join this phone's hotspot. */
@@ -69,6 +74,8 @@ object Hotspot {
         prefs = p
         allowed.value = p.getStringSet(PEERS, emptySet()).orEmpty().toSet()
         name.value = load(ctx)?.first.orEmpty()
+        // from before this list was kept: every computer switched on has them
+        if (!p.contains(HOLDERS)) p.edit { putStringSet(HOLDERS, allowed.value) }
         // A computer that comes into reach gets the details again (it may have missed them).
         Ferry.scope.launch {
             var linked = emptySet<String>()
@@ -76,6 +83,8 @@ object Hotspot {
                 val fresh = now - linked
                 linked = now
                 fresh.filter { it in allowed.value }.forEach { send(ctx, it) }
+                // Ferry may have stopped before a computer heard that the hotspot is no longer shared
+                fresh.filter { mustWithdraw(it, holders(), allowed.value, name.value.isNotEmpty()) }.forEach(::withdraw)
             }
         }
     }
@@ -121,14 +130,14 @@ object Hotspot {
             Log.w(FILES_TAG, "hotspot details not deleted: ${e.message}")
         }
         name.value = ""
-        allowed.value.forEach { Outbox.send(it, FfiEvent.HotspotDetails("", "")) }
+        holders().forEach(::withdraw)
     }
 
     fun set(ctx: Context, peerId: String, on: Boolean) {
         val s = if (on) allowed.value + peerId else allowed.value - peerId
         prefs?.edit { putStringSet(PEERS, s) }
         allowed.value = s
-        if (on) send(ctx, peerId) else Outbox.send(peerId, FfiEvent.HotspotDetails("", ""))
+        if (on) send(ctx, peerId) else withdraw(peerId)
     }
 
     /** A computer was forgotten. */
@@ -136,10 +145,46 @@ object Hotspot {
         val s = allowed.value - peerId
         prefs?.edit { putStringSet(PEERS, s) }
         allowed.value = s
+        hold(peerId, false)
+    }
+
+    private fun holders(): Set<String> = prefs?.getStringSet(HOLDERS, emptySet()).orEmpty().toSet()
+
+    @Synchronized
+    private fun hold(peerId: String, on: Boolean) {
+        prefs?.edit { putStringSet(HOLDERS, if (on) holders() + peerId else holders() - peerId) }
+    }
+
+    /** [peerId] has the details but may no longer: switched off here, or the details were forgotten. */
+    fun mustWithdraw(peerId: String, holders: Set<String>, allowed: Set<String>, hasDetails: Boolean) =
+        peerId in holders && !mayAsk(peerId, allowed, hasDetails)
+
+    /** Empty details tell a computer to drop them; [Outbox] keeps this until it's in reach. */
+    private fun withdraw(peerId: String) = Outbox.send(peerId, FfiEvent.HotspotDetails("", ""))
+
+    /** [Outbox] delivered the withdrawal. */
+    fun withdrawn(peerId: String) {
+        if (!mayAsk(peerId, allowed.value, name.value.isNotEmpty())) hold(peerId, false)
+    }
+
+    /** Before [peerId] is forgotten: tells it to drop the details, if it has them and is in reach. */
+    suspend fun withdrawNow(peerId: String) {
+        if (peerId !in holders()) return
+        val node = Ferry.node.value ?: return
+        withTimeoutOrNull(3_000) {
+            try {
+                node.sendEvent(peerId, FfiEvent.HotspotDetails("", ""))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(FILES_TAG, "hotspot not withdrawn: ${e.text()}")
+            }
+        }
     }
 
     private fun send(ctx: Context, peerId: String) {
         val (ssid, password) = load(ctx) ?: return
+        hold(peerId, true)
         Outbox.send(peerId, FfiEvent.HotspotDetails(ssid, password))
     }
 
