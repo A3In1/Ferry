@@ -6,191 +6,274 @@
   <title>Ferry</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <header>
-    <h1>Ferry</h1>
-    <span id="me"></span>
-  </header>
-  <p id="status" class="status"></p>
-  <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+<body class="app">
+  <svg hidden>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-2 4 4M15.5 9h.01"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></symbol>
+    <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></symbol>
+    <symbol id="i-nearby" viewBox="0 0 24 24"><path d="M12 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M8 16.5a6 6 0 0 1 0-8M16 8.5a6 6 0 0 1 0 8M5 19.5a10 10 0 0 1 0-14M19 5.5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="i-devices" viewBox="0 0 24 24"><path d="M4 5h13v4M2 17h11M4 5v12M16 11h6v10h-6z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 8h10M17 8h4M15 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4M3 16h4M11 16h10M9 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14A8.5 8.5 0 0 1 10 4a8.5 8.5 0 1 0 10 10z"/></symbol>
+    <symbol id="i-hotspot" viewBox="0 0 24 24"><path d="M9 8H7a4 4 0 0 0 0 8h3M15 16h2a4 4 0 0 0 0-8h-3M8 12h8"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 12h8M8 15h5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path class="solid" d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path class="solid" d="M8 6h2v12H8zM14 6h2v12h-2z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path class="solid" d="M5 6v12l9-6zM18 6v12"/></symbol>
+    <symbol id="i-previous" viewBox="0 0 24 24"><path class="solid" d="M19 6v12l-9-6zM6 6v12"/></symbol>
+  </svg>
 
-  <section id="controlled" class="panel" hidden>
-    <p id="controlledText"></p>
-    <button id="controlledStop">Stop</button>
-  </section>
-  <p id="using" class="notice" hidden></p>
+  <aside>
+    <input id="search" type="search" placeholder="Search features" aria-label="Search features" autocomplete="off">
+    <ul id="found" class="nav" aria-label="Search results" hidden></ul>
+    <nav id="nav" class="nav" aria-label="Ferry">
+      <select id="device" aria-label="Device to use" hidden></select>
+      <button type="button" data-open="home"><svg><use href="#i-home"/></svg><span>Home</span></button>
+      <button type="button" data-open="messages"><svg><use href="#i-message"/></svg><span>Messages</span></button>
+      <button type="button" data-open="filesPage"><svg><use href="#i-folder"/></svg><span>Files</span></button>
+      <button type="button" data-open="photosPage"><svg><use href="#i-image"/></svg><span>Photos</span></button>
+      <hr>
+      <button type="button" data-open="camera"><svg><use href="#i-camera"/></svg><span>Camera and sound</span></button>
+      <button type="button" data-open="control"><svg><use href="#i-pointer"/></svg><span>Mouse and keyboard</span></button>
+      <button type="button" data-open="nearbyPage"><svg><use href="#i-nearby"/></svg><span>Share nearby</span></button>
+      <hr>
+      <button type="button" data-open="devices"><svg><use href="#i-devices"/></svg><span>Devices</span></button>
+      <button type="button" data-open="settings"><svg><use href="#i-settings"/></svg><span>Settings</span></button>
+    </nav>
+  </aside>
 
-  <section id="callBox" class="panel" hidden>
-    <h2 id="callTitle"></h2>
-    <p id="callSub" class="muted"></p>
-    <div class="row" id="callRing">
-      <button id="callAnswer">Answer</button>
-      <button id="callDecline" class="quiet">Decline</button>
-    </div>
-    <div class="row" id="callReplyRow">
-      <input id="callReply" placeholder="Reply by text" aria-label="Reply by text">
-      <button id="callReplySend" class="quiet">Decline and send</button>
-    </div>
-    <button id="callHang" class="quiet" hidden>End call</button>
-  </section>
+  <main id="main" tabindex="-1">
+    <p id="status" class="status"></p>
+    <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+    <section id="controlled" class="card row" hidden>
+      <p id="controlledText" class="grow"></p>
+      <button id="controlledStop">Stop</button>
+    </section>
+    <p id="using" class="notice" hidden></p>
+    <section id="callBox" class="card" hidden>
+      <h2 id="callTitle"></h2>
+      <p id="callSub" class="muted"></p>
+      <div class="row" id="callRing">
+        <button id="callAnswer">Answer</button>
+        <button id="callDecline" class="quiet">Decline</button>
+      </div>
+      <div class="row" id="callReplyRow">
+        <input id="callReply" placeholder="Reply by text" aria-label="Reply by text">
+        <button id="callReplySend" class="quiet">Decline and send</button>
+      </div>
+      <button id="callHang" class="quiet" hidden>End call</button>
+    </section>
+    <section id="codes" class="card" hidden>
+      <h2>Codes</h2>
+      <ul id="codeList" class="list"></ul>
+    </section>
+    <p id="hotspotBar" class="card row" hidden><span id="hotspotText" class="grow"></span> <button id="leaveHotspot" class="quiet" type="button" hidden>Leave phone hotspot</button></p>
 
-  <section id="codes" hidden>
-    <h2>Codes</h2>
-    <ul id="codeList" class="list"></ul>
-  </section>
+    <section class="page" id="home">
+      <div id="welcome" class="welcome" hidden>
+        <div class="art laptop"><i></i></div>
+        <h1>Connect your phone</h1>
+        <p class="muted">Install Ferry on your phone, then scan a QR code with it. Files, texts, the clipboard and more move between the two.</p>
+        <button id="welcomePair" type="button">Add a device</button>
+      </div>
+      <div id="homeDevice" hidden>
+        <header>
+          <div class="grow"><h1 id="devName"></h1><p id="devState" class="state"></p></div>
+          <span id="devSend"></span>
+        </header>
+        <div class="columns">
+          <div class="card hero"><div id="devArt" class="art"><i></i></div></div>
+          <div class="stack">
+            <div id="actions" class="tiles"></div>
+            <div id="playing" class="card row" hidden></div>
+            <section id="notifs" class="card" hidden>
+              <h2>Phone notifications</h2>
+              <ul id="notifList" class="list"></ul>
+            </section>
+            <section class="card">
+              <h2>Recent</h2>
+              <ul id="transfers" class="list"></ul>
+              <p id="notransfers" class="muted">Nothing sent or received yet. Drop files on this window to send them.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
 
-  <section>
-    <h2>Devices</h2>
-    <ul id="peers" class="list"></ul>
-    <p id="nopeers" class="muted" hidden>No paired devices yet. Pair one below.</p>
-    <p id="hotspotBar" class="row" hidden><span id="hotspotText" class="grow"></span> <button id="leaveHotspot" class="quiet" type="button" hidden>Leave phone hotspot</button></p>
-  </section>
+    <section class="page" id="messages" hidden>
+      <h1>Messages</h1>
+      <p id="textsNone" class="card muted">Texts from an Android phone show here while it's connected.</p>
+      <div id="texts" hidden>
+        <p id="textsTitle" class="muted lead"></p>
+        <div id="threadsBox" class="card">
+          <ul id="threads" class="list"></ul>
+          <p id="nothreads" class="muted" hidden>Asking the phone…</p>
+        </div>
+        <div id="convBox" class="card" hidden>
+          <button id="backThreads" class="quiet">‹ All conversations</button>
+          <h2 id="convTitle"></h2>
+          <ul id="conv" class="conv"></ul>
+          <div class="row">
+            <input id="replyInput" placeholder="Text message" aria-label="Text message">
+            <button id="replySend">Send</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
-  <section id="notifs" hidden>
-    <h2>Phone notifications</h2>
-    <ul id="notifList" class="list"></ul>
-  </section>
+    <section class="page" id="filesPage" hidden>
+      <h1>Files</h1>
+      <p id="filesNone" class="card muted">An Android phone's files show here while it's connected.</p>
+      <div id="files" hidden>
+        <p id="filesTitle" class="muted lead"></p>
+        <div class="card">
+          <nav id="crumbs" class="row crumbs" aria-label="Folder"></nav>
+          <ul id="fileList" class="list" aria-label="Files and folders"></ul>
+          <p id="filesNote" class="muted" aria-live="polite"></p>
+        </div>
+        <div class="row">
+          <button id="filesDownload" disabled>Download</button>
+          <button id="filesUpload" class="quiet">Upload…</button>
+        </div>
+      </div>
+    </section>
 
-  <section id="files" hidden>
-    <h2 id="filesTitle">Files</h2>
-    <nav id="crumbs" class="row crumbs" aria-label="Folder"></nav>
-    <ul id="fileList" class="list" aria-label="Files and folders"></ul>
-    <p id="filesNote" class="muted" aria-live="polite"></p>
-    <div class="row">
-      <button id="filesDownload" disabled>Download</button>
-      <button id="filesUpload" class="quiet">Upload…</button>
-      <button id="closeFiles" class="quiet">Close</button>
-    </div>
-  </section>
+    <section class="page" id="photosPage" hidden>
+      <h1>Photos</h1>
+      <p id="photosNone" class="card muted">An Android phone's recent photos show here while it's connected.</p>
+      <div id="photos" hidden>
+        <p id="photosTitle" class="muted lead"></p>
+        <p id="photosNote" class="card muted">Asking the phone…</p>
+        <ul id="photoGrid" class="thumbs"></ul>
+        <button id="photosGet" disabled>Copy to this computer</button>
+      </div>
+    </section>
 
-  <section id="photos" hidden>
-    <h2 id="photosTitle">Recent photos</h2>
-    <p id="photosNote" class="muted">Asking the phone…</p>
-    <ul id="photoGrid" class="thumbs"></ul>
-    <div class="row">
-      <button id="photosGet" disabled>Copy to this computer</button>
-      <button id="closePhotos" class="quiet">Close</button>
-    </div>
-  </section>
+    <section class="page" id="camera" hidden>
+      <h1>Camera and sound</h1>
+      <p id="cameraNone" class="card muted">Connect a phone to use its camera and sound here.</p>
+      <div id="cameraRows" class="card rows"></div>
+    </section>
 
-  <section id="texts" hidden>
-    <h2 id="textsTitle">Texts</h2>
-    <div id="threadsBox">
-      <ul id="threads" class="list"></ul>
-      <p id="nothreads" class="muted" hidden>Asking the phone…</p>
-    </div>
-    <div id="convBox" hidden>
-      <button id="backThreads" class="quiet">‹ All conversations</button>
-      <h3 id="convTitle"></h3>
-      <ul id="conv" class="conv"></ul>
+    <section class="page" id="control" hidden>
+      <h1>Mouse and keyboard</h1>
+      <p id="controlOff" class="card muted" hidden></p>
+      <p id="controlNone" class="card muted">Add a device first.</p>
+      <div id="controlRows" class="card rows"></div>
+      <h2>Commands your phone can run</h2>
+      <p class="muted lead">A phone you allow above sees these names and can run them as you, from its Remote screen.</p>
+      <div class="card">
+        <ul id="cmdList" class="list"></ul>
+        <div class="row">
+          <input id="cmdName" placeholder="Name, like Lock screen" aria-label="Command name">
+          <input id="cmdLine" placeholder="Command line, like loginctl lock-session" aria-label="Command line">
+          <button id="cmdAdd" class="quiet">Add</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="nearbyPage" hidden>
+      <h1>Share nearby</h1>
+      <p class="muted lead">For devices that aren't paired. You say yes to every file sent to you.</p>
       <div class="row">
-        <input id="replyInput" placeholder="Text message" aria-label="Text message">
-        <button id="replySend">Send</button>
+        <button id="dropOpen">Receive from anyone for 10 minutes</button>
+        <button id="dropShare" class="quiet">Share files by link…</button>
+        <button id="dropSend" class="quiet">Send to someone nearby…</button>
       </div>
-    </div>
-    <button id="closeTexts" class="quiet">Close</button>
-  </section>
+      <div id="dropBox" class="card" hidden>
+        <h2 id="dropUntil"></h2>
+        <p>Ferry on a nearby device lists this computer. A phone or computer without Ferry can scan this code or open the link in a browser, on the same network:</p>
+        <div id="dropQr" class="qr"></div>
+        <ul id="dropLinks" class="list"></ul>
+        <p class="muted">The page is plain HTTP on your network: someone who can watch its traffic could see what is sent.</p>
+        <div id="dropSharedBox" hidden>
+          <h3>Shared by link</h3>
+          <ul id="dropShared" class="list"></ul>
+        </div>
+        <button id="dropClose" class="quiet">Stop receiving</button>
+      </div>
+      <div id="dropSendBox" class="card" hidden>
+        <p id="dropTargetsLabel">Devices receiving from anyone right now:</p>
+        <ul id="dropTargets" class="list picks" aria-labelledby="dropTargetsLabel"></ul>
+        <p id="noDropTargets" class="muted">Looking… On the other device, turn on Receive from anyone.</p>
+        <button id="dropSendClose" class="quiet">Done</button>
+      </div>
+    </section>
 
-  <section>
-    <h2>Pair a device</h2>
-    <div class="row">
-      <button id="showQr">Show QR code</button>
-      <button id="showCode">Show a code</button>
-      <button id="typeCode">Type a code</button>
-    </div>
-    <div id="qrBox" class="panel" hidden>
-      <p>Scan this with Ferry on your phone.</p>
-      <div id="qr"></div>
-      <button id="closeQr" class="quiet">Done</button>
-    </div>
-    <div id="codeBox" class="panel" hidden>
-      <p>Type this code on the other device:</p>
-      <p id="code" class="code"></p>
-      <button id="closeCode" class="quiet">Done</button>
-    </div>
-    <div id="typeBox" class="panel" hidden>
-      <p id="nearbyLabel">Pick the device showing a code:</p>
-      <ul id="nearby" class="list picks" aria-labelledby="nearbyLabel"></ul>
-      <p id="nonearby" class="muted">Looking… On the other device, choose Show a code.</p>
+    <section class="page" id="devices" hidden>
+      <h1>Devices</h1>
+      <p class="muted lead">This computer is <span id="me"></span></p>
+      <div class="card">
+        <ul id="peers" class="list"></ul>
+        <p id="nopeers" class="muted" hidden>No paired devices yet. Add one below.</p>
+      </div>
+      <h2>Add a device</h2>
       <div class="row">
-        <input id="codeInput" inputmode="numeric" maxlength="9" placeholder="8-digit code" aria-label="8-digit code" disabled>
-        <button id="pairCode" disabled>Pair</button>
+        <button id="showQr">Show QR code</button>
+        <button id="showCode" class="quiet">Show a code</button>
+        <button id="typeCode" class="quiet">Type a code</button>
       </div>
-      <button id="closeType" class="quiet">Done</button>
-    </div>
-    <details>
-      <summary>Paste a pairing link</summary>
-      <div class="row">
-        <input id="ticketInput" placeholder="ferry://pair?…" aria-label="Pairing link">
-        <button id="pairTicket">Pair</button>
+      <div id="qrBox" class="card center" hidden>
+        <h2>Scan this with Ferry on your phone</h2>
+        <div id="qr" class="qr"></div>
+        <button id="closeQr" class="quiet">Done</button>
       </div>
-    </details>
-  </section>
-
-  <section>
-    <h2>Share with anyone nearby</h2>
-    <p class="muted">For devices that aren't paired. You say yes to every file sent to you.</p>
-    <div class="row">
-      <button id="dropOpen">Receive from anyone for 10 minutes</button>
-      <button id="dropShare" class="quiet">Share files by link…</button>
-      <button id="dropSend" class="quiet">Send to someone nearby…</button>
-    </div>
-    <div id="dropBox" class="panel" hidden>
-      <p id="dropUntil"></p>
-      <p>Ferry on a nearby device lists this computer. A phone or computer without Ferry can scan this code or open the link in a browser, on the same network:</p>
-      <div id="dropQr"></div>
-      <ul id="dropLinks" class="list"></ul>
-      <p class="muted">The page is plain HTTP on your network: someone who can watch its traffic could see what is sent.</p>
-      <div id="dropSharedBox" hidden>
-        <h3>Shared by link</h3>
-        <ul id="dropShared" class="list"></ul>
+      <div id="codeBox" class="card center" hidden>
+        <h2>Type this code on the other device</h2>
+        <p id="code" class="code"></p>
+        <button id="closeCode" class="quiet">Done</button>
       </div>
-      <button id="dropClose" class="quiet">Stop receiving</button>
-    </div>
-    <div id="dropSendBox" class="panel" hidden>
-      <p id="dropTargetsLabel">Devices receiving from anyone right now:</p>
-      <ul id="dropTargets" class="list picks" aria-labelledby="dropTargetsLabel"></ul>
-      <p id="noDropTargets" class="muted">Looking… On the other device, turn on Receive from anyone.</p>
-      <button id="dropSendClose" class="quiet">Done</button>
-    </div>
-  </section>
+      <div id="typeBox" class="card" hidden>
+        <p id="nearbyLabel">Pick the device showing a code:</p>
+        <ul id="nearby" class="list picks" aria-labelledby="nearbyLabel"></ul>
+        <p id="nonearby" class="muted">Looking… On the other device, choose Show a code.</p>
+        <div class="row">
+          <input id="codeInput" inputmode="numeric" maxlength="9" placeholder="8-digit code" aria-label="8-digit code" disabled>
+          <button id="pairCode" disabled>Pair</button>
+        </div>
+        <button id="closeType" class="quiet">Done</button>
+      </div>
+      <details class="card">
+        <summary>Paste a pairing link</summary>
+        <div class="row">
+          <input id="ticketInput" placeholder="ferry://pair?…" aria-label="Pairing link">
+          <button id="pairTicket">Pair</button>
+        </div>
+      </details>
+    </section>
 
-  <section>
-    <h2>Transfers</h2>
-    <ul id="transfers" class="list"></ul>
-    <p id="notransfers" class="muted">Nothing sent or received yet.</p>
-  </section>
-
-  <section>
-    <h2>Settings</h2>
-    <label><input type="checkbox" id="setClip"> Share the clipboard with connected devices</label>
-    <label><input type="checkbox" id="setLinks"> Open links sent from my phone</label>
-    <label><input type="checkbox" id="setNotif"> Show my phone's notifications here</label>
-    <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
-    <label><input type="checkbox" id="setHotspot"> When the internet drops, ask my phone to turn on its hotspot and join it</label>
-    <div id="unlockBox" hidden>
-      <label><input type="checkbox" id="setUnlock"> Unlock this computer's lock screen with my phone</label>
-      <p id="unlockState" class="muted"></p>
-      <button id="unlockForget" class="quiet" type="button" hidden>Stop unlocking with this phone</button>
-    </div>
-    <p id="controlOff" class="muted" hidden></p>
-    <p class="muted">Received files go to <span id="dlDir"></span></p>
-    <h3>Commands your phone can run</h3>
-    <p class="muted">A phone you allow (under its More) sees these names and can run them as you, from its Remote screen.</p>
-    <ul id="cmdList" class="list"></ul>
-    <div class="row">
-      <input id="cmdName" placeholder="Name, like Lock screen" aria-label="Command name">
-      <input id="cmdLine" placeholder="Command line, like loginctl lock-session" aria-label="Command line">
-      <button id="cmdAdd" class="quiet">Add</button>
-    </div>
-    <label><input type="checkbox" id="setUpdates"> Check for updates automatically</label>
-    <div class="row">
-      <span id="version" class="muted"></span>
-      <button id="checkUpdates" class="quiet">Check for Updates…</button>
-      <button id="getUpdate" hidden>Download</button>
-    </div>
-    <p id="updateResult" class="muted" hidden></p>
-  </section>
+    <section class="page" id="settings" hidden>
+      <h1>Settings</h1>
+      <div class="card rows">
+        <label><input type="checkbox" id="setClip"> <span>Share the clipboard with connected devices</span></label>
+        <label><input type="checkbox" id="setLinks"> <span>Open links sent from my phone</span></label>
+        <label><input type="checkbox" id="setNotif"> <span>Show my phone's notifications here</span></label>
+        <label id="dndRow" hidden><input type="checkbox" id="setDnd"> <span id="dndText"></span></label>
+        <label><input type="checkbox" id="setHotspot"> <span>When the internet drops, ask my phone to turn on its hotspot and join it</span></label>
+      </div>
+      <div id="unlockBox" class="card rows" hidden>
+        <label><input type="checkbox" id="setUnlock"> <span>Unlock this computer's lock screen with my phone</span></label>
+        <p id="unlockState" class="muted"></p>
+        <button id="unlockForget" class="quiet" type="button" hidden>Stop unlocking with this phone</button>
+      </div>
+      <p class="muted lead">Received files go to <span id="dlDir"></span></p>
+      <h2>Updates</h2>
+      <div class="card rows">
+        <label><input type="checkbox" id="setUpdates"> <span>Check for updates automatically</span></label>
+        <div class="row">
+          <span id="version" class="muted grow"></span>
+          <button id="checkUpdates" class="quiet">Check for updates…</button>
+          <button id="getUpdate" hidden>Download</button>
+        </div>
+        <p id="updateResult" class="muted" hidden></p>
+      </div>
+    </section>
+  </main>
 
   <dialog id="prompt">
     <h3 id="promptTitle"></h3>

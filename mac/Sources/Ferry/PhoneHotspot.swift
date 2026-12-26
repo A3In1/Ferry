@@ -68,7 +68,7 @@ final class PhoneHotspot {
         }
         phones.insert(peer)
         if !had {
-            model?.notify("\(name) shared its hotspot", "Choose Use Phone Hotspot under the phone in the Ferry menu when there's no internet here.")
+            model?.notify("\(name) shared its hotspot", "Choose Use Phone Hotspot in Ferry when there's no internet here.")
         }
     }
 
@@ -127,7 +127,7 @@ final class PhoneHotspot {
                     self.joining = false
                     if ok {
                         self.joinedSSID = d.ssid
-                        self.model?.notify("Joined \(name)'s hotspot", "Choose Leave Phone Hotspot in the Ferry menu to go back to your usual Wi-Fi.")
+                        self.model?.notify("Joined \(name)'s hotspot", "Choose Leave Hotspot in Ferry to go back to your usual Wi-Fi.")
                         self.model?.onChange()
                     }
                 }

@@ -20,7 +20,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -226,7 +225,7 @@ fun HotspotSettings(peers: List<FfiPeer>, allowed: Set<String>, saved: String) {
         ListItem(
             headlineContent = { Text(p.name) },
             supportingContent = { Text(if (on) "Can join your hotspot and ask you to turn it on" else "Can't join your hotspot") },
-            trailingContent = { Switch(checked = on, onCheckedChange = null) },
+            trailingContent = { FerrySwitch(on) },
             modifier = Modifier.toggleable(on, role = Role.Switch) { Hotspot.set(ctx, p.id, it) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )

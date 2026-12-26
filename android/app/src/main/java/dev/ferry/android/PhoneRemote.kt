@@ -2,10 +2,13 @@ package dev.ferry.android
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -16,19 +19,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,15 +50,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.ferry.core.ControlLink
@@ -55,11 +77,11 @@ import dev.ferry.core.FfiEdge
 import dev.ferry.core.FfiEvent
 import dev.ferry.core.FfiSavedCommand
 import dev.ferry.core.textKeys
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 /**
  * The phone as a remote for a computer: a touchpad, a keyboard, a slide clicker, media keys and
@@ -130,7 +152,8 @@ class RemoteActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         peer = intent.getStringExtra("peer") ?: return finish()
         connect()
-        setContent { FerryTheme { RemoteScreen() } }
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        setContent { FerryTheme(dark = true) { RemoteScreen() } } // always dark: it's used while looking at another screen
     }
 
     private fun connect() {
@@ -143,7 +166,7 @@ class RemoteActivity : ComponentActivity() {
                         link?.cross(FfiEdge.LEFT, 0.5f)
                     }
                     override fun onEnded(reason: UByte, detail: String) {
-                        status.value = if (reason.toInt() == 3) "Allow this phone on ${Ferry.peerName(peer)}: under the phone's More, or in Ferry's menu on a Mac."
+                        status.value = if (reason.toInt() == 3) "Allow this phone on ${Ferry.peerName(peer)}: in Ferry there, under Mouse and keyboard."
                         else "The remote ended. ${detail.ifEmpty { "" }}".trim()
                         link = null
                     }
@@ -195,11 +218,22 @@ class RemoteActivity : ComponentActivity() {
         var tab by remember { mutableIntStateOf(0) }
         val tabs = listOf("Touchpad", "Slides", "Media", "Commands")
         Scaffold { pad ->
-            Column(Modifier.padding(pad).fillMaxSize()) {
-                Text("${Ferry.peerName(peer)} remote", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(16.dp))
-                if (msg.isNotEmpty()) Text(msg, modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
-                TabRow(selectedTabIndex = tab) {
-                    tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+            Column(Modifier.padding(pad).imePadding().fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = ::finish) { Icon(Icons.back, "Back") }
+                    Text(Ferry.peerName(peer), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
+                    if (msg.isEmpty()) Box(Modifier.size(8.dp).background(FerryGreen, CircleShape).semantics { contentDescription = "Connected" })
+                }
+                if (msg.isNotEmpty()) Text(msg, modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = if (msg == "Connecting…") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(2.dp).selectableGroup()) {
+                    tabs.forEachIndexed { i, t ->
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                                .background(if (tab == i) MaterialTheme.colorScheme.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent)
+                                .selectable(selected = tab == i, role = Role.Tab) { tab = i },
+                            contentAlignment = Alignment.Center,
+                        ) { Text(t, fontSize = 13.sp, maxLines = 1, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Normal) }
+                    }
                 }
                 when (tab) {
                     0 -> Touchpad()
@@ -218,8 +252,8 @@ class RemoteActivity : ComponentActivity() {
         val mac = Ferry.peers.value.any { it.id == peer && it.platform == "macos" }
         Column(Modifier.padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
-                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(32.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .semantics { contentDescription = "Touchpad: drag to move, tap to click, two fingers to scroll, three to swipe" }
                     .pointerInput(Unit) {
                         awaitEachGesture {
@@ -262,9 +296,9 @@ class RemoteActivity : ComponentActivity() {
                     },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { click(PhoneRemote.LEFT_CLICK) }, modifier = Modifier.weight(1f).semantics { contentDescription = "Left click" }) { Text("Left") }
-                OutlinedButton(onClick = { click(PhoneRemote.MIDDLE_CLICK) }, modifier = Modifier.weight(1f).semantics { contentDescription = "Middle click" }) { Text("Middle") }
-                OutlinedButton(onClick = { click(PhoneRemote.RIGHT_CLICK) }, modifier = Modifier.weight(1f).semantics { contentDescription = "Right click" }) { Text("Right") }
+                Key("Left", Modifier.weight(1f).semantics { contentDescription = "Left click" }) { click(PhoneRemote.LEFT_CLICK) }
+                Key("Middle", Modifier.weight(1f).semantics { contentDescription = "Middle click" }) { click(PhoneRemote.MIDDLE_CLICK) }
+                Key("Right", Modifier.weight(1f).semantics { contentDescription = "Right click" }) { click(PhoneRemote.RIGHT_CLICK) }
             }
             OutlinedTextField(
                 value = text,
@@ -276,6 +310,7 @@ class RemoteActivity : ComponentActivity() {
                 },
                 label = { Text("Type on the computer") },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { key(PhoneRemote.ENTER); text = "" }),
                 modifier = Modifier.fillMaxWidth(),
@@ -284,32 +319,54 @@ class RemoteActivity : ComponentActivity() {
         }
     }
 
+    /** A grey button, [main] is the blue one. */
+    @Composable
+    private fun Key(label: String, modifier: Modifier = Modifier, main: Boolean = false, onClick: () -> Unit) = Button(
+        onClick = onClick, modifier = modifier.heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (main) FerryBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (main) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface,
+        ),
+    ) { Text(label, fontSize = if (main) 20.sp else 16.sp) }
+
+    @Composable
+    private fun RoundKey(icon: ImageVector, label: String, big: Boolean = false, onClick: () -> Unit) = FilledIconButton(
+        onClick = onClick, modifier = Modifier.size(if (big) 92.dp else 72.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (big) FerryBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (big) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface,
+        ),
+    ) { Icon(icon, label, Modifier.size(if (big) 36.dp else 28.dp)) }
+
     @Composable
     private fun Slides() {
         Column(Modifier.padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { key(PhoneRemote.RIGHT) }, modifier = Modifier.fillMaxWidth().weight(1f)) { Text("Next slide") }
-            Button(onClick = { key(PhoneRemote.LEFT) }, modifier = Modifier.fillMaxWidth().height(96.dp)) { Text("Previous slide") }
+            Key("Next slide", Modifier.fillMaxWidth().weight(1f), main = true) { key(PhoneRemote.RIGHT) }
+            Key("Previous slide", Modifier.fillMaxWidth().height(96.dp)) { key(PhoneRemote.LEFT) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { key(PhoneRemote.F5) }, modifier = Modifier.weight(1f)) { Text("Start (F5)") }
-                OutlinedButton(onClick = { key(PhoneRemote.ESCAPE) }, modifier = Modifier.weight(1f)) { Text("End (Esc)") }
+                Key("Start (F5)", Modifier.weight(1f)) { key(PhoneRemote.F5) }
+                Key("End (Esc)", Modifier.weight(1f)) { key(PhoneRemote.ESCAPE) }
             }
         }
     }
 
     @Composable
     private fun Media() {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { key(PhoneRemote.PREVIOUS) }, modifier = Modifier.weight(1f)) { Text("Previous") }
-                Button(onClick = { key(PhoneRemote.PLAY_PAUSE) }, modifier = Modifier.weight(1f)) { Text("Play / pause") }
-                OutlinedButton(onClick = { key(PhoneRemote.NEXT) }, modifier = Modifier.weight(1f)) { Text("Next") }
+        Column(
+            Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(36.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundKey(Icons.previous, "Previous") { key(PhoneRemote.PREVIOUS) }
+                RoundKey(Icons.play, "Play or pause", big = true) { key(PhoneRemote.PLAY_PAUSE) }
+                RoundKey(Icons.next, "Next") { key(PhoneRemote.NEXT) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { key(PhoneRemote.VOLUME_DOWN) }, modifier = Modifier.weight(1f)) { Text("Volume down") }
-                OutlinedButton(onClick = { key(PhoneRemote.MUTE) }, modifier = Modifier.weight(1f)) { Text("Mute") }
-                OutlinedButton(onClick = { key(PhoneRemote.VOLUME_UP) }, modifier = Modifier.weight(1f)) { Text("Volume up") }
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                RoundKey(Icons.quieter, "Volume down") { key(PhoneRemote.VOLUME_DOWN) }
+                RoundKey(Icons.mute, "Mute") { key(PhoneRemote.MUTE) }
+                RoundKey(Icons.louder, "Volume up") { key(PhoneRemote.VOLUME_UP) }
             }
-            Text("A Mac takes the volume keys; play, next and previous work on Windows and Linux.", style = MaterialTheme.typography.bodySmall)
+            Text("A Mac takes the volume keys; play, next and previous work on Windows and Linux.", fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
@@ -321,7 +378,7 @@ class RemoteActivity : ComponentActivity() {
         DisposableEffect(Unit) { onDispose { PhoneRemote.lastResult.value = null } }
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (list.isEmpty()) Text(note.ifEmpty { "No commands saved on the computer." })
-            list.forEach { c -> OutlinedButton(onClick = { run(c) }, modifier = Modifier.fillMaxWidth()) { Text(c.name) } }
+            list.forEach { c -> Key(c.name, Modifier.fillMaxWidth()) { run(c) } }
             result?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             TextButton(onClick = {
                 lifecycleScope.launch {

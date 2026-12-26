@@ -28,9 +28,9 @@ The xcframework and `FerryCore.swift` are generated and git-ignored.
 
 ## Updates
 
-[Sparkle 2](https://sparkle-project.org) (2.10.0, pinned in `Package.swift`). The menu starts with
-"Ferry <version>" and **Check for Updates…**; Ferry also checks once a day unless Settings → **Automatically
-Check for Updates** is off. A background check that finds something shows "Update to Ferry x.y…" in the menu and
+[Sparkle 2](https://sparkle-project.org) (2.10.0, pinned in `Package.swift`). Ferry's Settings page has
+"Ferry <version>" and **Check for Updates…**; Ferry also checks once a day unless Settings → **Check for
+updates automatically** is off. A background check that finds something shows "Update to x.y…" there and
 a notification instead of opening a window behind your apps.
 
 - **Version**: `mac/VERSION` is the only place it lives; `bundle-mac.sh` puts it in both `CFBundleShortVersionString`
@@ -82,8 +82,8 @@ notarize and staple the zip before `sign_update`; the EdDSA key and feed stay th
 **Testing an update end to end** (on a Mac or account not running your everyday Ferry, since two copies clash):
 build 0.1.1 with `FERRY_FEED_URL=https://<you>.github.io/test/appcast.xml` (any https host you control) via
 `release-mac.sh`, install that `Ferry.app` in /Applications and open it; release 0.1.2 the same way and publish its
-zip and appcast; then Ferry menu → Check for Updates… should offer 0.1.2, install it and relaunch, and the menu
-header reads "Ferry 0.1.2".
+zip and appcast; then Settings → Check for Updates… should offer 0.1.2, install it and relaunch, and Settings
+reads "Ferry 0.1.2".
 
 ## What it does
 
@@ -95,18 +95,15 @@ header reads "Ferry 0.1.2".
 - **Received files** are marked quarantined (`kLSQuarantineTypeOtherDownload`, agent "Ferry"), so
   Gatekeeper checks them like a browser download. One notification per finished transfer: clicking it or
   **Show in Finder** reveals the files. Permission is requested at first launch.
-- **Transfers in the menu**: incoming shows the current file, overall % and MB/s, live while the menu is
-  open. Outgoing shows "Sending …" then the size and MB/s, or an error. The last five lines are kept.
-- **Menu layout**: status first (per phone: a section header with its name, "Connected over USB / Bluetooth /
-  Wi-Fi", battery, a call with **Hang Up**, now playing with **Previous Track / Pause / Next Track**), then
-  **Recent Transfers**. Then the phone's actions (**Messages** ⌘2, **Browse Files** ⌘3,
-  **Send Files…** ⌘O, **Send Clipboard**, **Share Wi-Fi…**, **Share Cursor**, **Ring Phone / Stop Ringing**,
-  **Do Not Disturb**); with several phones, one submenu per phone. Then **Pair Your Phone…** (⌘N; **Pair
-  Another Phone…** once one is paired) and **Pair over USB…**, **Settings** (Sync Clipboard, Use Bluetooth,
-  Cursor Crosses At, Require Mac Password for Share Cursor, Set Up Focus Sync…, Open at Login, Automatically Check for Updates, Forget <phone>…), **About Ferry** and **Quit Ferry**.
+- **Window and panel** (`MainWindow.swift`): click the menu-bar icon for a panel with the main actions; Open Ferry shows
+  the window, with a page per feature and a search. Right-click the icon for Quit. Where this file says "menu", look there.
+- **Transfers**: incoming shows the current file, overall % and MB/s, live. Outgoing shows "Sending …" then the size and MB/s, or an error. The last five lines are kept.
+- **Pages**: Home (status, battery, calls with **Hang Up**, now playing, quick actions, Recent), Messages, Calls and Files
+  (each opens its window), Camera and Sound, Mouse and Keyboard, Share Nearby, Devices (**Add a Device…** ⌘N, **Pair over USB…**,
+  **Forget…**) and Settings. With several devices, a picker in the sidebar chooses which one they're about.
   "Wi-Fi" is inferred from the phone having sent something in the last 10 minutes; the core has no live
-  connection state. Stopping Ferry on the phone tells the Mac, which shows "Not connected" at once. With no phone paired, the top of the menu says so and explains what pairing gives you.
-- **Pair Your Phone…** shows a QR, the steps on the phone, and under "Can't scan the code?" a **Copy Pairing
+  connection state. Stopping Ferry on the phone tells the Mac, which shows "Not connected" at once. With no phone paired, Home says so and explains what pairing gives you.
+- **Add a Device…** shows a QR, the steps on the phone, and under "Can't scan the code?" a **Copy Pairing
   Link** button for the `ferry://pair?...` ticket. When the other side connects, an alert shows the 6-digit
   code: Match / Doesn't Match. Match closes the Pair window and posts "Paired with <phone>".
 - **Pair over USB…** pushes a ticket to the plugged-in phone over adb. The phone shows the code and
@@ -183,7 +180,7 @@ Contract: `docs/screen-protocol.md` (FSP1 over a QUIC stream from `FerryNode.ope
 and the cursor math are in FerryLogic (`Fsp.swift`, `Cursor.swift`, tested); the stream is
 `Sources/Ferry/Screen.swift` and crossing is `Sources/Ferry/Crossing.swift`.
 
-- **Share Cursor** (menu toggle, off by default) and Settings → **Cursor Crosses At** →
+- **Share Cursor** (off by default) and **Cursor crosses at**, both under Mouse and Keyboard →
   Left / Right (default Right). Push the pointer past that edge of the screen it's on (and no other
   display is beyond it). Ferry then opens a control stream (`START`). It hides and freezes the Mac cursor and drives the phone's
   overlay cursor with the mouse deltas (`CURSOR` move/down/up). Wheel → `SCROLL` at the cursor, typing →
@@ -269,7 +266,7 @@ A path or name with `.` / `..` or a `/` inside a name is refused, never sent.
 ## Test it
 
 **With the CLI** (`cargo build --release -p ferry-cli`, then `F=target/release/ferry`):
-1. `open mac/build/Ferry.app` → menu → **Pair Your Phone…** → Can't scan the code? → **Copy Pairing Link**.
+1. `open mac/build/Ferry.app` → **Add a Device…** → Can't scan the code? → **Copy Pairing Link**.
 2. `$F --data-dir /tmp/ferryB --name PhoneB pair '<ticket>'`, and confirm the code in both places.
 3. Receive: `$F --data-dir /tmp/ferryB send "<Mac name>" some-file`. Open the menu to watch % and MB/s.
    A notification appears when it's done (Allow Downloads access on the first run). Then check
@@ -277,7 +274,7 @@ A path or name with `.` / `..` or a `/` inside a name is refused, never sent.
 4. Send: run `$F --data-dir /tmp/ferryB listen --dir /tmp/recvB`, then drop a file on the menu-bar icon,
    or right-click it in Finder → Services → **Send with Ferry**. If the Services entry is missing, run
    `/System/Library/CoreServices/pbs -update` or log out and back in.
-5. Menu → **Open at Login**: the check mark follows System Settings → General → Login Items.
+5. Settings → **Open at login**: the check mark follows System Settings → General → Login Items.
 
 **Phase 2 with the CLI as a fake phone** (`E='$F --data-dir /tmp/ferryB --name PhoneB event "<Mac name>"'`):
 - Clipboard in: `$E clip hello`, then `pbpaste` prints `hello`.
@@ -445,5 +442,5 @@ each Mac, so a web page or another app can't change the phone's Do Not Disturb; 
 Set Up Focus Sync… in the menu copies both links. In Shortcuts → Automation, add a Focus automation for Do Not
 Disturb: when turning on, Open URL with the "on" link; when turning off, the "off" link (turn off "Ask Before
 Running"). The phone needs Do Not Disturb turned on in Ferry.
-Menu → Settings → **Set Up Focus Sync…** shows these steps. A change that already matches a phone is not
+Settings → Focus sync → **Set Up…** shows these steps. A change that already matches a phone is not
 sent to it, so the phone → Mac "Ferry Focus On/Off" Shortcuts can't loop.

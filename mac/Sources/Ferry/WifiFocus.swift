@@ -80,7 +80,7 @@ extension AppModel {
                 logger.notice("ignored a focus link without this Mac's key")
                 showAlert("Focus Sync needs its new links",
                           "A link asked Ferry to change your phone's Do Not Disturb, but it isn't one of this Mac's Focus Sync links, "
-                              + "so nothing changed. If you set up Focus Sync in Shortcuts before, choose Set Up Focus Sync… in Ferry's menu "
+                              + "so nothing changed. If you set up Focus Sync in Shortcuts before, choose Set Up under Focus sync in Ferry's settings "
                               + "and put the new links in your two automations.")
             }
             return logger.info("ignored URL \(url, privacy: .private)")

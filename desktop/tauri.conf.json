@@ -12,9 +12,9 @@
       {
         "label": "main",
         "title": "Ferry",
-        "width": 460,
-        "height": 640,
-        "minWidth": 380,
+        "width": 1040,
+        "height": 720,
+        "minWidth": 480,
         "minHeight": 480
       }
     ],

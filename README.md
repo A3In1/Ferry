@@ -371,7 +371,7 @@ They use the existing events, so the Android app needs no change.
 | Find my phone: **Ring** under More, stopped from the window or the phone | ✅; ⏳ with a phone |
 | Battery in the device row; what the phone plays, with previous, play/pause and next | ✅ `phone.rs` tests; ⏳ with a phone |
 | Phone files: **Files** under More lists the phone's shared storage (Files must be on for this computer in Ferry on the phone), downloads picked files and folders, uploads to Download/Ferry; paths with `.` or `..` are refused here as on the Mac | ✅ `phone.rs` tests; ⏳ with a phone |
-| Do Not Disturb: the phone's switch under More; *Settings → Do Not Disturb follows my phone* (off by default) syncs both ways without echoes, through GNOME's banner switch, KDE Plasma's notification inhibition, or a Windows 11 Focus session | ✅ `dnd.rs` tests; ⏳ on GNOME, Plasma and Windows 11 |
+| Do Not Disturb: the button on the phone's Home page; *Settings → Do Not Disturb follows my phone* (off by default) syncs both ways without echoes, through GNOME's banner switch, KDE Plasma's notification inhibition, or a Windows 11 Focus session | ✅ `dnd.rs` tests; ⏳ on GNOME, Plasma and Windows 11 |
 ## Phone sound on a computer (`media.audio/1`)
 
 What an Android phone plays (music, video, games; never calls), heard on a paired computer. The
@@ -408,7 +408,7 @@ Received names are cleaned, never replace a file, and get the download mark (`fe
 |---|---|
 | Core: window, mDNS `r=1`, app offers, share page, link sharing, caps (2 offers waiting, 16 page connections, 1000 files, free space) | ✅ `core/src/drop.rs` tests, `cli/tests/share_nearby.rs` |
 | Windows and Linux: **Share with anyone nearby** (receive with QR code, share by link, send to someone nearby) | ✅ builds; ⏳ on devices |
-| Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** in the menu | ✅ builds; ⏳ on devices |
+| Mac: **Receive from Anyone for 10 Minutes** and **Send to Someone Nearby** under Share Nearby | ✅ builds; ⏳ on devices |
 | Android: **Share with anyone nearby** on the main screen, sending only (a paired computer sends to the phone directly) | ✅ with a Mac |
 | Not here: iPhone and iPad (they can use the share page in Safari) | |
 ## The phone as a remote
@@ -478,7 +478,7 @@ auth sufficient pam_ferry.so
 Every desktop app has **Check for Updates…**, and all of them read the newest *published* GitHub release
 (drafts and prereleases never count):
 
-- **Mac**: at the top of the Ferry menu (the menu-bar icon; Ferry is a menu-bar app, so it has no app-name menu),
+- **Mac**: in Ferry's Settings page (click the menu-bar icon, then Settings; Ferry is a menu-bar app, so it has no app-name menu),
   with Sparkle checking once a day too. Release builds read `appcast.xml` from the newest release; see
   `mac/README.md` → Updates for the signing key and the `FERRY_SPARKLE_ED_KEY` secret.
 - **Windows and Linux**: in the tray menu and under Settings in the window (`desktop/src/updates.rs`). It asks

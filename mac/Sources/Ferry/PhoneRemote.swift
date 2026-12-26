@@ -39,7 +39,7 @@ extension AppModel {
         Task {
             let allowed = commandPeers.contains(peer)
             let names = allowed ? await ferryShortcuts() : []
-            let note = !allowed ? "Allow this phone as a remote in Ferry's menu on the Mac."
+            let note = !allowed ? "Allow this phone as a remote in Ferry on the Mac, under Mouse and Keyboard."
                 : names.isEmpty ? "Put Shortcuts in a folder named “Ferry” in the Shortcuts app on the Mac." : ""
             broadcast(.commandList(commands: names.map { FfiSavedCommand(id: $0, name: $0) }, note: note), to: [peer])
         }

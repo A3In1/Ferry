@@ -6,8 +6,7 @@ import org.junit.Test
 class GrantSwitchesTest {
     @Test
     fun everyGrantHasOneSwitch() {
-        // Files has its own section
-        assertEquals(Grant.entries.sorted(), (BASICS + MESSAGES_AND_CALLS + USE_FROM_COMPUTER + Grant.FILES).sorted())
+        assertEquals(Grant.entries.sorted(), (TO_COMPUTER + BOTH_WAYS + COMPUTER_USES).sorted())
     }
 
     @Test
