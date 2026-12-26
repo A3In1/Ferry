@@ -52,6 +52,8 @@ const MAX_OFFER: usize = 256 << 10;
 const MAX_PENDING: usize = 2;
 /// How long an offer waits for the person.
 pub const ASK_TIMEOUT: Duration = Duration::from_mins(2);
+/// A sender that goes quiet for this long in the middle of a file has gone.
+const STALL: Duration = Duration::from_mins(2);
 /// Browser connections served at once.
 const MAX_HTTP: usize = 16;
 /// A request's head.
@@ -207,6 +209,8 @@ pub(crate) struct DropState {
     events: Option<DropEventFn>,
     pending: usize,
     offers: HashMap<String, BrowserOffer>,
+    /// Changes when the person turns receiving off: transfers under way end too.
+    off: tokio::sync::watch::Sender<u64>,
 }
 
 impl DropState {
@@ -280,7 +284,7 @@ pub(crate) async fn open(node: &Arc<Node>, state: &SharedDrop) -> Result<()> {
     let closer = tokio::spawn(async move {
         tokio::time::sleep_until(until.into()).await;
         if let Some(n) = weak.upgrade() {
-            n.close_drop();
+            close(&n.drop, false);
         }
     });
     let mut s = state.lock().unwrap();
@@ -291,9 +295,13 @@ pub(crate) async fn open(node: &Arc<Node>, state: &SharedDrop) -> Result<()> {
     Ok(())
 }
 
-/// Closes the window: the page stops, offers in progress end, shared links stop working.
-pub(crate) fn close(state: &SharedDrop) -> bool {
+/// Closes the window: the page stops, waiting offers end, shared links stop working. `now` (the
+/// person turned it off) also ends transfers under way; when only the time is up, those finish.
+pub(crate) fn close(state: &SharedDrop, now: bool) -> bool {
     let mut s = state.lock().unwrap();
+    if now {
+        s.off.send_modify(|n| *n += 1);
+    }
     let was = s.until.take().is_some();
     if let Some(h) = s.server.take() {
         h.abort();
@@ -343,6 +351,14 @@ fn data_encoding_key() -> String {
     hex::encode(rand::random::<[u8; 16]>())
 }
 
+/// One of the few pending slots; given back also when the wait is cut short.
+struct Pending(SharedDrop);
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().pending -= 1;
+    }
+}
+
 /// Asks the person, holding one of the few pending slots. `None` = no slot (too many waiting).
 async fn ask(state: &SharedDrop, offer: DropOffer) -> Option<bool> {
     let asker = {
@@ -353,21 +369,29 @@ async fn ask(state: &SharedDrop, offer: DropOffer) -> Option<bool> {
         s.pending += 1;
         s.ask.clone()
     };
+    let _slot = Pending(state.clone());
     let yes = match asker {
         Some(a) => tokio::time::timeout(ASK_TIMEOUT, a(offer))
             .await
             .unwrap_or(false),
         None => false,
     };
-    let mut s = state.lock().unwrap();
-    s.pending -= 1;
-    Some(yes && s.is_open())
+    let open = state.lock().unwrap().is_open();
+    Some(yes && open)
 }
 
 /// Whether `total` more bytes fit with room to spare.
 fn fits(dir: &Path, total: u64) -> bool {
     crate::file::manifest::free_space(dir)
         .is_none_or(|free| free >= total.saturating_add(FREE_MARGIN))
+}
+
+/// A partial file, deleted when dropped: also when the transfer is cut in the middle.
+struct Partial(PathBuf);
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0); // already moved into place when it worked
+    }
 }
 
 /// Writes exactly `size` bytes from `r` into a partial file in `dir`, then places it.
@@ -377,31 +401,26 @@ async fn receive_file<R: AsyncRead + Unpin>(
     dir: &Path,
     file: &DropFile,
 ) -> Result<PathBuf> {
-    let part = dir.join(format!(
+    let part = Partial(dir.join(format!(
         ".ferry-drop-{}.partial",
         hex::encode(rand::random::<[u8; 8]>())
-    ));
-    let result = async {
-        tokio::fs::create_dir_all(dir).await?;
-        let mut out = tokio::fs::File::create_new(&part).await?;
-        let mut left = file.size;
-        let mut buf = vec![0u8; 256 << 10];
-        while left > 0 {
-            let want = buf.len().min(left as usize);
-            let n = r.read(&mut buf[..want]).await?;
-            ensure!(n > 0, "the sender stopped before the end of {}", file.name);
-            out.write_all(&buf[..n]).await?;
-            left -= n as u64;
-        }
-        out.flush().await?;
-        drop(out);
-        node.files().place_unpaired(&part, &file.name, ORIGIN)
+    )));
+    tokio::fs::create_dir_all(dir).await?;
+    let mut out = tokio::fs::File::create_new(&part.0).await?;
+    let mut left = file.size;
+    let mut buf = vec![0u8; 256 << 10];
+    while left > 0 {
+        let want = buf.len().min(left.min(usize::MAX as u64) as usize);
+        let n = tokio::time::timeout(STALL, r.read(&mut buf[..want]))
+            .await
+            .with_context(|| format!("the sender stopped in the middle of {}", file.name))??;
+        ensure!(n > 0, "the sender stopped before the end of {}", file.name);
+        out.write_all(&buf[..n]).await?;
+        left -= n as u64;
     }
-    .await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&part).await;
-    }
-    result
+    out.flush().await?;
+    drop(out);
+    node.files().place_unpaired(&part.0, &file.name, ORIGIN)
 }
 
 // --- app to app (ALPN_DROP) ---
@@ -423,8 +442,23 @@ async fn write_json<T: Serialize, W: AsyncWrite + Unpin>(w: &mut W, v: &T) -> Re
     Ok(())
 }
 
-/// Receiver: one connection from an unpaired Ferry app.
+/// Receiver: one connection from an unpaired Ferry app, until it's done or receiving is turned off.
 pub(crate) async fn handle_app(
+    node: &Node,
+    state: &SharedDrop,
+    conn: iroh::endpoint::Connection,
+) -> Result<()> {
+    let mut off = state.lock().unwrap().off.subscribe();
+    tokio::select! {
+        r = receive_app(node, state, conn.clone()) => r,
+        _ = off.changed() => {
+            conn.close(0u32.into(), b"receiving was turned off");
+            Ok(())
+        }
+    }
+}
+
+async fn receive_app(
     node: &Node,
     state: &SharedDrop,
     conn: iroh::endpoint::Connection,
@@ -707,10 +741,14 @@ async fn serve(listener: TcpListener, node: Weak<Node>, state: SharedDrop) {
             continue;
         };
         let (node, state) = (node.clone(), state.clone());
+        let mut off = state.lock().unwrap().off.subscribe();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(e) = handle_http(sock, &node, &state).await {
-                debug!(%from, "share page: {e:#}");
+            tokio::select! {
+                r = handle_http(sock, &node, &state) => if let Err(e) = r {
+                    debug!(%from, "share page: {e:#}");
+                },
+                _ = off.changed() => {} // turned off: the connection drops
             }
         });
     }
@@ -818,12 +856,11 @@ async fn handle_http(mut s: TcpStream, node: &Weak<Node>, state: &SharedDrop) ->
             }
             let mut body = rest;
             body.truncate(len);
-            while body.len() < len {
-                let mut tmp = vec![0u8; len - body.len()];
-                let n = s.read(&mut tmp).await?;
-                ensure!(n > 0, "closed");
-                body.extend_from_slice(&tmp[..n]);
-            }
+            let have = body.len();
+            body.resize(len, 0);
+            tokio::time::timeout(Duration::from_secs(15), s.read_exact(&mut body[have..]))
+                .await
+                .context("slow offer")??;
             let offer = match serde_json::from_slice::<WireOffer>(&body)
                 .map_err(anyhow::Error::from)
                 .and_then(|w| check_offer(w, Via::Browser))

@@ -268,3 +268,80 @@ async fn a_browser_sends_and_downloads() {
         }
     );
 }
+
+/// Turning receiving off ends what is under way: a prompt still open, an app's transfer and a
+/// browser's upload, with nothing half-written left behind and the places free for the next one.
+#[tokio::test]
+async fn turning_it_off_ends_transfers_under_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let laptop = Node::start(common::config(dir.path(), "laptop"))
+        .await
+        .unwrap();
+    let person = Arc::new(Person::default());
+    listen(&laptop, &person);
+    *person.yes.lock().unwrap() = true;
+    let downloads = laptop.files().dest_dir().to_path_buf();
+    let partials = || {
+        std::fs::read_dir(&downloads).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".partial"))
+                .count()
+        })
+    };
+    // more than once: a slot lost each time would block the third
+    for _ in 0..3 {
+        let w = laptop.open_drop().await.unwrap();
+        let body = br#"{"from":"Ana","files":[{"name":"a.bin","size":1000000}]}"#;
+        let (status, answer) = http(
+            w.port,
+            &[
+                format!(
+                    "POST /api/offer?k={} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+                    w.key,
+                    body.len()
+                )
+                .as_bytes(),
+                body,
+            ]
+            .concat(),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let id = serde_json::from_slice::<serde_json::Value>(&answer).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut s = TcpStream::connect(("127.0.0.1", w.port)).await.unwrap();
+        s.write_all(
+            format!(
+                "PUT /api/upload?k={}&o={id}&i=0 HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\nstart",
+                w.key
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        for _ in 0..200 {
+            if partials() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(partials(), 1, "the upload is under way");
+        laptop.close_drop();
+        let mut rest = vec![];
+        let end = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut rest)).await;
+        assert!(
+            end.is_ok(),
+            "the connection ends when receiving is turned off"
+        );
+        for _ in 0..200 {
+            if partials() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(partials(), 0, "nothing half-written stays");
+        assert!(!downloads.join("a.bin").exists());
+    }
+}
