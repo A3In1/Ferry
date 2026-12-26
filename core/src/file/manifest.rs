@@ -377,6 +377,7 @@ impl Receiver {
         };
         (self.events)(FileEvent::Offered {
             transfer_id: id,
+            peer: peer.clone(),
             names: m.entries.iter().map(shown).collect(),
             total_bytes: total,
         });

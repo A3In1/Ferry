@@ -38,9 +38,10 @@ use crate::sanitize;
 /// Progress and results, for CLI output and app UI.
 #[derive(Debug, Clone)]
 pub enum FileEvent {
-    /// Receiver: a peer offered files.
+    /// Receiver: `peer` offered files.
     Offered {
         transfer_id: [u8; 16],
+        peer: String,
         names: Vec<String>,
         total_bytes: u64,
     },
@@ -354,6 +355,7 @@ impl Receiver {
     /// Handle a CH_FILE bi stream (prefix already consumed by the node).
     pub async fn handle_control(
         self: Arc<Self>,
+        peer: String,
         mut send: SendStream,
         mut recv: RecvStream,
     ) -> Result<()> {
@@ -370,6 +372,7 @@ impl Receiver {
         }
         (self.events)(FileEvent::Offered {
             transfer_id: id,
+            peer,
             names: offer.items.iter().map(shown_name).collect(),
             total_bytes: offer
                 .items

@@ -314,7 +314,7 @@ final class AppModel {
 
     func handle(_ e: FfiFileEvent) {
         switch e {
-        case let .offered(tid, names, total):
+        case let .offered(tid, names, total, _):
             totals[tid] = total
             put(tid, "Receiving \(names.first ?? "files")\(names.count > 1 ? " and \(names.count - 1) more" : "")", progress: 0)
         case let .sending(tid, _, total):

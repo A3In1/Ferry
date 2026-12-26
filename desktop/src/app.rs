@@ -58,8 +58,8 @@ pub struct App {
     /// Desktop notifications showing a phone's notification, by (phone, key): the id to close
     /// it with when the phone removes it (Linux).
     shown: Mutex<HashMap<(String, String), u32>>,
-    /// Phones whose sound plays here.
-    sounds: tokio::sync::Mutex<HashMap<String, ferry_core::audio::AudioSession>>,
+    /// Phones whose sound plays here, with the window that plays it.
+    sounds: tokio::sync::Mutex<HashMap<String, (String, ferry_core::audio::AudioSession)>>,
     /// The OS key store, decided once at start (None: the core's own files, and no hotspot
     /// passwords are kept).
     keys: OnceLock<Option<Arc<dyn ferry_core::keystore::KeyStore>>>,
@@ -70,12 +70,15 @@ pub struct App {
     hotspot_peer: Mutex<Option<String>>,
     hotspot_busy: Arc<std::sync::atomic::AtomicBool>,
     started: std::time::Instant,
-    /// Photos and scans asked of a phone and not here yet: (file name, request id, asked at).
-    captures: Mutex<Vec<(String, String, std::time::Instant)>>,
+    /// Photos and scans asked of a phone and not here yet.
+    captures: Mutex<Vec<logic::Capture>>,
+    /// Who each transfer now arriving comes from.
+    senders: Mutex<HashMap<[u8; 16], String>>,
     /// Unlocking with the phone (spec 12): the enrolled phone, its rules, and the lock screen
     /// waiting for the phone's answer to a challenge.
     unlock_phone: Mutex<Option<crate::unlock::Enrolled>>,
     unlock_gate: Mutex<Option<ferry_core::unlock::Gate>>,
+    unlock_clock: crate::unlock::Clock,
     #[allow(clippy::type_complexity)]
     unlock_wait: Mutex<Option<(Vec<u8>, oneshot::Sender<(bool, Vec<u8>, String)>)>>,
 }
@@ -281,8 +284,25 @@ impl App {
     }
 
     fn file_event(&self, e: FileEvent) {
-        if let FileEvent::Saved { path, .. } = &e {
-            self.capture_arrived(path);
+        match &e {
+            FileEvent::Offered {
+                transfer_id, peer, ..
+            } => {
+                let mut senders = self.senders.lock().unwrap();
+                if senders.len() > 200 {
+                    senders.clear(); // only photos asked for are looked up, minutes later at most
+                }
+                senders.insert(*transfer_id, peer.clone());
+            }
+            FileEvent::Saved {
+                transfer_id, path, ..
+            } => {
+                let from = self.senders.lock().unwrap().get(transfer_id).cloned();
+                if let Some(from) = from {
+                    self.capture_arrived(&from, path);
+                }
+            }
+            _ => {}
         }
         if self.transfers.lock().unwrap().apply(&e) {
             let _ = self
@@ -292,20 +312,11 @@ impl App {
     }
 
     /// Photos and scans: a received file that is a photo or scan asked for opens in its app.
-    fn capture_arrived(&self, path: &std::path::Path) {
+    fn capture_arrived(&self, from: &str, path: &std::path::Path) {
         let Some(saved) = path.file_name().and_then(|n| n.to_str()) else {
             return;
         };
-        let wait = Duration::from_secs(ferry_core::photos::CAPTURE_WAIT_S);
-        let found = {
-            let mut c = self.captures.lock().unwrap();
-            c.retain(|(_, _, at)| at.elapsed() < wait);
-            let i = c
-                .iter()
-                .position(|(name, _, _)| ferry_core::photos::is_capture(saved, name));
-            i.map(|i| c.remove(i))
-        };
-        if found.is_none() {
+        if !logic::take_capture(&mut self.captures.lock().unwrap(), from, saved) {
             return;
         }
         self.notify(saved, "It's in your downloads folder. Ferry opened it.");
@@ -365,7 +376,7 @@ impl App {
                 let asked = {
                     let mut c = self.captures.lock().unwrap();
                     let before = c.len();
-                    c.retain(|(_, id, _)| *id != r.id);
+                    c.retain(|c| c.id != r.id || c.peer != peer);
                     before != c.len()
                 };
                 if asked {
@@ -484,7 +495,8 @@ impl App {
                 );
             }
             other => {
-                tracing::debug!(peer = %&peer[..peer.len().min(10)], "event not shown here: {other:?}")
+                // the kind only: texts, codes and the clipboard are never logged
+                tracing::debug!(peer = %&peer[..peer.len().min(10)], "event not shown here: {}", logic::kind_name(&other))
             }
         }
     }
@@ -829,7 +841,9 @@ impl App {
                     "Doesn't match",
                 )
                 .await;
-            if yes {
+            // it may have been forgotten while the question was open
+            let paired = (app.node()).is_ok_and(|n| n.peers().iter().any(|p| p.id == peer));
+            if yes && paired {
                 app.set_unlock_phone(Some(crate::unlock::Enrolled { phone: peer, key }));
                 app.notify(
                     &format!("{phone} can unlock this computer"),
@@ -867,7 +881,7 @@ impl App {
         let phone = (self.unlock_phone.lock().unwrap().as_ref())
             .map(|e| e.phone.clone())
             .ok_or_else(|| Refusal::NotEnrolled.text())?;
-        let now = || self.started.elapsed().as_millis() as u64;
+        let now = || self.unlock_clock.ms();
         let wall = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
@@ -1109,6 +1123,16 @@ async fn pair_ticket(app: State<'_, Arc<App>>, ticket: String) -> CmdResult<Stri
 fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
     app.node()?.forget_peer(&id).map_err(err)?;
     app.phones.lock().unwrap().clear(&id);
+    // paired again later, it starts with nothing allowed
+    let mut s = app.settings();
+    if s.forget(&id) {
+        app.serving.stop_all();
+    }
+    *app.settings.lock().unwrap() = s.clone();
+    app.captures.lock().unwrap().retain(|c| c.peer != id);
+    if (app.unlock_phone.lock().unwrap().as_ref()).is_some_and(|e| e.phone == id) {
+        app.set_unlock_phone(None);
+    }
     if app.hotspots.lock().unwrap().remove(&id).is_some()
         && let Some(store) = app.keys.get().cloned().flatten()
     {
@@ -1120,7 +1144,7 @@ fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
             let _ = crate::hotspot::save(store.as_ref(), &id, &none);
         });
     }
-    Ok(())
+    s.save(&app.settings_path()).map_err(err)
 }
 
 #[tauri::command]
@@ -2166,12 +2190,14 @@ async fn camera_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
 #[tauri::command]
 async fn sound_start(
     app: State<'_, Arc<App>>,
+    window: tauri::WebviewWindow,
     peer: String,
     audio: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
     ended: tauri::ipc::Channel<String>,
 ) -> CmdResult<()> {
     let node = app.node()?;
-    if let Some(old) = app.sounds.lock().await.remove(&peer) {
+    let old = app.sounds.lock().await.remove(&peer);
+    if let Some((_, old)) = old {
         old.stop().await;
     }
     let session = node
@@ -2187,17 +2213,38 @@ async fn sound_start(
         )
         .await
         .map_err(|e| format!("{e:#}"))?;
-    if let Some(old) = app.sounds.lock().await.insert(peer, session) {
+    let label = window.label().to_string();
+    let old = (app.sounds.lock().await).insert(peer, (label.clone(), session));
+    if let Some((_, old)) = old {
         old.stop().await;
     }
+    // closed while the phone was asking: nobody would hear it
+    if app.handle.get_webview_window(&label).is_none() {
+        stop_sounds(&app, &label).await;
+    }
     Ok(())
+}
+
+/// Stops the sound a closed window was playing, so the phone doesn't go on capturing it.
+async fn stop_sounds(app: &App, window: &str) {
+    let closed: Vec<_> = {
+        let mut all = app.sounds.lock().await;
+        let peers: Vec<String> = (all.iter())
+            .filter(|(_, (w, _))| w == window)
+            .map(|(p, _)| p.clone())
+            .collect();
+        peers.iter().filter_map(|p| all.remove(p)).collect()
+    };
+    for (_, s) in closed {
+        s.stop().await;
+    }
 }
 
 /// Stops the phone's sound here (the phone stops capturing).
 #[tauri::command]
 async fn sound_stop(app: State<'_, Arc<App>>, peer: String) -> CmdResult<()> {
     let s = app.sounds.lock().await.remove(&peer);
-    if let Some(s) = s {
+    if let Some((_, s)) = s {
         s.stop().await;
     }
     Ok(())
@@ -2490,7 +2537,12 @@ async fn capture(
     node.send_event(&peer, &ev)
         .await
         .map_err(|e| format!("The phone didn't get the request. {e}"))?;
-    (app.captures.lock().unwrap()).push((name, id, std::time::Instant::now()));
+    (app.captures.lock().unwrap()).push(logic::Capture {
+        peer,
+        name,
+        id,
+        at: std::time::Instant::now(),
+    });
     Ok(if scan {
         format!("Scan the document on {phone}. It opens here when it arrives.")
     } else {
@@ -2817,8 +2869,10 @@ pub fn run() {
                 hotspot_busy: Arc::default(),
                 started: std::time::Instant::now(),
                 captures: Mutex::default(),
+                senders: Mutex::default(),
                 unlock_phone: Mutex::default(),
                 unlock_gate: Mutex::default(),
+                unlock_clock: crate::unlock::Clock::default(),
                 unlock_wait: Mutex::default(),
             });
             t.manage(app.clone());
@@ -2874,8 +2928,10 @@ pub fn run() {
             if w.label().starts_with("remote-") {
                 if let tauri::WindowEvent::Destroyed = e {
                     let app = w.state::<Arc<App>>().inner().clone();
-                    let prefix = w.label().trim_start_matches("remote-").to_string();
+                    let label = w.label().to_string();
+                    let prefix = label.trim_start_matches("remote-").to_string();
                     tauri::async_runtime::spawn(async move {
+                        stop_sounds(&app, &label).await;
                         let peers: Vec<String> = (app.remotes.lock().await.keys())
                             .filter(|p| p.starts_with(&prefix))
                             .cloned()

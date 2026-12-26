@@ -11,7 +11,7 @@ extension AppModel {
         f.dateFormat = "HH.mm.ss"
         let name = captureName(scan: scan, phone: peer.name, time: f.string(from: Date()))
         let id = UUID().uuidString
-        pendingCaptures.append(PendingCapture(name: name, id: id, at: Date()))
+        pendingCaptures.append(PendingCapture(peer: peer.id, name: name, id: id, at: Date()))
         broadcast(.captureRequest(scan: scan, id: id, name: name), to: [peer.id],
                   failure: "Ferry couldn't ask \(peer.name) for a \(scan ? "scan" : "photo").")
         notify(scan ? "Scan the document on \(peer.name)" : "Take the photo on \(peer.name)",
@@ -24,10 +24,10 @@ extension AppModel {
         notify("No photo from the phone", detail.isEmpty ? "The phone didn't send it." : String(detail.prefix(200)))
     }
 
-    /// A received file: if it is a photo or scan asked for here, put it on the clipboard.
-    func captureSaved(_ url: URL) {
+    /// A received file: if it is the photo or scan asked of the phone it came from, put it on the clipboard.
+    func captureSaved(_ url: URL, from peer: String?) {
         pendingCaptures.removeAll { Date().timeIntervalSince($0.at) > 1800 } // CAPTURE_WAIT_S in the core
-        guard let i = pendingCaptures.firstIndex(where: { isCapture(saved: url.lastPathComponent, expected: $0.name) }) else { return }
+        guard let i = pendingCaptures.firstIndex(where: { $0.peer == peer && isCapture(saved: url.lastPathComponent, expected: $0.name) }) else { return }
         pendingCaptures.remove(at: i)
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -42,6 +42,7 @@ extension AppModel {
 }
 
 struct PendingCapture {
+    let peer: String
     let name: String
     let id: String
     let at: Date

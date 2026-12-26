@@ -22,6 +22,7 @@ import SwiftUI
     /// Set for transfers the core doesn't run (USB downloads); else Cancel goes to the core.
     @ObservationIgnored var onCancel: (() -> Void)?
     @ObservationIgnored var lastEvent = Date.now // a dropped connection sends no more events (see dropStalled)
+    @ObservationIgnored var from: String? // incoming: the device it comes from
     @ObservationIgnored var saved: [URL] = []
     @ObservationIgnored var failed = 0
     @ObservationIgnored private var lastPublish = Date.distantPast

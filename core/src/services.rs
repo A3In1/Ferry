@@ -126,7 +126,7 @@ impl Service for FileService {
     ) -> BoxFuture {
         Box::pin(async move {
             let r = if version == CHANNEL_VERSION {
-                self.0.clone().handle_control(send, recv).await
+                self.0.clone().handle_control(peer, send, recv).await
             } else {
                 self.0.clone().handle_manifest(peer, send, recv).await
             };

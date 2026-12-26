@@ -2170,10 +2170,12 @@ pub fn unlock_code(public_key: Vec<u8>) -> String {
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiFileEvent {
+    /// `peer` offered files.
     Offered {
         transfer_id: String,
         names: Vec<String>,
         total_bytes: u64,
+        peer: String,
     },
     Progress {
         transfer_id: String,
@@ -2206,12 +2208,14 @@ impl From<FileEvent> for FfiFileEvent {
         match e {
             FileEvent::Offered {
                 transfer_id,
+                peer,
                 names,
                 total_bytes,
             } => Self::Offered {
                 transfer_id: hex::encode(transfer_id),
                 names,
                 total_bytes,
+                peer,
             },
             FileEvent::Progress {
                 transfer_id,

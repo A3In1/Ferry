@@ -247,6 +247,46 @@ impl Settings {
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(tmp, path)
     }
+
+    /// Drops everything allowed or chosen for `peer`: forgotten and paired again, it starts with
+    /// nothing allowed. True if it could use the mouse and keyboard here.
+    pub fn forget(&mut self, peer: &str) -> bool {
+        let controlled = self.remote_input.iter().any(|p| p == peer);
+        self.remote_input.retain(|p| p != peer);
+        self.command_peers.retain(|p| p != peer);
+        self.direct_always.retain(|p| p != peer);
+        self.phone_link.remove(peer);
+        self.layout.remove(peer);
+        controlled
+    }
+}
+
+/// A photo or scan asked of a phone and not here yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capture {
+    pub peer: String,
+    pub name: String,
+    /// The request's id, which the phone names when it gives up.
+    pub id: String,
+    pub at: std::time::Instant,
+}
+
+/// Whether `saved`, just received from `from`, is a photo or scan asked of that same phone; if
+/// so it is no longer waited for. Another device can't have a file opened by using the name.
+pub fn take_capture(waiting: &mut Vec<Capture>, from: &str, saved: &str) -> bool {
+    let wait = std::time::Duration::from_secs(ferry_core::photos::CAPTURE_WAIT_S);
+    waiting.retain(|c| c.at.elapsed() < wait);
+    let i = waiting
+        .iter()
+        .position(|c| c.peer == from && ferry_core::photos::is_capture(saved, &c.name));
+    i.map(|i| waiting.remove(i)).is_some()
+}
+
+/// An event's kind for the log ("Clipboard"), never what it holds.
+pub fn kind_name(kind: &Option<ferry_core::proto::event::Kind>) -> String {
+    let all = format!("{kind:?}");
+    let name = all.strip_prefix("Some(").unwrap_or(&all);
+    name.split(['(', ' ', ')']).next().unwrap_or("").into()
 }
 
 /// Keeps clipboard sync from bouncing: text that arrived from a peer isn't sent back out, and
@@ -349,6 +389,7 @@ impl Transfers {
                 transfer_id,
                 names,
                 total_bytes,
+                ..
             }
             | FileEvent::Sending {
                 transfer_id,
@@ -769,11 +810,54 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_device_keeps_nothing() {
+        let mut s = Settings {
+            remote_input: vec!["a".into(), "b".into()],
+            command_peers: vec!["a".into(), "b".into()],
+            direct_always: vec!["a".into()],
+            ..Default::default()
+        };
+        s.phone_link.insert("a".into(), true);
+        s.layout.insert("a".into(), "left".into());
+        s.layout.insert("b".into(), "right".into());
+        assert!(s.forget("a"));
+        assert!(!serde_json::to_string(&s).unwrap().contains("\"a\""));
+        assert_eq!(s.remote_input, ["b"]);
+        assert_eq!(s.layout.len(), 1);
+        assert!(!s.forget("a"));
+    }
+
+    #[test]
+    fn only_the_phone_asked_sends_the_capture() {
+        let mut w = vec![Capture {
+            peer: "pixel".into(),
+            name: "Scan.pdf".into(),
+            id: "1".into(),
+            at: std::time::Instant::now(),
+        }];
+        assert!(!take_capture(&mut w, "other", "Scan.pdf"));
+        assert!(!take_capture(&mut w, "pixel", "Else.pdf"));
+        assert!(take_capture(&mut w, "pixel", "Scan (1).pdf"));
+        assert!(!take_capture(&mut w, "pixel", "Scan.pdf"), "only once");
+    }
+
+    #[test]
+    fn logged_kinds_hold_no_content() {
+        use ferry_core::proto::{Clipboard, event::Kind};
+        let k = Some(Kind::Clipboard(Clipboard {
+            text: "secret".into(),
+        }));
+        assert_eq!(kind_name(&k), "Clipboard");
+        assert_eq!(kind_name(&None), "None");
+    }
+
+    #[test]
     fn transfers_follow_events() {
         let id = [7u8; 16];
         let mut t = Transfers::default();
         t.apply(&FileEvent::Offered {
             transfer_id: id,
+            peer: "phone".into(),
             names: vec!["a.jpg".into(), "b.jpg".into()],
             total_bytes: 10,
         });

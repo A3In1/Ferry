@@ -16,6 +16,42 @@ pub struct Enrolled {
     pub key: Vec<u8>,
 }
 
+/// Milliseconds since the app started, counting the time the computer was asleep: the 72 hours
+/// and the answer's 30 seconds go on through a suspend, which `Instant` doesn't on Linux.
+pub struct Clock {
+    start: std::time::Instant,
+    boot_ms: Option<u64>,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            boot_ms: uptime_ms(),
+        }
+    }
+}
+
+impl Clock {
+    pub fn ms(&self) -> u64 {
+        match (self.boot_ms, uptime_ms()) {
+            (Some(a), Some(b)) => b.saturating_sub(a),
+            _ => self.start.elapsed().as_millis() as u64,
+        }
+    }
+}
+
+/// Time since this computer started, sleep included (Linux; None elsewhere).
+fn uptime_ms() -> Option<u64> {
+    parse_uptime(&std::fs::read_to_string("/proc/uptime").ok()?)
+}
+
+/// The first number of /proc/uptime ("12345.67 8901.23"), in milliseconds.
+fn parse_uptime(s: &str) -> Option<u64> {
+    let seconds: f64 = s.split_whitespace().next()?.parse().ok()?;
+    (seconds.is_finite() && seconds >= 0.0).then_some((seconds * 1000.0) as u64)
+}
+
 const ENTRY: &str = "unlock-key";
 
 pub fn load(store: &dyn ferry_core::keystore::KeyStore) -> Option<Enrolled> {
@@ -124,6 +160,15 @@ pub mod socket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_counts_from_the_start() {
+        assert_eq!(parse_uptime("12345.67 8901.23\n"), Some(12_345_670));
+        assert_eq!(parse_uptime(""), None);
+        assert_eq!(parse_uptime("-1 2"), None);
+        let c = Clock::default();
+        assert!(c.ms() < 60_000);
+    }
 
     #[test]
     fn requests_and_replies() {

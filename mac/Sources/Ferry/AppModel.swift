@@ -218,6 +218,12 @@ final class AppModel {
             stoppedPhones.remove(peer.id)
             phoneDnd[peer.id] = nil
             phoneHotspot?.forget(peer.id)
+            // Paired again later, it starts with nothing allowed.
+            if remoteInputPeers.contains(peer.id) { setRemoteInput(false, peer: peer.id) }
+            commandPeers.removeAll { $0 == peer.id }
+            UserDefaults.standard.removeObject(forKey: DirectJoin.alwaysKey(peer: peer.id))
+            if cursorPeer == peer.id { cursorPeer = nil }
+            pendingCaptures.removeAll { $0.peer == peer.id }
             phoneTexts[peer.id] = nil // its cached threads and messages
             phoneFiles[peer.id] = nil
             for w in [messageWindows[peer.id], fileWindows[peer.id]] as [PeerWindow?] { w?.window.close() }
@@ -321,8 +327,10 @@ final class AppModel {
             t.raw.names = names
             t.raw.totalBytes = totalBytes
             t.publish(now: true)
-        case let .offered(tid, names, totalBytes):
-            begin(LiveTransfer(id: tid, outgoing: false, peerName: nil, names: names, totalBytes: totalBytes))
+        case let .offered(tid, names, totalBytes, peer):
+            let t = LiveTransfer(id: tid, outgoing: false, peerName: nil, names: names, totalBytes: totalBytes)
+            t.from = peer
+            begin(t)
         case let .progress(tid, index, done, total):
             guard let t = transfer(tid), t.running else { return }
             t.raw.progress(index: index, done: done, total: total)
@@ -335,7 +343,7 @@ final class AppModel {
             guard !t.outgoing else { return }
             let url = URL(filePath: path)
             quarantine(url)
-            captureSaved(url) // PhonePhotos.swift
+            captureSaved(url, from: t.from) // PhonePhotos.swift
             t.saved.append(url)
             finishIfDone(t)
         case let .failed(tid, index, error):

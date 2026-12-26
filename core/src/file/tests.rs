@@ -47,7 +47,7 @@ async fn harness(accept: AcceptFn) -> Harness {
                             let rx = rx.clone();
                             tokio::spawn(async move {
                                 assert_eq!(read_prefix(&mut recv).await.unwrap(), CH_FILE);
-                                let _ = rx.handle_control(send, recv).await;
+                                let _ = rx.handle_control("peer".into(), send, recv).await;
                             });
                         }
                         Ok(mut recv) = conn.accept_uni() => {
