@@ -1880,7 +1880,9 @@ impl App {
             .unwrap_or_else(|| "Another computer".into());
         #[cfg(windows)]
         let locked: fn() -> bool = crate::input_windows::locked;
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        let locked: fn() -> bool = crate::screenlock::locked;
+        #[cfg(not(any(windows, target_os = "linux")))]
         let locked: fn() -> bool = || false;
         let indicated = Arc::new(crate::control::Indicated {
             inner: injector,
