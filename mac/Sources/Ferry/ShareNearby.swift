@@ -43,9 +43,15 @@ extension AppModel {
     func askDrop(from: String, browser: Bool, names: [String], total: UInt64) -> Bool {
         let what = names.count == 1 ? "“\(names[0])” (\(byteCount(total)))" : "\(names.count) files (\(byteCount(total)))"
         let how = browser ? "a web browser on your network" : "Ferry on a device nearby that isn't paired"
-        return showAlert("\(from) wants to send you \(what)",
-                         "It comes from \(how). The name is what they typed, so only accept if you expect it. Files go to Downloads.",
-                         buttons: ["Accept", "Decline"])
+        // Not showAlert: there Return is Accept, and this alert can come up while someone types,
+        // sent by a stranger. Return and Escape decline; Accept needs a click.
+        let alert = NSAlert()
+        alert.messageText = "\(from) wants to send you \(what)"
+        alert.informativeText = "It comes from \(how). The name is what they typed, so only accept if you expect it. Files go to Downloads."
+        alert.addButton(withTitle: "Accept").keyEquivalent = ""
+        alert.addButton(withTitle: "Decline").keyEquivalent = "\r"
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// Menu "Receive from Anyone…": opens (or extends) the 10-minute window and shows its link.
