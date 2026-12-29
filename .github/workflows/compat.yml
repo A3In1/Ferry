@@ -1,0 +1,42 @@
+name: Compatibility
+
+# The core and CLI integration tests (every feature's protocol between two real nodes) on each
+# computer system the apps ship for. The "Rust tests and clippy" job in ci.yml runs them on Linux.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: compat-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same code as the release build, without its slow whole-program optimisation.
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  core-windows:
+    name: Core and CLI tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # pam-ferry is the Linux lock-screen module (unlocking is Linux only)
+      - run: cargo test --workspace --exclude pam-ferry --release --locked --no-fail-fast
+
+  core-mac:
+    name: Core and CLI tests (Mac)
+    runs-on: macos-15-intel # see the Swift tests job in ci.yml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --workspace --exclude pam-ferry --release --locked --no-fail-fast
