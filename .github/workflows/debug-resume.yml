@@ -12,17 +12,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --release --locked -p ferry-cli
-      - name: the folder test, with its output
-        shell: bash
-        run: |
-          cargo test --release --locked -p ferry-cli --test transfers -- folder_with_small_and_large_files_arrives_whole > folder.log 2>&1 || true
-          grep -A6 panicked folder.log | cut -c1-600 || true
+      - run: cargo build --release --locked -p ferry-cli --tests
       - shell: bash
         env:
           RUST_LOG: ferry_core=debug,info
         run: |
-          set -x
           F=target/release/ferry.exe
           T=$(mktemp -d)
           $F --data-dir $T/a --name MacA pair-show --yes --dir $T/recv > $T/a.out 2> $T/a.err &
@@ -30,15 +24,20 @@ jobs:
           ticket=$(grep -o 'ferry://pair?[^ ]*' $T/a.out | head -1)
           port=${ticket##*:}
           ticket="${ticket%%a=*}a=127.0.0.1:$port"
-          $F --data-dir $T/b --name PhoneB pair --yes "$ticket"
+          $F --data-dir $T/b --name PhoneB pair --yes "$ticket" > /dev/null 2>&1
           head -c 268435456 /dev/urandom > $T/big.bin
           $F --data-dir $T/b send MacA $T/big.bin > $T/b1.out 2> $T/b1.err &
           spid=$!
-          for i in $(seq 600); do s=$(du -sb $T/recv/.ferry-partial 2>/dev/null | cut -f1); [ "${s:-0}" -gt 67108864 ] && break; sleep 0.05; done
-          kill -9 $spid || taskkill //F //PID $spid
+          for i in $(seq 600); do
+            s=$(du -sb $T/recv/.ferry-partial 2>/dev/null | cut -f1 || true)
+            if [ "${s:-0}" -gt 67108864 ]; then break; fi
+            sleep 0.05
+          done
+          kill -9 $spid || true
           sleep 0.2
-          ls -la $T/recv/.ferry-partial $T/recv/.ferry-partial/* || true
-          $F --data-dir $T/b send MacA $T/big.bin 2> $T/b2.err
-          ls -la $T/recv $T/recv/.ferry-partial || true
+          echo "partial after kill: $(du -sb $T/recv/.ferry-partial 2>/dev/null || true)"
+          $F --data-dir $T/b send MacA $T/big.bin > $T/b2.out 2> $T/b2.err || true
+          cargo test --release --locked -p ferry-cli --test transfers -- folder_with_small_and_large_files_arrives_whole > folder.log 2>&1 || true
+          echo "=== folder test"; grep -A4 panicked folder.log | cut -c1-700 || true
+          echo "=== second send"; cat $T/b2.out; tail -12 $T/b2.err
           echo "=== receiver"; grep -v "mDNS\|presence" $T/a.err | tail -30
-          echo "=== second sender"; tail -15 $T/b2.err
