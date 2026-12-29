@@ -1,0 +1,9 @@
+# cargo audit reads the whole Cargo.lock, optional dependencies included.
+[advisories]
+ignore = [
+    # zbus 4.4.0 is locked only as keyring 3's optional `secret-service` backend, which Ferry
+    # doesn't turn on (it uses `sync-secret-service`), so it is never built. No 4.x fix exists.
+    # The zbus versions that are built (5.x, 6.x) are patched, and `cargo deny check`, which
+    # looks at the built graph only, still fails on this advisory if they regress.
+    "RUSTSEC-2026-0724",
+]
