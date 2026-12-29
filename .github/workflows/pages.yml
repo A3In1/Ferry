@@ -32,7 +32,7 @@ jobs:
       - name: Only the page's own files
         run: |
           mkdir -p "$RUNNER_TEMP/site"
-          cp site/index.html site/style.css site/download.js site/icon.png "$RUNNER_TEMP/site/"
+          cp site/index.html site/style.css site/site.js site/download.js site/icon.png "$RUNNER_TEMP/site/"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: ${{ runner.temp }}/site
