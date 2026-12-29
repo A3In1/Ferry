@@ -171,9 +171,11 @@ extension AppModel {
         if sensitive { pb.setData(Data(), forType: NSPasteboard.PasteboardType(concealedPasteboardType)) }
         let change = pb.changeCount
         seenClipboardChange = change // our own write: don't send it back
-        guard expireS > 0 else { return }
+        // A sensitive item always clears within sensitiveExpiry, whatever the sender asked.
+        let wait = sensitive ? min(expireS == 0 ? sensitiveExpiry : expireS, sensitiveExpiry) : expireS
+        guard wait > 0 else { return }
         Task {
-            try? await Task.sleep(for: .seconds(Int(expireS)))
+            try? await Task.sleep(for: .seconds(Int(wait)))
             if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
         }
     }
@@ -251,6 +253,8 @@ extension AppModel {
     }
 
     /// One category per distinct button set; `.customDismissAction` so a dismiss here dismisses on the phone.
+    private var maxNotificationCategories: Int { 200 }
+
     private func category(for buttons: [FfiNotifButton]) -> String {
         let id = categoryID(buttons.map { ($0.id, $0.title, $0.reply) })
         if categories[id] == nil {
@@ -260,7 +264,9 @@ extension AppModel {
                     ? UNTextInputNotificationAction(identifier: aid, title: b.title, textInputButtonTitle: "Send", textInputPlaceholder: b.title)
                     : UNNotificationAction(identifier: aid, title: b.title)
             }
-            // shortcut: the cache only grows (a handful of button sets per app); fine for a session.
+            // A handful of button sets per app; a phone sending endless new ones mustn't grow this
+            // (and the set registered with macOS) without limit.
+            if categories.count >= maxNotificationCategories { categories.removeAll() }
             categories[id] = UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [.customDismissAction])
             registerCategories()
         }

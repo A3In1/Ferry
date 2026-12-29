@@ -119,7 +119,7 @@ final class Bluetooth: NSObject, CBPeripheralManagerDelegate, @unchecked Sendabl
 
     func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: (any Error)?) {
         if let error { logger.error("Bluetooth advertising failed: \(error, privacy: .public)") } else {
-            logger.info("Bluetooth advertising \(self.advertised ?? "?", privacy: .public)")
+            logger.info("Bluetooth advertising \(self.advertised ?? "?", privacy: .private)")
         }
     }
 
