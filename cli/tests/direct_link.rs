@@ -97,8 +97,10 @@ impl DirectLink for Fake {
             if let Some((dir, bytes)) = after {
                 until("part of the file arrived", || {
                     std::fs::read_dir(&dir).is_ok_and(|d| {
+                        // the file's own size: Windows lists a file that is still open at
+                        // the size it had when last closed
                         d.flatten()
-                            .any(|e| e.metadata().is_ok_and(|m| m.len() >= bytes))
+                            .any(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.len() >= bytes))
                     })
                 })
                 .await;
