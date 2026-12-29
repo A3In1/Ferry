@@ -30,10 +30,17 @@ object Outbox {
     private val lanes = ConcurrentHashMap<String, Lane>()
     private val backoff = Backoff(DOWN_MS, MAX_DOWN_MS)
 
-    /** To every paired Mac. Callers check the grant first. */
+    /** To every paired computer switched on for the event's feature. Callers check the switch first. */
     fun broadcast(event: FfiEvent) = Ferry.peers.value.forEach { send(it.id, event) }
 
+    /** To [peerId], only if it's switched on for the event's feature ([Grants.mayGet]). */
     fun send(peerId: String, event: FfiEvent) {
+        if (!Grants.mayGet(peerId, event)) return
+        sendAlways(peerId, event)
+    }
+
+    /** To [peerId] whatever the switches say: only for clearing what a computer shows. */
+    fun sendAlways(peerId: String, event: FfiEvent) {
         if (PhoneLink.handles(peerId, event)) return
         val lane = lanes.computeIfAbsent(peerId) { Lane().also { drain(peerId, it) } }
         synchronized(lane.q) {
@@ -85,8 +92,7 @@ object Outbox {
 
     /** The switches may have been turned off, or the computer forgotten, while [e] waited. */
     private fun wanted(peerId: String, e: FfiEvent) = !keeps(e) || (Ferry.peers.value.any { it.id == peerId } && when (e) {
-        is FfiEvent.Notification -> Grant.NOTIFICATIONS in Grants
-        is FfiEvent.SmsNew -> Grant.MESSAGES in Grants
+        is FfiEvent.Notification, is FfiEvent.SmsNew -> Grants.mayGet(peerId, e)
         else -> true
     })
 

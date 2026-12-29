@@ -86,12 +86,17 @@ object Ferry {
     fun peerName(peerId: String) = peers.value.firstOrNull { it.id == peerId }?.name ?: "your computer"
 
     fun refreshPeers() {
-        peers.value = node.value?.peers() ?: emptyList()
-        // P10: newly paired computers get Remote phone only while it is on
-        if (Grant.REMOTE in Grants) node.value?.setRemotePhonePeers(peers.value.map { it.id })
-        if (Grant.CAMERA in Grants) node.value?.setCameraPeers(peers.value.map { it.id })
-        if (Grant.SOUND in Grants) node.value?.setAudioPeers(peers.value.map { it.id })
+        val n = node.value
+        peers.value = n?.peers() ?: emptyList()
+        if (n != null) PeerGrants.migrate(Grants.on.value, peers.value.map { it.id })
+        // a computer paired later gets none of these until it's switched on under them
+        n?.setRemotePhonePeers(allowedPeers(Grant.REMOTE))
+        n?.setCameraPeers(allowedPeers(Grant.CAMERA))
+        n?.setAudioPeers(allowedPeers(Grant.SOUND))
     }
+
+    /** The paired computers switched on under [g], while [g] is on. */
+    fun allowedPeers(g: Grant) = if (g in Grants) peers.value.map { it.id }.filter { PeerGrants.has(g.key, it) } else emptyList()
 
     fun put(id: String, text: String, progress: Float? = null) = recent.update { list ->
         val r = Recent(id, text, progress)
@@ -170,7 +175,7 @@ object Ferry {
             Log.w(TAG, "forget ${peer.name}: ${e.text()}")
             return@launch toast(ctx, "Couldn't forget ${peer.name}. ${e.friendly()}")
         }
-        FilesPeers.set(peer.id, false)
+        PeerGrants.forget(peer.id)
         Hotspot.forget(peer.id)
         Photos.set(peer.id, false)
         Unlock.forget(peer.id)
@@ -256,8 +261,9 @@ object Ferry {
         scope.launch {
             val node = awaitNode() ?: return@launch toast(app, NOT_RUNNING)
             refreshPeers()
-            val macs = peers.value
-            if (macs.isEmpty()) return@launch toast(app, "No computer is paired yet. Open Ferry to pair one.")
+            val macs = peers.value.filter { Grants.mayGet(it.id, event) }
+            if (peers.value.isEmpty()) return@launch toast(app, "No computer is paired yet. Open Ferry to pair one.")
+            if (macs.isEmpty()) return@launch toast(app, "No computer is switched on for this under Sharing in Ferry")
             // The user is waiting: send directly (not via Outbox, which drops while a Mac is parked)
             // and report what really happened.
             val errors = macs.mapNotNull { p ->
@@ -317,28 +323,28 @@ class Bridge(private val ctx: Context) : FerryDelegate {
     private fun handle(peerId: String, e: FfiEvent) {
         val from = Ferry.peerName(peerId)
         when (e) {
-            is FfiEvent.NotificationAction -> if (Grant.NOTIFICATIONS in Grants) FerryListener.instance?.act(e)
-            is FfiEvent.MediaCommand -> if (Grant.MEDIA in Grants) FerryListener.instance?.media(e.cmd)
-            is FfiEvent.Clipboard -> if (Grant.CLIPBOARD in Grants) Clip.fromMac(ctx, e.text)
-            is FfiEvent.ClipboardItem -> if (Grant.CLIPBOARD in Grants) Clip.fromComputer(ctx, e)
+            is FfiEvent.NotificationAction -> if (Grants.forPeer(peerId, Grant.NOTIFICATIONS)) FerryListener.instance?.act(e)
+            is FfiEvent.MediaCommand -> if (Grants.forPeer(peerId, Grant.MEDIA)) FerryListener.instance?.media(e.cmd)
+            is FfiEvent.Clipboard -> if (Grants.forPeer(peerId, Grant.CLIPBOARD)) Clip.fromMac(ctx, e.text)
+            is FfiEvent.ClipboardItem -> if (Grants.forPeer(peerId, Grant.CLIPBOARD)) Clip.fromComputer(ctx, e)
             is FfiEvent.PhoneLinkState -> PhoneLink.set(ctx, peerId, e.linked)
-            is FfiEvent.Ring -> if (Grant.RING in Grants) { if (e.start) Ringer.start(ctx, from) else Ringer.stop(ctx) }
-            is FfiEvent.Link -> if (Grant.LINKS in Grants && Links.isWebUrl(e.url)) Notifs.link(ctx, from, e.url)
+            is FfiEvent.Ring -> if (Grants.forPeer(peerId, Grant.RING)) { if (e.start) Ringer.start(ctx, from) else Ringer.stop(ctx) }
+            is FfiEvent.Link -> if (Grants.forPeer(peerId, Grant.LINKS) && Links.isWebUrl(e.url)) Notifs.link(ctx, from, e.url)
             is FfiEvent.SmsThreadsRequest -> reply(peerId, Grant.MESSAGES) { Sms.threads(ctx, e.limit) }
             is FfiEvent.SmsMessagesRequest -> reply(peerId, Grant.MESSAGES) { Sms.messages(ctx, e.threadId, e.limit) }
             // Every Mac (the sender too) shows the sent text.
-            is FfiEvent.SmsSend -> io(Grant.MESSAGES, "sms send failed") {
+            is FfiEvent.SmsSend -> io(peerId, Grant.MESSAGES, "sms send failed") {
                 Sms.send(ctx, e.address, e.body)?.let { Outbox.broadcast(FfiEvent.SmsNew(it)) }
             }
-            is FfiEvent.SmsMarkRead -> io(Grant.MESSAGES, "sms mark read failed") { SmsReads.markRead(ctx, e.threadId) }
-            is FfiEvent.CallCommand -> if (Grants.allowed(ctx, Grant.CALLS)) Calls.command(ctx, e.cmd)
-            is FfiEvent.CallDial -> if (Grants.allowed(ctx, Grant.CALLS)) Calls.dial(ctx, e.number)
+            is FfiEvent.SmsMarkRead -> io(peerId, Grant.MESSAGES, "sms mark read failed") { SmsReads.markRead(ctx, e.threadId) }
+            is FfiEvent.CallCommand -> if (Grants.allowedFor(ctx, peerId, Grant.CALLS)) Calls.command(ctx, e.cmd)
+            is FfiEvent.CallDial -> if (Grants.allowedFor(ctx, peerId, Grant.CALLS)) Calls.dial(ctx, e.number)
             is FfiEvent.CallLogRequest -> reply(peerId, Grant.CALLS) { Calls.log(ctx, e.limit) }
             // Files answers with an error (not silence) when off, so the Mac can say why.
             is FfiEvent.FsListRequest -> PhoneFiles.onList(peerId, e.path)
             is FfiEvent.FsGet -> PhoneFiles.onGet(ctx, peerId, e.paths)
             is FfiEvent.WifiNetwork -> Wifi.fromMac(ctx, from, e.ssid, e.password) // Android's own dialog is the consent
-            is FfiEvent.Dnd -> if (Grant.DND in Grants) Dnd.fromMac(ctx, from, e.on)
+            is FfiEvent.Dnd -> if (Grants.forPeer(peerId, Grant.DND)) Dnd.fromMac(ctx, from, e.on)
             // Instant hotspot: only computers switched on under Instant hotspot, with details saved
             is FfiEvent.HotspotRequest -> Hotspot.fromComputer(ctx, peerId, from, e.automatic)
             // Photos and scans: answered (with a note) when the computer isn't allowed under Photos and scans
@@ -363,11 +369,11 @@ class Bridge(private val ctx: Context) : FerryDelegate {
 
     /** Answers a Mac's request, only while [g] is allowed; else no reply. */
     private fun reply(peerId: String, g: Grant, make: () -> FfiEvent) =
-        io(g, "can't answer for ${g.short}") { Outbox.send(peerId, make()) }
+        io(peerId, g, "can't answer for ${g.short}") { Outbox.send(peerId, make()) }
 
-    /** Runs [work] off the main thread (provider queries, SmsManager), only while [g] is allowed. */
-    private fun io(g: Grant, failure: String, work: () -> Unit) {
-        if (!Grants.allowed(ctx, g)) return
+    /** Runs [work] off the main thread (provider queries, SmsManager), only while [g] is allowed for [peerId]. */
+    private fun io(peerId: String, g: Grant, failure: String, work: () -> Unit) {
+        if (!Grants.allowedFor(ctx, peerId, g)) return
         Ferry.scope.launch(Dispatchers.IO) {
             try {
                 work()

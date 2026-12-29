@@ -1,5 +1,6 @@
 package dev.ferry.android
 
+import dev.ferry.core.FfiEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,14 +22,56 @@ class FilesPeersTest {
 
     @Test
     fun perComputerSwitches() {
-        FilesPeers.replace(listOf("mac", "pc"))
-        assertTrue("mac" in FilesPeers && "pc" in FilesPeers)
-        FilesPeers.set("pc", false)
-        assertFalse("pc" in FilesPeers)
-        assertFalse("later" in FilesPeers) // paired after Files was turned on
-        FilesPeers.set("later", true)
-        assertEquals(setOf("mac", "later"), FilesPeers.allowed.value)
-        FilesPeers.replace(emptyList())
-        assertTrue(FilesPeers.allowed.value.isEmpty())
+        val files = Grant.FILES.key
+        PeerGrants.replace(files, listOf("mac", "pc"))
+        assertTrue(PeerGrants.has(files, "mac") && PeerGrants.has(files, "pc"))
+        PeerGrants.set(files, "pc", false)
+        assertFalse(PeerGrants.has(files, "pc"))
+        assertFalse(PeerGrants.has(files, "later")) // paired after Files was turned on
+        PeerGrants.set(files, "later", true)
+        assertEquals(setOf("mac", "later"), PeerGrants.peers(files))
+        PeerGrants.replace(Grant.CLIPBOARD.key, listOf("mac"))
+        PeerGrants.forget("mac") // forgetting drops it under every feature
+        assertEquals(setOf("later"), PeerGrants.peers(files))
+        assertTrue(PeerGrants.peers(Grant.CLIPBOARD.key).isEmpty())
+        PeerGrants.replace(files, emptyList())
+        assertTrue(PeerGrants.peers(files).isEmpty())
+    }
+
+    @Test
+    fun aComputerPairedLaterGetsNothing() {
+        PeerGrants.replace(Grant.NOTIFICATIONS.key, listOf("mac"))
+        // the switch is off in this test (Grants.on is empty), so nobody gets it
+        assertFalse(Grants.forPeer("mac", Grant.NOTIFICATIONS))
+        Grants.on.value = setOf(Grant.NOTIFICATIONS)
+        try {
+            assertTrue(Grants.forPeer("mac", Grant.NOTIFICATIONS))
+            assertFalse(Grants.forPeer("new pc", Grant.NOTIFICATIONS))
+            val n = FfiEvent.NotificationRemoved("k")
+            assertTrue(Grants.mayGet("mac", n))
+            assertFalse(Grants.mayGet("new pc", n))
+            assertTrue(Grants.mayGet("new pc", FfiEvent.Ring(true))) // not a phone-to-computer feature
+        } finally {
+            Grants.on.value = emptySet()
+            PeerGrants.replace(Grant.NOTIFICATIONS.key, emptyList())
+        }
+    }
+
+    @Test
+    fun eventsBelongToTheirFeature() {
+        assertEquals(Grant.NOTIFICATIONS, Grants.of(FfiEvent.NotificationRemoved("k")))
+        assertEquals(Grant.MESSAGES, Grants.of(FfiEvent.Code("123456", "Bank", 0, 60u)))
+        assertEquals(Grant.LINKS, Grants.of(FfiEvent.Link("https://example.com")))
+        assertEquals(Grant.DND, Grants.of(FfiEvent.Dnd(true)))
+        assertNull(Grants.of(FfiEvent.Ring(true)))
+    }
+
+    @Test
+    fun computersPairedBeforeTheUpgradeKeepWhatTheyHad() {
+        val kept = PeerGrants.upgrade(setOf(Grant.MESSAGES, Grant.FILES), listOf("mac", "pc"))
+        assertEquals(setOf("mac", "pc"), kept[Grant.MESSAGES.key])
+        assertEquals(setOf("mac", "pc"), kept[PeerGrants.CONTROL])
+        assertNull(kept[Grant.FILES.key]) // Files already had its own list
+        assertNull(kept[Grant.CALLS.key]) // off: nobody
     }
 }

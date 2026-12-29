@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dev.ferry.android.Ferry
 import dev.ferry.android.Notifs
+import dev.ferry.android.PeerGrants
 import dev.ferry.android.text
 import dev.ferry.core.ScreenStream
 import kotlinx.coroutines.CancellationException
@@ -79,6 +80,9 @@ object Screen {
 
     fun stop(reason: Int, detail: String) = current?.end(reason, detail)
 
+    /** [peerId] was switched off: its session, if it's the open one, ends. */
+    fun stopFor(peerId: String) = current?.takeIf { it.peerId == peerId }?.end(Fsp.END_NOT_ALLOWED, "no longer allowed")
+
     /** The setting changed: apply it to the open session, if any. */
     fun keepAwake(on: Boolean) {
         if (current != null) ControlService.instance.value?.keepAwake(on)
@@ -106,7 +110,7 @@ object ScreenPrefs {
     }
 }
 
-class Session(private val ctx: Context, peerId: String, private val stream: ScreenStream) {
+class Session(private val ctx: Context, val peerId: String, private val stream: ScreenStream) {
     private val mac = Ferry.peerName(peerId)
     private val lock = Mutex()
     private var opened = false
@@ -198,6 +202,8 @@ class Session(private val ctx: Context, peerId: String, private val stream: Scre
         when {
             locked() -> return end(Fsp.END_LOCKED, "phone locked")
             !control -> return end(Fsp.END_NOT_ALLOWED, "turn on Ferry control")
+            // each computer needs its own yes under Cursor and keyboard, not just the service being on
+            !PeerGrants.has(PeerGrants.CONTROL, peerId) -> return end(Fsp.END_NOT_ALLOWED, "allow this computer under Cursor and keyboard in Ferry on the phone")
         }
         Notifs.screen(ctx, mac, "$mac can tap, scroll and type here")
         screenSizes(ctx).collect { send(Fsp.info(it.w, it.h, caps())) }

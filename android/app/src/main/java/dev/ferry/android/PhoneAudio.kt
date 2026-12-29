@@ -58,13 +58,14 @@ object PhoneAudio : FfiAudioSource {
         val node = Ferry.node.value ?: return
         val on = Grants.allowed(context, Grant.SOUND)
         node.setAudioSource(if (on) this else null)
-        node.setAudioPeers(if (on) Ferry.peers.value.map { it.id } else emptyList())
+        node.setAudioPeers(if (on) Ferry.allowedPeers(Grant.SOUND) else emptyList())
     }
 
     /** From the core, off the network task: asks the person, then waits for their answer. */
     override fun start(peerId: String, sampleRate: UInt, channels: UByte, feed: AudioFeed): String {
         val c = ctx ?: return "Open Ferry on the phone"
         if (!Grants.allowed(c, Grant.SOUND)) return "Sound isn't allowed on the phone"
+        if (!Grants.allowedFor(c, peerId, Grant.SOUND)) return "This computer isn't switched on under Sound on the phone"
         if (running != null || pending != null) return "The phone's sound is already playing on a computer"
         val p = Pending(Ferry.peerName(peerId), sampleRate.toInt().coerceIn(8000, 48000), channels.toInt().coerceIn(1, 2), feed)
         pending = p
