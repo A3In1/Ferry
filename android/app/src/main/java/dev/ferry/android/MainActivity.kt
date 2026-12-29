@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.ferry.android.screen.ControlService
 import dev.ferry.core.FfiPeer
+import java.net.NetworkInterface
 import kotlinx.coroutines.launch
 
 /** A dialog before Android asks (or before sending the user to Settings): [go] runs on [button]. */
@@ -257,8 +258,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (intent?.action != Intent.ACTION_VIEW) return
-        // S5: a link from another app (or from the Mac over USB) only opens a question.
-        Tickets.extract(intent.dataString)?.let { Ferry.linkTicket.value = it }
+        // S5: a link from another app (or from the Mac over USB) only opens a question, and only
+        // for a computer on this phone's own network.
+        val ticket = Tickets.extract(intent.dataString) ?: return
+        val own = runCatching { NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() } }.getOrDefault(emptyList())
+        val local = Tickets.localOnly(ticket, own)
+        if (local == null) {
+            Ferry.toast(this, "That pairing link points outside your network, so Ferry won't use it. Scan the QR code in Ferry instead.")
+            return
+        }
+        Ferry.linkTicket.value = local
     }
 
     private fun notificationsOn() = NotificationManagerCompat.from(this).areNotificationsEnabled()
@@ -475,8 +484,13 @@ private fun LinkPairDialog() {
     val name = Tickets.target(t) ?: "a device"
     AlertDialog(
         onDismissRequest = { Ferry.linkTicket.value = null },
-        title = { Text("Pair with $name?") },
-        text = { Text("A pairing link was opened from another app or from a computer over USB. Pair only if you started pairing on $name.") },
+        title = { Text("Pair with a computer?") },
+        text = {
+            Text(
+                "A pairing link was opened from another app, a web page or a computer over USB. It says it's for “$name”, " +
+                    "but anyone can write that name. Pair only if you just started pairing on your own computer.",
+            )
+        },
         confirmButton = { TextButton(onClick = { Ferry.linkTicket.value = null; Ferry.pair(ctx, t) }) { Text("Pair") } },
         dismissButton = { TextButton(onClick = { Ferry.linkTicket.value = null }) { Text("Cancel") } },
     )
