@@ -17,10 +17,11 @@ jobs:
         env:
           RUST_LOG: ferry_core=debug,info
         run: |
-          for n in 1 2 3 4; do
+          for n in 1 2 3; do
             if cargo test --release --locked -p ferry-cli --test crash_resume > run$n.log 2>&1; then echo "run $n: ok"; else
               echo "run $n: FAILED"; grep -A3 "panicked\|partial at kill" run$n.log | cut -c1-300
               grep -v "mDNS\|presence\|adb" "$TEMP/crash-listener.log" | tail -25 | cut -c1-300
               grep -A12 "second sender" run$n.log | grep -v "mDNS\|presence\|adb" | cut -c1-300 | head -20
             fi
           done
+          cargo test --release --locked -p ferry-cli --test transfers > tr.log 2>&1 && echo "transfers ok" || grep -A3 panicked tr.log | cut -c1-300

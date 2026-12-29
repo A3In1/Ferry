@@ -39,7 +39,7 @@ fn killed_sender_resumes() {
             .args(["--name", "MacA", "pair-show", "--yes", "--dir"])
             .arg(&recv)
             .stdout(Stdio::piped())
-            .stderr(std::fs::File::create(std::env::temp_dir().join("crash-listener.log")).unwrap())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap(),
     );
@@ -81,7 +81,11 @@ fn killed_sender_resumes() {
     let deadline = Instant::now() + Duration::from_secs(60);
     let partial_len = || {
         std::fs::read_dir(&partial_dir).map_or(0, |d| {
-            d.flatten().map(|e| e.metadata().unwrap().len()).sum()
+            // the file's own size: on Windows a directory listing shows an open file's size
+            // as it was when it was last closed (0 here until the whole file is in)
+            d.flatten()
+                .map(|e| std::fs::metadata(e.path()).map_or(0, |m| m.len()))
+                .sum()
         })
     };
     while partial_len() < SIZE as u64 / 4 {
@@ -91,9 +95,7 @@ fn killed_sender_resumes() {
     sender.kill().unwrap(); // SIGKILL: the receiver's connection stays open until idle timeout
     sender.wait().unwrap();
 
-    eprintln!("partial at kill: {}", partial_len());
     let out = ferry(&b).args(["send", "MacA"]).arg(&src).output().unwrap();
-    eprintln!("second sender: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
