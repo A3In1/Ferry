@@ -81,7 +81,11 @@ fn killed_sender_resumes() {
     let deadline = Instant::now() + Duration::from_secs(60);
     let partial_len = || {
         std::fs::read_dir(&partial_dir).map_or(0, |d| {
-            d.flatten().map(|e| e.metadata().unwrap().len()).sum()
+            // the file's own size: on Windows a directory listing shows an open file's size
+            // as it was when it was last closed (0 here until the whole file is in)
+            d.flatten()
+                .map(|e| std::fs::metadata(e.path()).map_or(0, |m| m.len()))
+                .sum()
         })
     };
     while partial_len() < SIZE as u64 / 4 {
