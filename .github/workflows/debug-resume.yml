@@ -17,27 +17,10 @@ jobs:
         env:
           RUST_LOG: ferry_core=debug,info
         run: |
-          F=target/release/ferry.exe
-          T=$(mktemp -d)
-          $F --data-dir $T/a --name MacA pair-show --yes --dir $T/recv > $T/a.out 2> $T/a.err &
-          for i in $(seq 50); do grep -q 'ferry://pair' $T/a.out && break; sleep 0.5; done
-          ticket=$(grep -o 'ferry://pair?[^ ]*' $T/a.out | head -1)
-          port=${ticket##*:}
-          ticket="${ticket%%a=*}a=127.0.0.1:$port"
-          $F --data-dir $T/b --name PhoneB pair --yes "$ticket" > /dev/null 2>&1
-          head -c 268435456 /dev/urandom > $T/big.bin
-          $F --data-dir $T/b send MacA $T/big.bin > $T/b1.out 2> $T/b1.err &
-          spid=$!
-          for i in $(seq 600); do
-            s=$(du -sb $T/recv/.ferry-partial 2>/dev/null | cut -f1 || true)
-            if [ "${s:-0}" -gt 67108864 ]; then break; fi
-            sleep 0.05
+          for n in 1 2 3 4; do
+            if cargo test --release --locked -p ferry-cli --test crash_resume > run$n.log 2>&1; then echo "run $n: ok"; else
+              echo "run $n: FAILED"; grep -A3 "panicked\|partial at kill" run$n.log | cut -c1-300
+              grep -v "mDNS\|presence\|adb" "$TEMP/crash-listener.log" | tail -25 | cut -c1-300
+              grep -A12 "second sender" run$n.log | grep -v "mDNS\|presence\|adb" | cut -c1-300 | head -20
+            fi
           done
-          kill -9 $spid || true
-          sleep 0.2
-          echo "partial after kill: $(du -sb $T/recv/.ferry-partial 2>/dev/null || true)"
-          $F --data-dir $T/b send MacA $T/big.bin > $T/b2.out 2> $T/b2.err || true
-          cargo test --release --locked -p ferry-cli --test transfers -- folder_with_small_and_large_files_arrives_whole > folder.log 2>&1 || true
-          echo "=== folder test"; grep -A4 panicked folder.log | cut -c1-700 || true
-          echo "=== second send"; cat $T/b2.out; tail -12 $T/b2.err
-          echo "=== receiver"; grep -v "mDNS\|presence" $T/a.err | tail -30

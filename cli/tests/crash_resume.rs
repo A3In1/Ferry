@@ -39,7 +39,7 @@ fn killed_sender_resumes() {
             .args(["--name", "MacA", "pair-show", "--yes", "--dir"])
             .arg(&recv)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(std::env::temp_dir().join("crash-listener.log")).unwrap())
             .spawn()
             .unwrap(),
     );
@@ -91,7 +91,9 @@ fn killed_sender_resumes() {
     sender.kill().unwrap(); // SIGKILL: the receiver's connection stays open until idle timeout
     sender.wait().unwrap();
 
+    eprintln!("partial at kill: {}", partial_len());
     let out = ferry(&b).args(["send", "MacA"]).arg(&src).output().unwrap();
+    eprintln!("second sender: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
