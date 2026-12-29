@@ -445,6 +445,40 @@ async fn phone(dir: &Path, args: &[String]) -> Result<()> {
     );
     std::fs::write(dir.join("ready.txt"), &line)?;
     println!("{line}");
+    // `--pair-from FILE`: the computer can't dial in (an emulator's network), so this side
+    // starts each pairing from the lines the computer writes there
+    if let Some(file) = arg(args, "--pair-from") {
+        let node = node.clone();
+        tokio::spawn(async move {
+            let mut done = 0;
+            loop {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let lines: Vec<String> = text.lines().map(String::from).collect();
+                for l in lines.iter().skip(done) {
+                    let w: Vec<&str> = l.split_whitespace().collect();
+                    let r = match w.as_slice() {
+                        ["code", id, addr, code] => match addr.parse() {
+                            Ok(a) => node.pair_with_code(id, vec![a], code).await,
+                            Err(e) => Err(anyhow!("{e}")),
+                        },
+                        ["ticket", t] => {
+                            node.pair_with_ticket(t, Arc::new(|_| Box::pin(async { true })))
+                                .await
+                        }
+                        _ => Err(anyhow!("can't read {l}")),
+                    };
+                    // open the session from this side too: the computer can't dial in
+                    let r = match r {
+                        Ok(p) => node.check_in(&p.id).await,
+                        Err(e) => Err(e),
+                    };
+                    println!("pairing from the computer's line: {r:?}");
+                }
+                done = done.max(lines.len());
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        });
+    }
     tokio::select! {
         _ = quit_rx.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
@@ -855,6 +889,12 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
         .map(|a| a.parse())
         .collect::<Result<_, _>>()?;
     let reach: Option<IpAddr> = arg(args, "--reach").map(|a| a.parse()).transpose()?;
+    // `--handoff FILE`: the phone half can't be dialed (an emulator's network); write the
+    // pairing requests to FILE (the phone's `--pair-from`) and let the phone dial this side
+    let handoff: Option<(PathBuf, IpAddr)> = match arg(args, "--handoff") {
+        Some(f) => Some((PathBuf::from(f), reach.context("--handoff needs --reach")?)),
+        None => None,
+    };
 
     // INTEROP_SKIP=word,word leaves out checks whose name contains a word (for debugging)
     let skip: Vec<String> = std::env::var("INTEROP_SKIP")
@@ -869,17 +909,23 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
     // 1. Pairing with a typed code (a separate computer identity, so the QR pairing is fresh)
     let code_dir = dir.join("code-pc");
     let code_pc = Node::start(base_config(&code_dir, "interop code computer", 0)).await?;
-    // A first connection through an emulator's port redirect can be lost: up to 3 tries, said.
-    let mut r = Err(anyhow!("not tried"));
-    for attempt in 1..=3 {
-        r = code_pc
+    let r = match &handoff {
+        // the phone types the code this side shows
+        Some((file, ip)) => {
+            let code = code_pc.start_pairing_code();
+            let line = format!(
+                "code {} {} {code}",
+                code_pc.device_id(),
+                SocketAddr::new(*ip, code_pc.port())
+            );
+            hand_over(file, &line)?;
+            paired_by_phone(&code_pc, &phone_id).await
+        }
+        None => code_pc
             .pair_with_code(&phone_id, addrs.clone(), &code)
             .await
-            .map(|p| tries(format!("paired with {}", p.name), attempt));
-        if !timed_out(&r) {
-            break;
-        }
-    }
+            .map(|p| format!("paired with {}", p.name)),
+    };
     results.push(("Pair with a typed code", r));
     code_pc.shutdown().await;
 
@@ -919,18 +965,22 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
             let _ = dtx.send(e);
         }),
     );
-    let mut t: Ticket = ticket.parse()?;
-    t.addrs = addrs.clone();
-    let mut r = Err(anyhow!("not tried"));
-    for attempt in 1..=3 {
-        r = node
-            .pair_with_ticket(&t.to_string(), Arc::new(|_| Box::pin(async { true })))
-            .await
-            .map(|p| tries(format!("paired with {}", p.name), attempt));
-        if !timed_out(&r) {
-            break;
+    let r = match &handoff {
+        // the phone scans this side's QR code
+        Some((file, ip)) => {
+            let mut t: Ticket = node.new_pairing_ticket()?.parse()?;
+            t.addrs = vec![SocketAddr::new(*ip, node.port())];
+            hand_over(file, &format!("ticket {t}"))?;
+            paired_by_phone(&node, &phone_id).await
         }
-    }
+        None => {
+            let mut t: Ticket = ticket.parse()?;
+            t.addrs = addrs.clone();
+            node.pair_with_ticket(&t.to_string(), Arc::new(|_| Box::pin(async { true })))
+                .await
+                .map(|p| format!("paired with {}", p.name))
+        }
+    };
     let paired = r.is_ok();
     results.push(("Pair by QR code", r));
     if !paired {
@@ -987,16 +1037,26 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
     finish(results)
 }
 
-fn timed_out<T>(r: &Result<T>) -> bool {
-    r.as_ref()
-        .is_err_and(|e| format!("{e:#}").contains("timed out"))
+fn hand_over(file: &Path, line: &str) -> Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)?;
+    writeln!(f, "{line}")?;
+    Ok(())
 }
 
-fn tries(detail: String, attempt: u32) -> String {
-    match attempt {
-        1 => detail,
-        n => format!("{detail} (on try {n}; the earlier ones timed out)"),
+/// Waits until the phone, dialing in, has paired with `node`.
+async fn paired_by_phone(node: &Node, phone: &str) -> Result<String> {
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        if let Some(p) = node.peers().into_iter().find(|p| p.id == phone) {
+            return Ok(format!("{} paired from the phone's side", p.name));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    bail!("the phone didn't pair within 60 s")
 }
 
 fn finish(results: Vec<(&str, Result<String>)>) -> Result<()> {

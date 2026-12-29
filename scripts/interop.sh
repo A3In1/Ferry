@@ -13,9 +13,12 @@ work=$(mktemp -d)
 pc_dir=$work/pc
 reach=127.0.0.1
 pid=
+pusher=
+extra=()
 
 cleanup() {
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+  if [[ -n "$pusher" ]]; then kill "$pusher" 2>/dev/null || true; fi
   echo "--- phone half's log"
   tail -40 "$work/phone.log" 2>/dev/null || true
 }
@@ -50,11 +53,18 @@ case "$mode" in
     timeout 120 adb shell 'until ping -c 1 -W 1 10.0.2.2 > /dev/null; do sleep 1; done' ||
       echo "the emulator can't reach the host yet"
     reach=10.0.2.2
-    adb shell "cd /data/local/tmp && ./interop phone --dir /data/local/tmp/io --port $PORT --platform android" \
-      > "$work/phone.log" 2>&1 &
+    adb shell "cd /data/local/tmp && ./interop phone --dir /data/local/tmp/io --port $PORT --platform android \
+      --pair-from /data/local/tmp/io/handoff" > "$work/phone.log" 2>&1 &
     pid=$!
     wait_ready adb shell cat /data/local/tmp/io/ready.txt
-    adb emu redir list || true
+    # a connection into the emulator through the redirect doesn't always get through, so the
+    # phone starts each pairing (as a real phone scanning a QR code does); the computer's
+    # requests go in through adb
+    extra=(--handoff "$work/handoff")
+    (while sleep 1; do
+      if [[ -f "$work/handoff" ]]; then adb push "$work/handoff" /data/local/tmp/io/handoff > /dev/null; fi
+    done) &
+    pusher=$!
     ;;
   ios)
     # simulator processes share the Mac's network
@@ -82,4 +92,4 @@ esac
 
 # shellcheck disable=SC2086 # $computer is "wine <exe>" under Wine
 $computer computer --dir "$pc_dir" --ready "$(cat "$work/ready.txt")" \
-  --addr 127.0.0.1:$PORT --reach $reach
+  --addr 127.0.0.1:$PORT --reach $reach "${extra[@]}"
