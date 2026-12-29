@@ -869,19 +869,16 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
     // 1. Pairing with a typed code (a separate computer identity, so the QR pairing is fresh)
     let code_dir = dir.join("code-pc");
     let code_pc = Node::start(base_config(&code_dir, "interop code computer", 0)).await?;
-    let mut r = code_pc
-        .pair_with_code(&phone_id, addrs.clone(), &code)
-        .await
-        .map(|p| format!("paired with {}", p.name));
-    // a first connection through an emulator's port redirect can be lost: one more try, said
-    if let Err(first) = &r
-        && format!("{first:#}").contains("timed out")
-    {
-        let first = format!("{first:#}");
+    // A first connection through an emulator's port redirect can be lost: up to 3 tries, said.
+    let mut r = Err(anyhow!("not tried"));
+    for attempt in 1..=3 {
         r = code_pc
             .pair_with_code(&phone_id, addrs.clone(), &code)
             .await
-            .map(|p| format!("paired with {} on the second try (first: {first})", p.name));
+            .map(|p| tries(format!("paired with {}", p.name), attempt));
+        if !timed_out(&r) {
+            break;
+        }
     }
     results.push(("Pair with a typed code", r));
     code_pc.shutdown().await;
@@ -924,14 +921,18 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
     );
     let mut t: Ticket = ticket.parse()?;
     t.addrs = addrs.clone();
-    let r = node
-        .pair_with_ticket(&t.to_string(), Arc::new(|_| Box::pin(async { true })))
-        .await;
+    let mut r = Err(anyhow!("not tried"));
+    for attempt in 1..=3 {
+        r = node
+            .pair_with_ticket(&t.to_string(), Arc::new(|_| Box::pin(async { true })))
+            .await
+            .map(|p| tries(format!("paired with {}", p.name), attempt));
+        if !timed_out(&r) {
+            break;
+        }
+    }
     let paired = r.is_ok();
-    results.push((
-        "Pair by QR code",
-        r.map(|p| format!("paired with {}", p.name)),
-    ));
+    results.push(("Pair by QR code", r));
     if !paired {
         return finish(results);
     }
@@ -984,6 +985,18 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
         .await;
     c.node.shutdown().await;
     finish(results)
+}
+
+fn timed_out<T>(r: &Result<T>) -> bool {
+    r.as_ref()
+        .is_err_and(|e| format!("{e:#}").contains("timed out"))
+}
+
+fn tries(detail: String, attempt: u32) -> String {
+    match attempt {
+        1 => detail,
+        n => format!("{detail} (on try {n}; the earlier ones timed out)"),
+    }
 }
 
 fn finish(results: Vec<(&str, Result<String>)>) -> Result<()> {

@@ -46,11 +46,15 @@ case "$mode" in
     # the emulator's own network: the host reaches its port through a redirect, it reaches the
     # host at 10.0.2.2
     adb emu redir add udp:$PORT:$PORT
+    # the emulator's network comes up a little after boot
+    timeout 120 adb shell 'until ping -c 1 -W 1 10.0.2.2 > /dev/null; do sleep 1; done' ||
+      echo "the emulator can't reach the host yet"
     reach=10.0.2.2
     adb shell "cd /data/local/tmp && ./interop phone --dir /data/local/tmp/io --port $PORT --platform android" \
       > "$work/phone.log" 2>&1 &
     pid=$!
     wait_ready adb shell cat /data/local/tmp/io/ready.txt
+    adb emu redir list || true
     ;;
   ios)
     # simulator processes share the Mac's network
