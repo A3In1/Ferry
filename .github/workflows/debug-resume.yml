@@ -15,7 +15,9 @@ jobs:
       - run: cargo build --release --locked -p ferry-cli
       - name: the folder test, with its output
         shell: bash
-        run: cargo test --release --locked -p ferry-cli --test transfers -- --nocapture folder_with_small_and_large_files_arrives_whole 2>&1 | tail -60 || true
+        run: |
+          cargo test --release --locked -p ferry-cli --test transfers -- folder_with_small_and_large_files_arrives_whole > folder.log 2>&1 || true
+          grep -A6 panicked folder.log | cut -c1-600 || true
       - shell: bash
         env:
           RUST_LOG: ferry_core=debug,info
@@ -26,7 +28,7 @@ jobs:
           $F --data-dir $T/a --name MacA pair-show --yes --dir $T/recv > $T/a.out 2> $T/a.err &
           for i in $(seq 50); do grep -q 'ferry://pair' $T/a.out && break; sleep 0.5; done
           ticket=$(grep -o 'ferry://pair?[^ ]*' $T/a.out | head -1)
-          port=$(echo "$ticket" | grep -o ':[0-9]*' | head -1 | tr -d :)
+          port=${ticket##*:}
           ticket="${ticket%%a=*}a=127.0.0.1:$port"
           $F --data-dir $T/b --name PhoneB pair --yes "$ticket"
           head -c 268435456 /dev/urandom > $T/big.bin
@@ -38,5 +40,5 @@ jobs:
           ls -la $T/recv/.ferry-partial $T/recv/.ferry-partial/* || true
           $F --data-dir $T/b send MacA $T/big.bin 2> $T/b2.err
           ls -la $T/recv $T/recv/.ferry-partial || true
-          echo "=== receiver"; cat $T/a.err
-          echo "=== second sender"; cat $T/b2.err
+          echo "=== receiver"; grep -v "mDNS\|presence" $T/a.err | tail -30
+          echo "=== second sender"; tail -15 $T/b2.err
