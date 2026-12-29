@@ -54,8 +54,16 @@ extension AppModel {
             onChange()
         case let .link(url):
             guard let url = webURL(url) else { return logger.notice("ignored non-web link from phone: \(url)") }
-            NSWorkspace.shared.open(url)
-            notify("Opened a link from \(peerName(peer) ?? "your phone")", url.absoluteString) { $0.threadIdentifier = "link" }
+            // Offered, not opened: a paired device mustn't open pages here while nobody is looking.
+            let who = peerName(peer) ?? "your phone"
+            if canNotify {
+                notify("Link from \(who)", "Click to open \(url.absoluteString)", id: Notifications.linkPrefix + UUID().uuidString) {
+                    $0.threadIdentifier = "link"
+                    $0.userInfo = [Notifications.urlKey: url.absoluteString]
+                }
+            } else if confirm("Open a link from \(who)?", url.absoluteString, "Open") {
+                NSWorkspace.shared.open(url)
+            }
         case .smsThreads, .smsMessages, .smsNew, .smsRead, .call, .callLog:
             handleTexts(event, from: peer) // Messages.swift
         case let .fsList(path, entries, error):

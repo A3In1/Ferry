@@ -263,6 +263,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             await MainActor.run { model.phoneNotificationResponse(peer: peer, key: key, action: action, reply: reply) }
             return
         }
+        if id.hasPrefix(Notifications.linkPrefix) {
+            guard action == UNNotificationDefaultActionIdentifier,
+                  let text = info[Notifications.urlKey] as? String, let url = webURL(text) else { return }
+            await MainActor.run { _ = NSWorkspace.shared.open(url) }
+            return
+        }
         if id == Notifications.update {
             if action != UNNotificationDismissActionIdentifier { await MainActor.run { updates.check() } }
             return

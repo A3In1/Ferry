@@ -542,6 +542,8 @@ enum Notifications {
     static let addressKey = "address", threadKey = "thread", codeKey = "code"
     /// "A new Ferry is available" from a background update check (Updates.swift).
     static let update = "update"
+    /// A link from a device: "l|<uuid>", opened when the person clicks it.
+    static let linkPrefix = "l|", urlKey = "url"
 }
 
 /// Receives callbacks from Rust worker threads and hops to the main actor.
