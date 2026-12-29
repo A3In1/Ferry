@@ -869,10 +869,20 @@ async fn computer(dir: &Path, args: &[String]) -> Result<()> {
     // 1. Pairing with a typed code (a separate computer identity, so the QR pairing is fresh)
     let code_dir = dir.join("code-pc");
     let code_pc = Node::start(base_config(&code_dir, "interop code computer", 0)).await?;
-    let r = code_pc
+    let mut r = code_pc
         .pair_with_code(&phone_id, addrs.clone(), &code)
         .await
         .map(|p| format!("paired with {}", p.name));
+    // a first connection through an emulator's port redirect can be lost: one more try, said
+    if let Err(first) = &r
+        && format!("{first:#}").contains("timed out")
+    {
+        let first = format!("{first:#}");
+        r = code_pc
+            .pair_with_code(&phone_id, addrs.clone(), &code)
+            .await
+            .map(|p| format!("paired with {} on the second try (first: {first})", p.name));
+    }
     results.push(("Pair with a typed code", r));
     code_pc.shutdown().await;
 
