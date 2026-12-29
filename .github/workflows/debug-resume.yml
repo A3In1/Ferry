@@ -13,6 +13,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked -p ferry-cli
+      - name: the folder test, with its output
+        shell: bash
+        run: cargo test --release --locked -p ferry-cli --test transfers -- --nocapture folder_with_small_and_large_files_arrives_whole 2>&1 | tail -60 || true
       - shell: bash
         env:
           RUST_LOG: ferry_core=debug,info
@@ -23,7 +26,7 @@ jobs:
           $F --data-dir $T/a --name MacA pair-show --yes --dir $T/recv > $T/a.out 2> $T/a.err &
           for i in $(seq 50); do grep -q 'ferry://pair' $T/a.out && break; sleep 0.5; done
           ticket=$(grep -o 'ferry://pair?[^ ]*' $T/a.out | head -1)
-          port=$(grep -o 'port=[0-9]*' $T/a.err | head -1 | cut -d= -f2)
+          port=$(echo "$ticket" | grep -o ':[0-9]*' | head -1 | tr -d :)
           ticket="${ticket%%a=*}a=127.0.0.1:$port"
           $F --data-dir $T/b --name PhoneB pair --yes "$ticket"
           head -c 268435456 /dev/urandom > $T/big.bin
