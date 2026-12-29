@@ -16,30 +16,44 @@ pub struct Enrolled {
     pub key: Vec<u8>,
 }
 
-/// Milliseconds since the app started, counting the time the computer was asleep: the 72 hours
-/// and the answer's 30 seconds go on through a suspend, which `Instant` doesn't on Linux.
+/// Milliseconds on one scale that counts the time the computer was asleep (the computer's uptime
+/// on Linux, else since the app started): the 72 hours and the answer's 30 seconds go on through
+/// a suspend, which `Instant` doesn't on Linux.
 pub struct Clock {
     start: std::time::Instant,
-    boot_ms: Option<u64>,
+    /// [`Clock::ms`] when the app started.
+    started_ms: u64,
 }
 
 impl Default for Clock {
     fn default() -> Self {
+        let start = std::time::Instant::now();
         Self {
-            start: std::time::Instant::now(),
-            boot_ms: uptime_ms(),
+            start,
+            started_ms: uptime_ms().unwrap_or(0),
         }
     }
 }
 
 impl Clock {
     pub fn ms(&self) -> u64 {
-        match (self.boot_ms, uptime_ms()) {
-            (Some(a), Some(b)) => b.saturating_sub(a),
-            _ => self.start.elapsed().as_millis() as u64,
-        }
+        uptime_ms().unwrap_or_else(|| self.start.elapsed().as_millis() as u64)
+    }
+
+    /// When the person last signed in to this session, on this clock: `signed_in_ago_ms` before
+    /// now, or when the app started (they had just signed in) when the system doesn't say.
+    pub fn session_start(&self, signed_in_ago_ms: Option<u64>) -> u64 {
+        session_start(self.ms(), signed_in_ago_ms, self.started_ms)
     }
 }
+
+pub fn session_start(now_ms: u64, signed_in_ago_ms: Option<u64>, started_ms: u64) -> u64 {
+    signed_in_ago_ms.map_or(started_ms, |ago| now_ms.saturating_sub(ago))
+}
+
+/// Ferry unlocked the screen this long ago or less: the unlock that follows is Ferry's, not a
+/// password sign-in.
+pub const OURS_MS: u64 = 60_000;
 
 /// Time since this computer started, sleep included (Linux; None elsewhere).
 fn uptime_ms() -> Option<u64> {
@@ -167,7 +181,13 @@ mod tests {
         assert_eq!(parse_uptime(""), None);
         assert_eq!(parse_uptime("-1 2"), None);
         let c = Clock::default();
-        assert!(c.ms() < 60_000);
+        let (a, b) = (c.ms(), c.ms());
+        assert!(b >= a);
+        // signed in 5 hours ago, Ferry started later: the 72 hours count from the sign-in
+        let h = 3_600_000;
+        assert_eq!(session_start(10 * h, Some(5 * h), 8 * h), 5 * h);
+        assert_eq!(session_start(10 * h, None, 8 * h), 8 * h);
+        assert_eq!(session_start(h, Some(5 * h), 0), 0); // never before the clock's start
     }
 
     #[test]

@@ -79,6 +79,8 @@ pub struct App {
     unlock_phone: Mutex<Option<crate::unlock::Enrolled>>,
     unlock_gate: Mutex<Option<ferry_core::unlock::Gate>>,
     unlock_clock: crate::unlock::Clock,
+    /// When Ferry last unlocked the screen (unlock clock), to tell its unlocks from password ones.
+    unlock_ours: Mutex<Option<u64>>,
     #[allow(clippy::type_complexity)]
     unlock_wait: Mutex<Option<(Vec<u8>, oneshot::Sender<(bool, Vec<u8>, String)>)>>,
 }
@@ -871,10 +873,10 @@ impl App {
     /// Keeps (or forgets) the enrolled phone in the key store and resets the rules.
     fn set_unlock_phone(&self, e: Option<crate::unlock::Enrolled>) {
         let node_id = self.node().map(|n| n.device_id()).unwrap_or_default();
-        // the session started when the app did (the person had just signed in)
+        let since = self.unlock_session_start();
         *self.unlock_gate.lock().unwrap() = e
             .as_ref()
-            .map(|e| ferry_core::unlock::Gate::new(&node_id, &e.phone, e.key.clone(), 0));
+            .map(|e| ferry_core::unlock::Gate::new(&node_id, &e.phone, e.key.clone(), since));
         *self.unlock_phone.lock().unwrap() = e.clone();
         if let Some(store) = self.keys.get().cloned().flatten() {
             std::thread::spawn(move || {
@@ -882,6 +884,29 @@ impl App {
                     tracing::warn!("unlock key: {err:#}");
                 }
             });
+        }
+    }
+
+    /// When the person last signed in with their password, on the unlock clock: the session's
+    /// sign-in (logind), or when Ferry started if the system doesn't say.
+    fn unlock_session_start(&self) -> u64 {
+        #[cfg(target_os = "linux")]
+        let ago = crate::screenlock::signed_in_ago_ms();
+        #[cfg(not(target_os = "linux"))]
+        let ago = None;
+        self.unlock_clock.session_start(ago)
+    }
+
+    /// The screen was unlocked. Unless Ferry just did it, the person used the password (or
+    /// another way the lock screen offers): the 72 hours and the tries start again.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn screen_unlocked(&self) {
+        let now = self.unlock_clock.ms();
+        let ours = (*self.unlock_ours.lock().unwrap())
+            .is_some_and(|at| now.saturating_sub(at) <= crate::unlock::OURS_MS);
+        if !ours && let Some(g) = self.unlock_gate.lock().unwrap().as_mut() {
+            g.password_used(now);
+            tracing::info!("signed in without the phone: unlocking with it counts from now");
         }
     }
 
@@ -933,6 +958,9 @@ impl App {
                 let g = g.as_mut().ok_or_else(|| Refusal::NotEnrolled.text())?;
                 let r = g.finish(&req.challenge, ok, &sig, &detail, nearby, now());
                 tracing::info!(unlocked = r.is_ok(), "unlock with the phone");
+                if r.is_ok() {
+                    *self.unlock_ours.lock().unwrap() = Some(now());
+                }
                 r.map_err(|r| r.text())
             }
             _ => {
@@ -2587,17 +2615,24 @@ async fn start_unlock(app: &Arc<App>, node: &Arc<Node>) {
             .flatten();
         if let Some(e) = e {
             let id = node.device_id();
+            let since = app.unlock_session_start();
             *app.unlock_gate.lock().unwrap() = Some(ferry_core::unlock::Gate::new(
                 &id,
                 &e.phone,
                 e.key.clone(),
-                0,
+                since,
             ));
             *app.unlock_phone.lock().unwrap() = Some(e);
         }
     }
     #[cfg(target_os = "linux")]
     {
+        let weak = Arc::downgrade(app);
+        crate::screenlock::on_unlocked(Box::new(move || {
+            if let Some(a) = weak.upgrade() {
+                a.screen_unlocked();
+            }
+        }));
         let a = app.clone();
         let try_unlock: crate::unlock::socket::TryFn = Arc::new(move |account| {
             let a = a.clone();
@@ -2902,6 +2937,7 @@ pub fn run() {
                 unlock_phone: Mutex::default(),
                 unlock_gate: Mutex::default(),
                 unlock_clock: crate::unlock::Clock::default(),
+                unlock_ours: Mutex::default(),
                 unlock_wait: Mutex::default(),
             });
             t.manage(app.clone());
