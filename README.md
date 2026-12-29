@@ -32,7 +32,8 @@ scripts/build-apple.sh && scripts/bundle-mac.sh && open mac/build/Ferry.app
 
 ## Landing page (`site/`)
 
-Plain HTML, CSS and one script, no build step. `site/download.js` works out the visitor's system (client
+Plain HTML, CSS and two scripts, no build step. `site/site.js` adds the motion (sections fading in, the
+animated ferry, the small-screen menu) and leaves the page still when the system asks for reduced motion. `site/download.js` works out the visitor's system (client
 hints, then the user agent; an iPad asking for the desktop site still counts as an iPad), reads the newest
 published release from the GitHub API and leads with that system's file: the Mac zip, the Windows
 installer, the AppImage, the signed full APK. Every other system stays one click away. With no release
