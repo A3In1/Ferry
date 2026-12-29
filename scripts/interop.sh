@@ -61,12 +61,14 @@ case "$mode" in
     ;;
   wine)
     export WINEDEBUG=-all WINEPREFIX=$work/wine
-    wineboot --init > /dev/null 2>&1 || true
     "$phone" phone --dir "$work/phone" --port $PORT --platform android > "$work/phone.log" 2>&1 &
     pid=$!
     wait_ready cat "$work/phone/ready.txt"
     pc_dir="Z:${work//\//\\}\\pc"
-    computer="wine $computer"
+    # Ubuntu's wine64 package has no `wine` launcher
+    wine=$(command -v wine || echo /usr/lib/wine/wine64)
+    "$wine" wineboot --init > /dev/null 2>&1 || true
+    computer="$wine $computer"
     ;;
   *)
     echo "unknown mode $mode"
