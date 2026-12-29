@@ -3,7 +3,7 @@
 # a Flathub submission needs vendored crate sources (flatpak-cargo-generator) instead.
 app-id: dev.ferry.desktop
 runtime: org.gnome.Platform
-runtime-version: "48"
+runtime-version: "50" # GNOME 48 reached end of life in March 2026, and its Rust (1.89) is too old for the GTK crates
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
