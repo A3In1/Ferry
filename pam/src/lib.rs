@@ -27,6 +27,7 @@ pub const REFUSED: &[&str] = &[
     "chfn",
     "chpasswd",
     "chsh",
+    "cockpit",
     "cron",
     "crond",
     "doas",
@@ -53,6 +54,7 @@ pub const REFUSED: &[&str] = &[
     "useradd",
     "usermod",
     "vsftpd",
+    "xrdp-sesman",
 ];
 
 /// Whether to answer for the PAM service `name` (None: it couldn't be read).
@@ -322,7 +324,18 @@ mod tests {
             assert!(answers_for(Some(ok)), "{ok}");
         }
         for no in [
-            "sudo", "sudo-i", "SUDO", "su", "su-l", "polkit-1", "login", "sshd", "passwd", "",
+            "sudo",
+            "sudo-i",
+            "SUDO",
+            "su",
+            "su-l",
+            "polkit-1",
+            "login",
+            "sshd",
+            "passwd",
+            "cockpit",
+            "xrdp-sesman",
+            "",
         ] {
             assert!(!answers_for(Some(no)), "{no}");
         }
