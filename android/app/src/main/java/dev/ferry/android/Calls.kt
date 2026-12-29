@@ -117,11 +117,24 @@ object Calls {
     /** Placed by Android's own phone app, which shows the call as usual. */
     @SuppressLint("MissingPermission") // Grants.allowed(CALLS) checked CALL_PHONE
     fun dial(ctx: Context, number: String) {
-        val to = number.trim()
-        if (to.isEmpty()) return
+        val to = dialable(number)
+        if (to == null) {
+            Log.w(PHONE_TAG, "refused a call that isn't a plain number")
+            return
+        }
         Log.w(PHONE_TAG, "placing a call for a Mac")
         runCatching { ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", to, null), null) }
             .onFailure { Log.w(PHONE_TAG, "couldn't place the call", it) }
+    }
+
+    /**
+     * A number a computer may call: digits with an optional leading +, then pauses (, ;) and
+     * digits; spaces, dashes, dots and brackets are dropped. Never * or #: a computer mustn't be
+     * able to run the phone's codes, such as forwarding every call elsewhere (**21*…#).
+     */
+    fun dialable(number: String): String? {
+        val n = number.filterNot { it == ' ' || it == '-' || it == '.' || it == '(' || it == ')' }
+        return n.takeIf { Regex("\\+?[0-9][0-9,;]*").matches(it) && it.count { c -> c.isDigit() } <= 30 }
     }
 
     /** Newest first. */

@@ -67,6 +67,18 @@ class Phase5Test {
     }
 
     @Test
+    fun computersCallOnlyPlainNumbers() {
+        assertEquals("+4915112345678", Calls.dialable("+49 151 1234-5678"))
+        assertEquals("5551234,,42;7", Calls.dialable("(555) 1234,,42;7"))
+        assertEquals(null, Calls.dialable("**21*5551234#")) // forward every call
+        assertEquals(null, Calls.dialable("*#06#"))
+        assertEquals(null, Calls.dialable("555#"))
+        assertEquals(null, Calls.dialable(""))
+        assertEquals(null, Calls.dialable("+"))
+        assertEquals(null, Calls.dialable("1".repeat(31)))
+    }
+
+    @Test
     fun callKinds() {
         assertEquals(FfiCallKind.INCOMING, Calls.kindOf(CallLog.Calls.INCOMING_TYPE))
         assertEquals(FfiCallKind.INCOMING, Calls.kindOf(CallLog.Calls.ANSWERED_EXTERNALLY_TYPE))
