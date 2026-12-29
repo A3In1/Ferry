@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import dev.ferry.core.FfiEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -47,8 +48,11 @@ enum class Grant(val key: String, val label: String, val short: String, val why:
     ),
 }
 
-// shortcut: grants are global, not per Mac, and don't expire after 30 days unused; make them
-// per-device (in the trust record) when multi-Mac matters. Files is the exception: see FilesPeers.
+/**
+ * The switches on this screen turn a feature on; each paired computer then needs its own yes
+ * ([PeerGrants]). Turning a switch on allows the computers paired at that moment; a computer paired
+ * later starts with nothing until it's switched on under that feature.
+ */
 object Grants {
     private lateinit var prefs: SharedPreferences
     val on = MutableStateFlow<Set<Grant>>(emptySet())
@@ -60,7 +64,7 @@ object Grants {
     fun init(ctx: Context) {
         prefs = ctx.getSharedPreferences("grants", Context.MODE_PRIVATE)
         on.value = read(prefs::getBoolean)
-        FilesPeers.init(prefs)
+        PeerGrants.init(prefs)
     }
 
     operator fun contains(g: Grant) = g in on.value
@@ -69,18 +73,36 @@ object Grants {
     fun allowed(ctx: Context, g: Grant) =
         g in this && g.permissions.all(ctx::granted) && (g != Grant.FILES || PhoneFiles.accessGranted())
 
+    /** On, and [peerId] is switched on under it. */
+    fun forPeer(peerId: String, g: Grant) = g in this && PeerGrants.has(g.key, peerId)
+
+    /** [allowed], and [peerId] is switched on under it. */
+    fun allowedFor(ctx: Context, peerId: String, g: Grant) = allowed(ctx, g) && PeerGrants.has(g.key, peerId)
+
     fun set(ctx: Context, g: Grant, enabled: Boolean) {
         val was = g in on.value
         prefs.edit { putBoolean(g.key, enabled) }
         on.value = read(prefs::getBoolean)
+        // the computers paired now; one paired later starts off until it's switched on under g
+        if (enabled && !was) PeerGrants.replace(g.key, Ferry.peers.value.map { it.id })
         if (!enabled) revoked(ctx, g) else when (g) {
-            // the computers paired now; one paired later starts off until it's allowed under Files
-            Grant.FILES -> if (!was) FilesPeers.replace(Ferry.peers.value.map { it.id })
             Grant.MEDIA -> FerryListener.instance?.refreshMedia()
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
             Grant.CAMERA -> PhoneCamera.apply(ctx)
             Grant.SOUND -> PhoneAudio.apply(ctx)
+            else -> {}
+        }
+    }
+
+    /** One computer switched on or off under [g] (which stays on for the others). */
+    fun setPeer(ctx: Context, g: Grant, peerId: String, allowed: Boolean) {
+        PeerGrants.set(g.key, peerId, allowed)
+        when (g) {
+            Grant.REMOTE -> RemoteAccess.apply(ctx)
+            Grant.CAMERA -> PhoneCamera.apply(ctx)
+            Grant.SOUND -> PhoneAudio.apply(ctx)
+            Grant.MEDIA -> if (!allowed) Outbox.sendAlways(peerId, FerryListener.CLEARED)
             else -> {}
         }
     }
@@ -93,43 +115,86 @@ object Grants {
     }
 
     private fun revoked(ctx: Context, g: Grant) {
+        if (g == Grant.MEDIA) Ferry.peers.value.forEach { Outbox.sendAlways(it.id, FerryListener.CLEARED) } // clear the computers' stale now-playing
+        PeerGrants.replace(g.key, emptyList())
         when (g) {
             Grant.RING -> Ringer.stop(ctx)
-            Grant.MEDIA -> Outbox.broadcast(FerryListener.CLEARED) // clear the Mac's stale now-playing
             Grant.CALLS -> FerryService.instance?.let(Calls::sync)
             Grant.REMOTE -> RemoteAccess.apply(ctx)
             Grant.CAMERA -> PhoneCamera.apply(ctx)
             Grant.SOUND -> PhoneAudio.apply(ctx)
-            Grant.FILES -> FilesPeers.replace(emptyList())
             else -> {}
         }
     }
+
+    /** The feature an event from this phone belongs to: a computer gets it only when switched on under it. */
+    fun of(e: FfiEvent): Grant? = when (e) {
+        is FfiEvent.Notification, is FfiEvent.NotificationRemoved -> Grant.NOTIFICATIONS
+        is FfiEvent.NowPlaying -> Grant.MEDIA
+        is FfiEvent.Battery -> Grant.BATTERY
+        is FfiEvent.SmsThreads, is FfiEvent.SmsMessages, is FfiEvent.SmsNew, is FfiEvent.SmsRead, is FfiEvent.Code -> Grant.MESSAGES
+        is FfiEvent.Call, is FfiEvent.CallLog -> Grant.CALLS
+        is FfiEvent.Dnd -> Grant.DND
+        is FfiEvent.Clipboard, is FfiEvent.ClipboardItem -> Grant.CLIPBOARD
+        is FfiEvent.Link -> Grant.LINKS
+        is FfiEvent.FsList -> Grant.FILES
+        else -> null
+    }
+
+    /** Whether [peerId] may get [e] from this phone. */
+    fun mayGet(peerId: String, e: FfiEvent) = of(e)?.let { forPeer(peerId, it) } ?: true
 }
 
 /**
- * Which paired computers may browse and copy this phone's files while Files is on. Turning Files on
- * allows the computers paired at that moment; a computer paired later can't browse until it's
- * switched on under Files, and forgetting a computer drops it.
+ * Which paired computers each feature (a [Grant]'s key, or [CONTROL] for Share Cursor) is switched on
+ * for. A computer paired after a feature was turned on starts off under it; forgetting a computer
+ * drops it everywhere.
  */
-object FilesPeers {
-    private const val KEY = "files_peers"
+object PeerGrants {
+    /** Share Cursor: tapping and typing on this phone (the Ferry control accessibility service). */
+    const val CONTROL = "control"
+    private const val MIGRATED = "peer_grants_v1"
     private var prefs: SharedPreferences? = null
-    val allowed = MutableStateFlow<Set<String>>(emptySet())
+    val allowed = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    private val keys get() = Grant.entries.map { it.key } + CONTROL
+
+    /** Files kept its list under this name before the other features had one. */
+    private fun prefKey(key: String) = if (key == Grant.FILES.key) "files_peers" else "peers_$key"
 
     fun init(p: SharedPreferences) {
         prefs = p
-        allowed.value = p.getStringSet(KEY, emptySet()).orEmpty().toSet()
+        allowed.value = keys.associateWith { p.getStringSet(prefKey(it), emptySet()).orEmpty().toSet() }
     }
 
-    operator fun contains(peerId: String) = peerId in allowed.value
+    fun peers(key: String) = allowed.value[key].orEmpty()
 
-    fun set(peerId: String, on: Boolean) = replace(if (on) allowed.value + peerId else allowed.value - peerId)
+    fun has(key: String, peerId: String) = peerId in peers(key)
 
-    fun replace(peers: Collection<String>) {
+    fun set(key: String, peerId: String, on: Boolean) = replace(key, if (on) peers(key) + peerId else peers(key) - peerId)
+
+    fun replace(key: String, peers: Collection<String>) {
         val s = peers.toSet()
-        prefs?.edit { putStringSet(KEY, s) }
-        allowed.value = s
+        prefs?.edit { putStringSet(prefKey(key), s) }
+        allowed.value = allowed.value + (key to s)
     }
+
+    fun forget(peerId: String) = keys.forEach { if (has(it, peerId)) set(it, peerId, false) }
+
+    /**
+     * Once, the first time the paired computers are known: before these lists, a switch that was on
+     * applied to every computer, so the computers paired then keep what they had. Files had its own list.
+     */
+    fun migrate(on: Set<Grant>, paired: List<String>) {
+        val p = prefs ?: return
+        if (p.getBoolean(MIGRATED, false)) return
+        upgrade(on, paired).forEach { (k, v) -> replace(k, v) }
+        p.edit { putBoolean(MIGRATED, true) }
+    }
+
+    /** What [migrate] keeps: every switch that is on (and Share Cursor), for the computers paired now. */
+    fun upgrade(on: Set<Grant>, paired: List<String>): Map<String, Set<String>> =
+        (on - Grant.FILES).associate { it.key to paired.toSet() } + (CONTROL to paired.toSet())
 }
 
 fun Context.granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED

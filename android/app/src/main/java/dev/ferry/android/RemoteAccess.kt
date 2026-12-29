@@ -25,7 +25,7 @@ object RemoteAccess {
     fun apply(ctx: Context) {
         val node = Ferry.node.value ?: return
         val on = Grant.REMOTE in Grants
-        node.setRemotePhonePeers(if (on) Ferry.peers.value.map { it.id } else emptyList())
+        node.setRemotePhonePeers(Ferry.allowedPeers(Grant.REMOTE))
         if (on) find(ctx.applicationContext) else stop(ctx.applicationContext)
         node.setAdbTarget(if (on) port.toUShort() else 0u)
     }

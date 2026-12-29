@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ferry.android.screen.ControlService
+import dev.ferry.android.screen.Screen
 import dev.ferry.android.screen.ScreenPrefs
 import dev.ferry.core.FfiPeer
 import dev.ferry.core.coreVersion
@@ -370,7 +371,7 @@ private fun SharingPage(ui: HomeUi, open: (Page) -> Unit) {
     val ctx = LocalContext.current
     val peers by Ferry.peers.collectAsStateWithLifecycle()
     val on by Grants.on.collectAsStateWithLifecycle()
-    val filesPeers by FilesPeers.allowed.collectAsStateWithLifecycle()
+    val perPeer by PeerGrants.allowed.collectAsStateWithLifecycle()
     // Before pairing the switches mean nothing (unless one is still on).
     if (peers.isEmpty() && on.isEmpty()) {
         Text("Pair a computer first. Then choose here what it can see and use.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
@@ -378,23 +379,26 @@ private fun SharingPage(ui: HomeUi, open: (Page) -> Unit) {
     }
     Text("Your computers see only what you turn on.", Modifier.padding(top = 0.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
     Group("From this phone to your computer") {
-        TO_COMPUTER.forEachIndexed { i, g -> GrantRow(g, g in on, ui.onGrant, first = i == 0) }
+        TO_COMPUTER.forEachIndexed { i, g ->
+            GrantRow(g, g in on, ui.onGrant, first = i == 0)
+            PeerRows(g, g in on, peers, perPeer)
+        }
         if (Grant.NOTIFICATIONS in on && !ui.listenerOn) Fix("Notification access is off, so notifications can't reach your computers.") { ui.onFix(Grant.NOTIFICATIONS) }
     }
     if (Grant.CALLS in on) Note("To talk on your Mac, pair the phone with the Mac in Bluetooth settings, then turn on Talk on the Mac (trial) in Ferry's settings on the Mac.")
     Group("Both ways") {
-        BOTH_WAYS.forEachIndexed { i, g -> GrantRow(g, g in on, ui.onGrant, first = i == 0) }
+        BOTH_WAYS.forEachIndexed { i, g ->
+            GrantRow(g, g in on, ui.onGrant, first = i == 0)
+            PeerRows(g, g in on, peers, perPeer)
+        }
         if (Grant.MEDIA in on && !ui.listenerOn) Fix("Notification access is off, so media controls can't reach your computers.") { ui.onFix(Grant.MEDIA) }
         if (Grant.DND in on && !ui.dndAccess) Fix("Do Not Disturb access is off, so your Mac can't change Do Not Disturb here.") { ui.onFix(Grant.DND) }
     }
     Group("Your computer can use") {
         COMPUTER_USES.forEachIndexed { i, g ->
             GrantRow(g, g in on, ui.onGrant, first = i == 0, unavailable = if (g == Grant.FILES) PhoneFiles.unavailable() else null, detail = true)
-            // per computer: only the ones switched on here can browse
-            if (g == Grant.FILES && g in on) peers.forEach { p ->
-                Line(60)
-                SwitchRow(p.name, p.id in filesPeers, if (p.id in filesPeers) "Can browse and copy this phone's files" else "Can't browse this phone's files", inset = 60) { FilesPeers.set(p.id, it) }
-            }
+            // Files always lists the computers: only the ones switched on here can browse
+            PeerRows(g, g in on, peers, perPeer, always = g == Grant.FILES)
         }
         val control by ControlService.instance.collectAsStateWithLifecycle()
         val controlOn = control != null
@@ -403,6 +407,15 @@ private fun SharingPage(ui: HomeUi, open: (Page) -> Unit) {
         Line(60)
         SwitchRow("Cursor and keyboard", controlOn, "Your Mac can tap, scroll and type here with Share Cursor", Icons.pointer, Color(0xFF8E8E93)) { ui.onControl(controlOn) }
         if (controlOn) {
+            // each computer needs its own yes: the service alone lets none of them in
+            val allowed = perPeer[PeerGrants.CONTROL].orEmpty()
+            peers.filter { it.platform in COMPUTERS }.forEach { p ->
+                Line(60)
+                SwitchRow(p.name, p.id in allowed, if (p.id in allowed) "Can tap and type here" else "Can't tap or type here", inset = 60) {
+                    PeerGrants.set(PeerGrants.CONTROL, p.id, it)
+                    if (!it) Screen.stopFor(p.id)
+                }
+            }
             Line(60)
             SwitchRow("Keep awake while sharing the cursor", awake, inset = 60) { ScreenPrefs.setKeepAwake(ctx, it) }
         }
@@ -423,6 +436,25 @@ private fun SharingPage(ui: HomeUi, open: (Page) -> Unit) {
             ActionRow("Turn off all sharing", enabled = on.isNotEmpty(), color = MaterialTheme.colorScheme.error) { Grants.allOff(ctx) }
         }
         Note("Turn on all leaves Camera, Sound and Remote phone off.")
+    }
+}
+
+/**
+ * Under a switch that's on: one row per computer, since each needs its own yes. Shown when there's a
+ * choice to make (several computers, or one not switched on), or always for [always].
+ */
+@Composable
+private fun PeerRows(g: Grant, on: Boolean, peers: List<FfiPeer>, perPeer: Map<String, Set<String>>, always: Boolean = false) {
+    if (!on) return
+    val ctx = LocalContext.current
+    val allowed = perPeer[g.key].orEmpty()
+    val computers = peers.filter { it.platform in COMPUTERS }
+    if (!always && computers.size < 2 && computers.all { it.id in allowed }) return
+    computers.forEach { p ->
+        Line(60)
+        SwitchRow(p.name, p.id in allowed, if (p.id in allowed) "Gets ${g.label.lowercase()}" else "Doesn't get ${g.label.lowercase()}", inset = 60) {
+            Grants.setPeer(ctx, g, p.id, it)
+        }
     }
 }
 

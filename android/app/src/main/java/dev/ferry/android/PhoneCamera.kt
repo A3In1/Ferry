@@ -48,13 +48,14 @@ object PhoneCamera : FfiCameraSource {
         val node = Ferry.node.value ?: return
         val on = Grants.allowed(context, Grant.CAMERA)
         node.setCameraSource(if (on) this else null)
-        node.setCameraPeers(if (on) Ferry.peers.value.map { it.id } else emptyList())
+        node.setCameraPeers(if (on) Ferry.allowedPeers(Grant.CAMERA) else emptyList())
     }
 
     @Synchronized
     override fun start(peerId: String, lens: UByte, width: UShort, height: UShort, fps: UByte, codec: UByte, feed: CameraFeed): String {
         val c = ctx ?: return "Open Ferry on the phone"
         if (!Grants.allowed(c, Grant.CAMERA)) return "Camera isn't allowed on the phone"
+        if (!Grants.allowedFor(c, peerId, Grant.CAMERA)) return "This computer isn't switched on under Camera on the phone"
         if (running != null) return "The phone's camera is already in use by Ferry"
         val req = Request(lens.toInt(), width.toInt(), height.toInt(), fps.toInt().coerceIn(1, 60), codec.toInt())
         // the foreground service first: without it Android stops the camera when the screen locks

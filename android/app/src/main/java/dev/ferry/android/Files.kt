@@ -18,7 +18,7 @@ import java.io.File
 
 const val FILES_TAG = "FerryFiles"
 
-/** The Files grant: a paired Mac allowed in [FilesPeers] lists folders under shared storage and asks for files (FsListRequest / FsGet). */
+/** The Files grant: a paired Mac switched on in [PeerGrants] lists folders under shared storage and asks for files (FsListRequest / FsGet). */
 object PhoneFiles {
     const val MAX_ENTRIES = 2000
     /** Most files one folder download sends; past this the rest is left out (and the user told). */
@@ -129,7 +129,7 @@ object PhoneFiles {
     }
 
     private fun refused(peerId: String): String? =
-        refusal(unavailable(), Grant.FILES in Grants, peerId in FilesPeers, accessGranted())
+        refusal(unavailable(), Grant.FILES in Grants, PeerGrants.has(Grant.FILES.key, peerId), accessGranted())
 
     private fun root(): File = Environment.getExternalStorageDirectory()
 
