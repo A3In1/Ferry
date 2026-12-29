@@ -24,3 +24,6 @@ blake3.workspace = true
 anyhow.workspace = true
 tempfile = "3"
 serde_json.workspace = true
+# examples/interop.rs: events from the test vectors, the phone's unlock key
+prost.workspace = true
+ring = "0.17"
