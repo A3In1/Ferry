@@ -1,0 +1,6 @@
+# Files that tests compare byte for byte with what the code generates: the same line endings on
+# every system (Git for Windows would otherwise check them out with CRLF).
+testvectors/** text eol=lf
+docs/capabilities.md text eol=lf
+proto/proto/*.proto text eol=lf
+proto/tests/*.txt text eol=lf
