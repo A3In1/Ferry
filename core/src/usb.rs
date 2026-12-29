@@ -765,6 +765,10 @@ mod tests {
             let mut buf = vec![0u8; MAX_DATAGRAM];
             let mut seen_tx = Some(seen_tx);
             let mut r = tokio::io::BufReader::with_capacity(4096, &mut far);
+            // paced against a clock, not frame by frame: Windows' timers round each short sleep
+            // up, which made this radio slower than 200 KiB/s there
+            let start = tokio::time::Instant::now();
+            let mut sent = 0u64;
             while let Ok(Some(n)) = read_frame(&mut r, &mut buf).await {
                 if n == 7
                     && buf[0] == 0xff
@@ -772,8 +776,9 @@ mod tests {
                 {
                     let _ = t.send(std::time::Instant::now());
                 }
-                let us = (n as u64 + 2) * 1_000_000 / (200 << 10);
-                tokio::time::sleep(Duration::from_micros(us)).await;
+                sent += n as u64 + 2;
+                let due = start + Duration::from_micros(sent * 1_000_000 / (200 << 10));
+                tokio::time::sleep_until(due).await;
             }
         });
         let junk = vec![1u8; 1200];
