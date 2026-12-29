@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "ferry-core"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "ferry-desktop"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "ferry-proto"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "prost",
  "prost-build",
