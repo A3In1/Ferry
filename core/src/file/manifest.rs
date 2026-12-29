@@ -1234,15 +1234,22 @@ impl SendCtx<'_> {
             let mut pause = self.pause.clone();
             let mut bytes = 0u64;
             for job in jobs {
-                if let Some(p) = pause.as_mut() {
-                    // paused: open nothing new until continued (or the send ends)
-                    while *p.borrow() {
-                        if p.changed().await.is_err() {
-                            break;
+                let permit = loop {
+                    if let Some(p) = pause.as_mut() {
+                        // paused: open nothing new until continued (or the send ends)
+                        while *p.borrow() {
+                            if p.changed().await.is_err() {
+                                break;
+                            }
                         }
                     }
-                }
-                let permit = sem.clone().acquire_owned().await?;
+                    let permit = sem.clone().acquire_owned().await?;
+                    // paused while waiting for a free stream: wait again rather than start it
+                    match &pause {
+                        Some(p) if *p.borrow() && p.has_changed().is_ok() => drop(permit),
+                        _ => break permit,
+                    }
+                };
                 let (conn, id, events, cancel) = (
                     self.conn.clone(),
                     self.id,
