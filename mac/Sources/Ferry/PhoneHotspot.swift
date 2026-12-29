@@ -139,10 +139,12 @@ final class PhoneHotspot {
     /// without Location access, so the scan may find nothing; the person then joins from the
     /// Wi-Fi menu (the notification says the hotspot is on).
     nonisolated private static func join(_ d: Details) -> Bool {
+        // never an open network (details kept before those were refused): anyone could use its name
+        guard hotspotDetailsProblem(ssid: d.ssid, password: d.password) == nil else { return false }
         guard let wifi = CWWiFiClient.shared().interface(), wifi.powerOn() else { return false }
         guard let network = (try? wifi.scanForNetworks(withName: d.ssid))?.first else { return false }
         do {
-            try wifi.associate(to: network, password: d.password.isEmpty ? nil : d.password)
+            try wifi.associate(to: network, password: d.password)
             return true
         } catch {
             return false

@@ -153,17 +153,22 @@ impl Watch {
 }
 
 /// A hotspot name the computer will join: 1 to 32 bytes, no control characters. A WPA2
-/// passphrase is 8 to 63 printable ASCII characters (or empty for an open network).
+/// passphrase is 8 to 63 printable ASCII characters. Never an open network: a computer joins by
+/// name, so anyone nearby could put up a network with that name and take its traffic.
 pub fn valid_details(ssid: &str, password: &str) -> Result<(), &'static str> {
     if ssid.is_empty() || ssid.len() > 32 || ssid.chars().any(char::is_control) {
         return Err("The hotspot name should be 1 to 32 characters.");
     }
-    if !password.is_empty()
-        && (password.len() < 8
-            || password.len() > 63
-            || !password
-                .chars()
-                .all(|c| c.is_ascii() && !c.is_ascii_control()))
+    if password.is_empty() {
+        return Err(
+            "Ferry shares only a hotspot with a password. Set one in the phone's hotspot settings.",
+        );
+    }
+    if password.len() < 8
+        || password.len() > 63
+        || !password
+            .chars()
+            .all(|c| c.is_ascii() && !c.is_ascii_control())
     {
         return Err("The hotspot password should be 8 to 63 letters, digits or symbols.");
     }
@@ -277,7 +282,7 @@ mod tests {
 
     #[test]
     fn details_are_checked() {
-        assert!(valid_details("Pixel", "").is_ok());
+        assert!(valid_details("Pixel", "").is_err()); // open: anyone could pose as it
         assert!(valid_details("Pixel", "longenough").is_ok());
         assert!(valid_details("", "longenough").is_err());
         assert!(valid_details(&"x".repeat(33), "").is_err());
