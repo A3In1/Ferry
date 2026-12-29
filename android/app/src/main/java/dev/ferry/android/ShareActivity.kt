@@ -17,7 +17,12 @@ class ShareActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uris = sharedUris(intent)
+        val all = sharedUris(intent)
+        val uris = all.filter { acceptable(it.scheme, it.authority, packageName) }
+        if (uris.size < all.size) {
+            Ferry.toast(this, "Ferry sends only files an app shares, not files from a path")
+            if (uris.isEmpty()) return finish()
+        }
         if (uris.isEmpty()) {
             shareText(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
             finish()
@@ -48,6 +53,18 @@ class ShareActivity : ComponentActivity() {
         val (grant, event) = if (url != null) Grant.LINKS to FfiEvent.Link(url) else Grant.CLIPBOARD to Clip.item(text, sensitive = false)
         if (grant !in Grants) return Ferry.toast(this, "Turn on ${grant.label} in Ferry to send this")
         Ferry.sendEvent(this, event, if (url != null) "Link sent to your computer" else "Text sent to your computer's clipboard")
+    }
+
+    companion object {
+        /**
+         * Only content the sharing app hands over (content://, its grant). Not file:// paths or
+         * Ferry's own files: Ferry would open those with its own access, which the app that
+         * started this screen may not have (Ferry's keys folder, contacts).
+         */
+        fun acceptable(scheme: String?, authority: String?, ownPackage: String): Boolean =
+            scheme.equals("content", ignoreCase = true) &&
+                !authority.isNullOrEmpty() &&
+                authority.split(';').none { it == ownPackage || it.startsWith("$ownPackage.") }
     }
 
     private fun sharedUris(intent: Intent): List<Uri> = when (intent.action) {

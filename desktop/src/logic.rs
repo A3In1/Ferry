@@ -241,10 +241,16 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Atomic replace, like the core's trust store.
+    /// Atomic replace, like the core's trust store. Readable by this user only: saved commands
+    /// can hold tokens.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new();
+        f.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut f, 0o600);
+        std::io::Write::write_all(&mut f.open(&tmp)?, &serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(tmp, path)
     }
 
@@ -760,6 +766,34 @@ pub fn web_modifiers(ctrl: bool, shift: bool, alt: bool, meta: bool) -> u8 {
     (ctrl as u8) | (shift as u8) << 1 | (alt as u8) << 2 | (meta as u8) << 3
 }
 
+/// The default folder for received files: Downloads/Ferry, or Ferry in the home folder's
+/// Downloads when the system names none, or in Ferry's own data folder without a home folder.
+pub fn default_download_dir(
+    downloads: Option<&Path>,
+    home: Option<&Path>,
+    data_dir: &Path,
+) -> PathBuf {
+    match (downloads, home) {
+        (Some(d), _) => d.join("Ferry"),
+        (None, Some(h)) => h.join("Downloads").join("Ferry"),
+        (None, None) => data_dir.join("Downloads"),
+    }
+}
+
+/// Makes a folder of Ferry's own readable by this user only (Unix; Windows folders under the
+/// profile are already the user's).
+pub fn keep_private(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            tracing::warn!("couldn't make Ferry's data folder private: {e}");
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1122,5 +1156,37 @@ mod tests {
                 "{c}"
             );
         }
+    }
+
+    #[test]
+    fn received_files_never_go_to_the_shared_temp_folder() {
+        let data = Path::new("/data/ferry");
+        assert_eq!(
+            default_download_dir(Some(Path::new("/h/Dl")), Some(Path::new("/h")), data),
+            Path::new("/h/Dl/Ferry")
+        );
+        assert_eq!(
+            default_download_dir(None, Some(Path::new("/h")), data),
+            Path::new("/h/Downloads/Ferry")
+        );
+        assert_eq!(
+            default_download_dir(None, None, data),
+            Path::new("/data/ferry/Downloads")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_and_data_folder_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        Settings::default().save(&path).unwrap();
+        Settings::default().save(&path).unwrap(); // replacing keeps it private
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        keep_private(dir.path());
+        let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

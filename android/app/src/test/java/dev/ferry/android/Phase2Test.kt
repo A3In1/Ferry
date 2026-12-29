@@ -10,6 +10,19 @@ import org.junit.Test
 
 class Phase2Test {
     @Test
+    fun shareSheetTakesOnlyWhatAnAppHandsOver() {
+        val own = "dev.ferry.android"
+        assertTrue(ShareActivity.acceptable("content", "com.android.providers.media.documents", own))
+        assertTrue(ShareActivity.acceptable("CONTENT", "com.example.files", own))
+        assertFalse(ShareActivity.acceptable("file", "", own)) // /data/data/dev.ferry.android/...
+        assertFalse(ShareActivity.acceptable("file", null, own))
+        assertFalse(ShareActivity.acceptable("content", "$own.captures", own))
+        assertFalse(ShareActivity.acceptable("content", own, own))
+        assertFalse(ShareActivity.acceptable("content", null, own))
+        assertFalse(ShareActivity.acceptable(null, "com.example.files", own))
+    }
+
+    @Test
     fun grantsDefaultOff() {
         assertEquals(emptySet<Grant>(), Grants.read { _, default -> default })
         assertEquals(setOf(Grant.RING), Grants.read { key, default -> if (key == "ring") true else default })

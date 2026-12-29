@@ -45,7 +45,8 @@ fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
     fn go(base: &Path, d: &Path, out: &mut Vec<(String, Vec<u8>)>) {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
             let p = e.path();
-            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            // `/` between folders on every system, as the names were sent
+            let rel = (p.strip_prefix(base).unwrap().to_string_lossy()).replace('\\', "/");
             if rel.starts_with(PARTIAL_DIR) {
                 continue;
             }
