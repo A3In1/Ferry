@@ -40,6 +40,7 @@
     const nav = document.getElementById('nav');
     if (toggle && nav) {
       const set = (open) => {
+        root.classList.add('menu-used');
         toggle.setAttribute('aria-expanded', String(open));
         root.classList.toggle('menu-open', open);
       };
