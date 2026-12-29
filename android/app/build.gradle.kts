@@ -18,7 +18,7 @@ android {
         targetSdk = 37
         // scripts/check-version.sh keeps this in step with the other apps
         versionCode = 100
-        versionName = "1.0.0"
+        versionName = "0.1.0"
         // Only ABIs we built libferry_ffi.so for (JNA ships more); x86_64 = `build-android.sh --x86_64`.
         ndk {
             abiFilters += "arm64-v8a"

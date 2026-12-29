@@ -16,7 +16,7 @@ settings:
     DEVELOPMENT_TEAM: ""
     TARGETED_DEVICE_FAMILY: "1,2"
     # scripts/check-version.sh keeps this in step with the other apps
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "100"
 targets:
   # Not "Ferry": that is also the Mac app's target in ../mac, and xcodebuild picked that scheme.

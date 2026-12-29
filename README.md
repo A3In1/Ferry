@@ -270,7 +270,7 @@ and open `Ferry.xcodeproj`. CI builds it for the simulator.
 
 ## P8 status (phone features and release 1.0)
 
-Every app is version 1.0.0 (`scripts/check-version.sh`, checked in CI). A version tag (`v1.0.0`)
+Every app is version 0.1.0 (`scripts/check-version.sh`, checked in CI). A version tag (`v0.1.0`)
 runs `.github/workflows/release.yml`, which builds Android (Play bundle, Play and full APKs), Mac,
 Linux (.deb, AppImage, Flatpak) and Windows (MSI, installer) and puts them on a draft GitHub
 release. Signing and notarisation run only when their secrets are set. Nothing is published: the
