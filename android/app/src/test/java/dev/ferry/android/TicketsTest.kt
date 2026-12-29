@@ -1,6 +1,7 @@
 package dev.ferry.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,5 +75,24 @@ class TicketsTest {
         assertEquals("192.168.1.2:4000", Tickets.hostPort("192.168.1.2", 0, 4000))
         assertEquals("[2001:db8::1]:4000", Tickets.hostPort("2001:db8::1", 0, 4000))
         assertEquals("[fe80::1%3]:4000", Tickets.hostPort("fe80::1%wlan0", 3, 4000))
+    }
+
+    @Test
+    fun pairingLinksStayOnThisNetwork() {
+        val own = listOf(java.net.InetAddress.getByName("192.168.1.20"), java.net.InetAddress.getByName("2001:db8:1:2::20"))
+        assertTrue(Tickets.isLocal("192.168.1.5:4433", own))
+        assertTrue(Tickets.isLocal("10.0.0.2:1", own))
+        assertTrue(Tickets.isLocal("[fe80::1%3]:1", own))
+        assertTrue(Tickets.isLocal("[fd12::1]:1", own))
+        assertTrue(Tickets.isLocal("[2001:db8:1:2::9]:1", own)) // the phone's own /64
+        assertFalse(Tickets.isLocal("[2001:db8:9:9::9]:1", own))
+        assertFalse(Tickets.isLocal("203.0.113.7:4433", own))
+        assertFalse(Tickets.isLocal("example.com:443", own))
+        assertFalse(Tickets.isLocal("abc:1", own))
+        val t = "ferry://pair?v=1&id=x&s=00&n=Mac&a=203.0.113.7:1,192.168.1.5:2"
+        assertEquals("ferry://pair?v=1&id=x&s=00&n=Mac&a=192.168.1.5:2", Tickets.localOnly(t, own))
+        assertNull(Tickets.localOnly("ferry://pair?v=1&id=x&s=00&n=Mac&a=203.0.113.7:1", own))
+        val none = "ferry://pair?v=1&id=x&s=00&n=Mac"
+        assertEquals(none, Tickets.localOnly(none, own))
     }
 }

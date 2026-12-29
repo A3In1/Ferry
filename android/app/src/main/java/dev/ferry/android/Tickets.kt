@@ -1,5 +1,7 @@
 package dev.ferry.android
 
+import java.net.Inet6Address
+import java.net.InetAddress
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Pure helpers (unit-tested on the JVM). */
@@ -45,6 +47,35 @@ object Tickets {
     fun withAddrs(ticket: String, addrs: List<String>): String {
         val parts = ticket.removePrefix(PREFIX).split('&').filterNot { it.startsWith("a=") }
         return PREFIX + (parts + ("a=" + addrs.take(16).joinToString(","))).joinToString("&")
+    }
+
+    /**
+     * A pairing link from outside the app with only the addresses on this phone's own network:
+     * private IPv4, IPv6 link-local and unique-local, or an IPv6 address in one of the phone's own
+     * /64s. Null when it names only other addresses (a web page could point at a computer
+     * anywhere on the internet). A ticket without addresses is found nearby by its id, so it stays.
+     */
+    fun localOnly(ticket: String, own: Collection<InetAddress>): String? {
+        val addrs = ticket.removePrefix(PREFIX).split('&').firstOrNull { it.startsWith("a=") }
+            ?.removePrefix("a=").orEmpty().split(',').filter { it.isNotEmpty() }
+        if (addrs.isEmpty()) return ticket
+        val keep = addrs.filter { isLocal(it, own) }
+        return if (keep.isEmpty()) null else withAddrs(ticket, keep)
+    }
+
+    /** "ip:port" or "[ip%scope]:port" on this phone's own network. Numeric addresses only. */
+    fun isLocal(hostPort: String, own: Collection<InetAddress>): Boolean {
+        val host = if (hostPort.startsWith('[')) hostPort.substringAfter('[').substringBefore(']') else hostPort.substringBeforeLast(':')
+        val literal = host.substringBefore('%')
+        // numeric only, so this never looks a name up
+        val numeric = if (':' in literal) literal.all { it.isDigit() || it in "abcdefABCDEF.:" } else Regex("\\d{1,3}(\\.\\d{1,3}){3}").matches(literal)
+        if (!numeric) return false
+        val ip = runCatching { InetAddress.getByName(literal) }.getOrNull() ?: return false
+        if (ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress) return true
+        if (ip !is Inet6Address) return false
+        val b = ip.address
+        if (b[0].toInt() and 0xFE == 0xFC) return true // unique-local fc00::/7
+        return own.any { it is Inet6Address && !it.isLinkLocalAddress && it.address.copyOfRange(0, 8).contentEquals(b.copyOfRange(0, 8)) }
     }
 
     /** What people type for an 8-digit pairing code: digits, ignoring spaces and dashes. Null if not 8 digits. */
