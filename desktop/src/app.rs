@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -745,6 +745,10 @@ impl App {
         let had = self.hotspots.lock().unwrap().contains_key(&peer);
         if forget {
             self.hotspots.lock().unwrap().remove(&peer);
+            if had {
+                // the phone took its hotspot back: the system's saved network goes too
+                std::thread::spawn(crate::hotspot::leave);
+            }
         } else if ferry_core::hotspot::valid_details(&d.ssid, &d.password).is_err() {
             tracing::info!("ignored hotspot details that can't be used");
             return;
@@ -1121,7 +1125,9 @@ async fn pair_ticket(app: State<'_, Arc<App>>, ticket: String) -> CmdResult<Stri
 
 #[tauri::command]
 fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
-    app.node()?.forget_peer(&id).map_err(err)?;
+    // The core removes the device before it picks a new presence key, which can fail (a locked
+    // key store): everything it was allowed here goes even then, and the error is shown after.
+    let forgotten = app.node()?.forget_peer(&id).map_err(err);
     app.phones.lock().unwrap().clear(&id);
     // paired again later, it starts with nothing allowed
     let mut s = app.settings();
@@ -1142,9 +1148,11 @@ fn forget(app: State<'_, Arc<App>>, id: String) -> CmdResult<()> {
         };
         std::thread::spawn(move || {
             let _ = crate::hotspot::save(store.as_ref(), &id, &none);
+            crate::hotspot::leave(); // the system's saved network holds the password too
         });
     }
-    s.save(&app.settings_path()).map_err(err)
+    s.save(&app.settings_path()).map_err(err)?;
+    forgotten
 }
 
 #[tauri::command]
@@ -1221,7 +1229,9 @@ fn set_settings(app: State<'_, Arc<App>>, mut settings: Settings) -> CmdResult<(
 
 #[tauri::command]
 fn download_dir(app: State<'_, Arc<App>>) -> String {
-    download_folder(&app.settings()).display().to_string()
+    download_folder(&app.settings(), &app.data_dir)
+        .display()
+        .to_string()
 }
 
 /// Texts (P6.8): asks the phone for its conversations; they arrive as "sms-threads".
@@ -1676,11 +1686,16 @@ async fn drop_send(
         .map_err(|e| format!("{e:#}"))
 }
 
-fn download_folder(s: &Settings) -> PathBuf {
+/// Where received files go: the chosen folder, else Downloads/Ferry. Never the shared temp
+/// folder, where another user on the computer could make the folder first and read or swap files.
+fn download_folder(s: &Settings, data_dir: &Path) -> PathBuf {
     s.download_dir.clone().unwrap_or_else(|| {
-        directories::UserDirs::new()
-            .and_then(|u| u.download_dir().map(|d| d.join("Ferry")))
-            .unwrap_or_else(|| std::env::temp_dir().join("Ferry"))
+        let user = directories::UserDirs::new();
+        crate::logic::default_download_dir(
+            user.as_ref().and_then(|u| u.download_dir()),
+            user.as_ref().map(|u| u.home_dir()),
+            data_dir,
+        )
     })
 }
 
@@ -1688,7 +1703,7 @@ fn download_folder(s: &Settings) -> PathBuf {
 
 async fn start_node(app: Arc<App>) -> anyhow::Result<()> {
     let s = app.settings();
-    let dl = download_folder(&s);
+    let dl = download_folder(&s, &app.data_dir);
     std::fs::create_dir_all(&dl)?;
     let (a1, a2, a3, a4, a5) = (
         app.clone(),
@@ -2841,6 +2856,7 @@ pub fn run() {
             let handle = t.handle().clone();
             let data_dir = t.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            crate::logic::keep_private(&data_dir); // keys, paired devices, saved commands
             let settings = Settings::load(&data_dir.join("settings.json"));
             let app = Arc::new(App {
                 handle: handle.clone(),
