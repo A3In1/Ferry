@@ -422,10 +422,21 @@ impl App {
                     serde_json::json!({ "peer": peer, "state": state, "who": who, "number": c.number }),
                 );
             }
+            // asked first: a paired device mustn't open pages here while nobody is looking
             Some(Kind::Link(l)) if s.open_links && logic::safe_to_open(&l.url) => {
-                if let Err(e) = self.handle.opener().open_url(&l.url, None::<&str>) {
-                    tracing::warn!("open link: {e}");
-                }
+                let who = (self.node().ok())
+                    .and_then(|n| n.peers().into_iter().find(|p| p.id == peer))
+                    .map(|p| p.name)
+                    .unwrap_or_else(|| "Your phone".into());
+                let app = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    let title = format!("Open a link from {who}?");
+                    if app.ask(title, l.url.clone(), "Open", "Not now").await
+                        && let Err(e) = app.handle.opener().open_url(&l.url, None::<&str>)
+                    {
+                        tracing::warn!("open link: {e}");
+                    }
+                });
             }
             // the phone as a remote: only an allowed phone, only commands saved here
             Some(Kind::CommandListRequest(_)) => {

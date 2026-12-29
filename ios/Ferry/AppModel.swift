@@ -367,8 +367,11 @@ final class AppModel {
             put("clip-in", sensitive ? "Copied a password from \(name(of: peer)) for \(expireS) seconds"
                                      : "Copied from \(name(of: peer))")
         case let .link(url):
-            if let u = URL(string: url), u.scheme == "https" || u.scheme == "http" {
-                UIApplication.shared.open(u)
+            // asked first: a paired device mustn't open pages here unasked
+            if let u = URL(string: url), u.scheme == "https" || u.scheme == "http", u.host?.isEmpty == false {
+                question = Question(title: "Open a link from \(name(of: peer))?", message: u.absoluteString, yes: "Open") { yes in
+                    if yes { UIApplication.shared.open(u) }
+                }
             }
         default:
             break
