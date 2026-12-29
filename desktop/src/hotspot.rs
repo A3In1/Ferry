@@ -26,7 +26,10 @@ fn entry_name(peer: &str) -> String {
 /// What the phone shared, or `None`. `store`: the OS key store (`crate::keys::OsKeyStore`).
 pub fn load(store: &dyn ferry_core::keystore::KeyStore, peer: &str) -> Option<Details> {
     let bytes = store.get(&entry_name(peer)).ok().flatten()?;
-    serde_json::from_slice(&bytes).ok()
+    let d: Details = serde_json::from_slice(&bytes).ok()?;
+    // kept before open hotspots were refused: not joined any more
+    ferry_core::hotspot::valid_details(&d.ssid, &d.password).ok()?;
+    Some(d)
 }
 
 /// Saves `details`, or forgets them when the name is empty (the phone stopped sharing).
