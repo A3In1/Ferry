@@ -317,9 +317,9 @@ debugging turned on at the phone first.
 | P10.3 Viewers: Windows and Linux (WebCodecs); the laptop's own login first each session (Windows Hello, polkit); an ongoing notification on the phone while a computer is connected; ending the session stops the server and turns wireless debugging off | ✅ builds and unit tests; ⏳ [D15] |
 | P10.4 iPhone Mirroring item on the Mac for iPhones; Extend Unlock guidance | ✅ link; guidance text not yet |
 
-Open decision (yours): starting a session while the phone is far away needs wireless debugging
-turned back on. For now you turn it on at the phone; the alternative is a one-time
-WRITE_SECURE_SETTINGS grant over USB so Ferry can turn it on itself.
+Decided (1 January 2027): starting a session while the phone is far away needs wireless
+debugging turned back on, and you turn it on at the phone. Ferry gets no WRITE_SECURE_SETTINGS
+grant and never turns it on itself; ending a session turns it off.
 
 ## P11 status (phone as camera)
 
