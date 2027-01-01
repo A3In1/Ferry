@@ -191,7 +191,12 @@
       for (let i = ripples.length - 1; i >= 0; i--) if (now - ripples[i].born > 3200) ripples.splice(i, 1);
       const small = w < 700;
       waves(t, now, sy, h * 0.5 - sy * 0.55, small ? 22 : 34, small ? 12 : 14, 1);
-      waves(t, now, sy, h * 1.15 - (sy - h * 1.4) * 0.35, small ? 14 : 20, small ? 16 : 20, 0.55);
+      // the deeper band keeps coming round as you scroll, so every section has some moving water
+      const deepIn = Math.max(0, Math.min(1, (sy - h * 0.4) / (h * 0.6)));
+      if (deepIn > 0) {
+        const loop = (sy * 0.35) % (h * 1.6);
+        waves(t, now, sy, h * 1.25 - loop, small ? 14 : 20, small ? 16 : 20, 0.6 * deepIn);
+      }
 
       // specks drifting up through the water; the pointer pushes them aside
       const speckA = 0.18 + 0.5 * Math.min(1, depth * 1.6);
