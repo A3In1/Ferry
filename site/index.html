@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
   <title>Ferry: your phone and your computers, working as one</title>
   <meta name="description" content="Ferry moves files, the clipboard, links, texts and calls between your phone and your computers. Free and open source for Mac, Windows, Linux, Android, iPhone and iPad.">
   <link rel="icon" href="icon.png">
@@ -15,6 +15,7 @@
   <script src="download.js" defer></script>
 </head>
 <body>
+  <canvas id="sea" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="top" id="top">
@@ -36,10 +37,6 @@
 
   <main id="main">
     <section class="hero">
-      <div class="glow g1" aria-hidden="true"></div>
-      <div class="glow g2" aria-hidden="true"></div>
-      <div class="glow g3" aria-hidden="true"></div>
-
       <div class="hero-in">
         <div class="hero-copy">
           <p class="eyebrow rise">Free and open source · No account</p>
@@ -53,7 +50,7 @@
           <p class="rise d4"><a class="more" href="#all">All systems and files <span aria-hidden="true">→</span></a></p>
         </div>
 
-        <div class="scene rise d2" aria-hidden="true">
+        <div class="scene rise d2" id="scene" aria-hidden="true">
           <svg viewBox="0 0 520 380" class="scene-svg">
             <defs>
               <linearGradient id="screenA" x1="0" y1="0" x2="1" y2="1">
@@ -95,6 +92,7 @@
             <circle cx="148" cy="214" r="5" class="dot"/>
             <circle cx="380" cy="200" r="5" class="dot"/>
           </svg>
+          <p class="scene-hint">Tap the water to send another file across</p>
         </div>
       </div>
 
@@ -108,52 +106,53 @@
         <p class="kicker reveal">What Ferry does</p>
         <h2 class="reveal">Everything moves where you need it</h2>
         <div class="features">
-          <article class="card reveal">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 19h14"/></svg>
             <h3>Send anything</h3>
             <p>Files of any size go straight to your other device and pick up where they stopped if the connection drops.</p>
           </article>
-          <article class="card reveal d1">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M10 4h4v2h-4z"/></svg>
             <h3>One clipboard</h3>
             <p>Copy on your phone, paste on your computer. Passwords are marked sensitive and never kept in a history.</p>
           </article>
-          <article class="card reveal d2">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.6 0l3-3a4 4 0 0 0-5.6-5.6l-1 1"/><path d="M14 10a4 4 0 0 0-5.6 0l-3 3a4 4 0 0 0 5.6 5.6l1-1"/></svg>
             <h3>Links follow you</h3>
             <p>Share a page from your phone and Ferry offers to open it on your computer.</p>
           </article>
-          <article class="card reveal">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>
             <h3>Texts and calls</h3>
             <p>Read and answer your Android phone’s texts, take calls and copy one-time codes with one click.</p>
           </article>
-          <article class="card reveal d1">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3l10 9-5 1 3 6-2 1-3-6-3 3z"/></svg>
             <h3>One mouse and keyboard</h3>
             <p>Push the pointer past the edge of the screen and keep working on the computer next to you.</p>
           </article>
-          <article class="card reveal d2">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>
             <h3>Phone sound, here</h3>
             <p>Hear your phone’s music and videos through your computer’s speakers.</p>
           </article>
-          <article class="card reveal">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>
             <h3>Photos and scans</h3>
             <p>See recent photos on your computer, or take a photo or scan a document on the phone for it.</p>
           </article>
-          <article class="card reveal d1">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5a10 10 0 0 1 14 0M8 15.5a6 6 0 0 1 8 0"/><circle cx="12" cy="18.5" r="1"/></svg>
             <h3>Instant hotspot</h3>
             <p>No internet on the laptop? Ask for your phone’s hotspot from the computer and turn it on with one tap.</p>
           </article>
-          <article class="card reveal d2">
+          <article class="card drop">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="12" height="9" rx="1.5"/><rect x="15" y="9" width="6" height="11" rx="1.5"/><path d="M6 18h7"/></svg>
             <h3>Your phone from your desk</h3>
             <p>Use your Android phone from the computer, use it as a touchpad or remote, and move everything to a new phone.</p>
           </article>
         </div>
+        <div class="deck" aria-hidden="true"></div>
       </div>
     </section>
 
@@ -161,11 +160,11 @@
       <p class="kicker reveal">How it works</p>
       <h2 class="reveal">Ready in three steps</h2>
       <ol class="how">
-        <li class="reveal"><span class="num">1</span><h3>Install Ferry</h3>
+        <li class="drop"><span class="num">1</span><h3>Install Ferry</h3>
           <p>Get the app for your computer and your phone. It’s free, and there’s nothing to sign up for.</p></li>
-        <li class="reveal d1"><span class="num">2</span><h3>Pair once</h3>
+        <li class="drop"><span class="num">2</span><h3>Pair once</h3>
           <p>Scan the QR code on your computer with your phone, or type an 8-digit code.</p></li>
-        <li class="reveal d2"><span class="num">3</span><h3>Just use it</h3>
+        <li class="drop"><span class="num">3</span><h3>Just use it</h3>
           <p>Your devices find each other at home, at work or on a cable, and Ferry carries things across.</p></li>
       </ol>
     </section>
@@ -180,9 +179,9 @@
           <p class="kicker reveal">Private by design</p>
           <h2 class="reveal">Your devices talk to each other, not to us</h2>
           <ul class="checks">
-            <li class="reveal">Everything between your devices is encrypted, and only devices you paired can connect.</li>
-            <li class="reveal d1">No account, no ads and no tracking. This page doesn’t use cookies either.</li>
-            <li class="reveal d2">The code is open, so anyone can check what Ferry does.</li>
+            <li class="drop">Everything between your devices is encrypted, and only devices you paired can connect.</li>
+            <li class="drop">No account, no ads and no tracking. This page doesn’t use cookies either.</li>
+            <li class="drop">The code is open, so anyone can check what Ferry does.</li>
           </ul>
         </div>
       </div>
@@ -202,9 +201,9 @@
         <h2 class="reveal">Already using Ferry?</h2>
         <p id="latest" class="reveal"></p>
         <div class="upd">
-          <div class="mini reveal"><h3>Mac</h3><p>Click Ferry in the menu bar, then <em>Check for Updates…</em> Ferry also checks once a day.</p></div>
-          <div class="mini reveal d1"><h3>Windows and Linux</h3><p>Click Ferry in the system tray, then <em>Check for Updates…</em>, or use the button under Settings in the window.</p></div>
-          <div class="mini reveal d2"><h3>Phones and tablets</h3><p>The store updates Ferry. If you installed the APK, download the newest one above.</p></div>
+          <div class="mini drop"><h3>Mac</h3><p>Click Ferry in the menu bar, then <em>Check for Updates…</em> Ferry also checks once a day.</p></div>
+          <div class="mini drop"><h3>Windows and Linux</h3><p>Click Ferry in the system tray, then <em>Check for Updates…</em>, or use the button under Settings in the window.</p></div>
+          <div class="mini drop"><h3>Phones and tablets</h3><p>The store updates Ferry. If you installed the APK, download the newest one above.</p></div>
         </div>
       </div>
     </section>
