@@ -6,4 +6,9 @@ ignore = [
     # The zbus versions that are built (5.x, 6.x) are patched, and `cargo deny check`, which
     # looks at the built graph only, still fails on this advisory if they regress.
     "RUSTSEC-2026-0724",
+    # Same unbuilt zbus 4.4.0 (and the zvariant 4.2.0 only it pulls in); no 4.x fixes. The
+    # built zbus 5.19.3, 6.12.0 and zvariant 5.15.3 are patched for these.
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
+    "RUSTSEC-2026-0752",
 ]
